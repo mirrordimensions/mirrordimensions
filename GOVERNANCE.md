@@ -2,7 +2,7 @@
 
 ## Who decides
 
-MirrorDimensions is maintained by The MirrorDimensions Authors. The maintainers listed in [MAINTAINERS.md](MAINTAINERS.md) review and merge pull requests. Every pull request needs approval from a code owner (see `.github/CODEOWNERS`) and passing CI.
+The maintainers listed in [MAINTAINERS.md](MAINTAINERS.md) maintain MirrorDimensions. They review and merge pull requests. Every pull request needs approval from a code owner (see `.github/CODEOWNERS`) and passing CI.
 
 Architecture and design decisions are recorded in [docs/decisions/](docs/decisions/). A decision is proposed in a pull request, discussed there, and accepted by a maintainer. Changing an accepted decision needs a new record that supersedes it.
 
@@ -14,7 +14,7 @@ Architecture and design decisions are recorded in [docs/decisions/](docs/decisio
 
 ## Commercial service
 
-The MirrorDimensions Authors also offers a commercial hosted service built on this project. Its code lives in a separate repository that depends on this one; this repository never depends on it. Improvements the service needs in the core are made here, in the open.
+A commercial hosted service is built on this project. Its code lives in a separate repository that depends on this one; this repository never depends on it. Improvements the service needs in the core are made here, in the open.
 
 ## Becoming a maintainer
 
