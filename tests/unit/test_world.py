@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """The world generator: deterministic, the requested size, messy, and free of placeholders."""
 

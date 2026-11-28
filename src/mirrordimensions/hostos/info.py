@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """Facts about the host, for status output and the `platform` block of results."""
 

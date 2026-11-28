@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """`mirror agent new`: six steps, drafts that resume, role defaults (build spec, "Onboarding
 flows")."""

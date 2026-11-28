@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """Copy twin volumes to and from snapshot volumes, without leaving the engine.
 

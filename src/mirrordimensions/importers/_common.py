@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """Helpers every importer uses: stable fact ids, product names through the catalog, and
 host names from URLs."""

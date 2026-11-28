@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """Gateway add-ons for mitmproxy: router, capture, refusal. Runs inside the gateway only.
 

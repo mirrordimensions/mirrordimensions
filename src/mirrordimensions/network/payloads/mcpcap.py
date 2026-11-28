@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """Turn an exchange with a world MCP server into `mcp.message` and `mcp.call` events.
 

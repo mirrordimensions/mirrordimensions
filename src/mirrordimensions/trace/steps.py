@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """A run's events grouped into steps, for the live view and `mirror watch` (build spec,
 "Live view requirements").

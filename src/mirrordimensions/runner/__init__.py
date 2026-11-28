@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2026 The MirrorDimensions Authors
 # SPDX-License-Identifier: Apache-2.0
 """Runs: scenarios, evaluation and results (build spec, "Agents, scenarios and evaluation").
 
