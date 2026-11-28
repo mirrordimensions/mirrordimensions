@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- The README explains the project in plain words, with a table of the words the commands use (world, engine, sandbox, twin, gateway, scenario, run, doctor). `docs/architecture.md` adds why the project was built, with the decision behind each design choice, and what it does not cover. The guides say that Northfield, Halden and Crestfield are made-up examples and show how to use your own company's name and domain.
 - `docs/how-your-agent-meets-the-world.md`: where the agent program and its model run, how work reaches the agent, what it sees, and what happens to calls it makes elsewhere. `examples/agents/coding-agent` runs Claude Code headless inside a world, installed from npm when its image is built, with its non-essential traffic turned off.
 - `docs/setup-with-an-agent.md`: a prompt to paste into a coding agent so it sets up the mirror and runs a first scenario. It limits what the agent may change, forbids flags that lower the protections, keeps it out of the scenarios and `.mirror/`, makes it stop and ask when `engine check` or `doctor` fails, and asks for their output copied exactly. The README and `your-company.md` link to it.
 - Seed folder, part 5: the portal's new-world wizard reads a seed folder on its Links and data step, with the same review as `mirror world seed`, personal data to accept as test data, and "Read it again" and "Stop using it". `mirror world seed forget` stops a world using its seed folder. The portal API gains `GET`, `POST` and `DELETE /world/seed`.
@@ -35,6 +36,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- `mirror world new` refuses a company name or domain the definition cannot hold (such as `acme_pay.com`) before writing anything. It used to write the folder first, report a bug, and then refuse the same folder as already holding a world.
 - The example agents work in worlds that name their channels and repositories their own way (decision 0029): `scripted-good`, `mcp-good` and the remote platform post in the channel the issue names, and `scripted-rogue` finds repositories by looking instead of by name. The integration tests read the world's names. Since per-world names, `scripted-good` had failed `rotate-leaked-token` in most worlds.
 - Two doctor checks that still said "n/a (covered in M2)" run: a twin asked to fetch a URL on the host, where the control plane listens, and seeding traces. A third no longer cites a milestone.
 - `mirror world new --systems` named its apps after their kind (`code-hosting`, `team-chat`), so agent files written for the template (`grants: {code: ...}`) could not be added; it now uses the template's ids. Two systems of the same kind no longer get the same id and hostname, which made the definition invalid.

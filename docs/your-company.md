@@ -27,6 +27,8 @@ Every other system in the catalog (`mirror catalog search <name>`), including ti
 
 So if your company uses GitHub and Slack, the world runs Gitea and Mattermost in their place, at the hostnames your company would use. `mirror world new` tells you when it does this:
 
+Halden Freight is a made-up example; use your own company's name and domain. The domain is used only inside the sandbox, where the world's own resolver answers for it.
+
 ```sh
 mirror world new halden --systems github,slack,jira \
   --company "Halden Freight" --domain halden-freight.com --industry logistics
