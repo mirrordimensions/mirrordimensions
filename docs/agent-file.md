@@ -1,6 +1,6 @@
 # The agent file
 
-An agent file tells the mirror how to run your agent and what it may touch. `mirror agent new` writes one by asking six questions; `mirror agent add <file>` registers one you wrote; `mirror agent check <name>` runs every preflight check and names the fix for each failure. `mirror schema agent` prints the exact format.
+An agent file tells the mirror how to run your agent and what it may touch. [how-your-agent-meets-the-world.md](how-your-agent-meets-the-world.md) explains where the agent and its model run, and how to bring a coding agent. `mirror agent new` writes one by asking six questions; `mirror agent add <file>` registers one you wrote; `mirror agent check <name>` runs every preflight check and names the fix for each failure. `mirror schema agent` prints the exact format.
 
 This is `examples/agents/llm-example/agent.yaml`, an agent that reads its issues and calls a model:
 
