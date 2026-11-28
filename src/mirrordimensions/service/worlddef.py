@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import secrets
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -20,7 +19,7 @@ from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.network.ca import create_root_ca
-from mirrordimensions.project import MANIFEST, STATE_DIR, Project
+from mirrordimensions.project import MANIFEST, STATE_DIR, Project, draw_seed
 from mirrordimensions.service.project import PROJECT_GITIGNORE, render_manifest
 from mirrordimensions.world.names import CompanySuggestion, slug, suggest_company
 
@@ -230,7 +229,7 @@ def load_draft(root: Path) -> Draft:
     path = draft_path(root)
     if path.is_file():
         return Draft.model_validate_json(path.read_text(encoding="utf-8"))
-    return Draft(seed=secrets.randbelow(900_000) + 100_000)
+    return Draft(seed=draw_seed())
 
 
 def save_draft(root: Path, draft: Draft) -> list[Change]:
@@ -470,7 +469,7 @@ def new_world(
     substitute: bool = True,
 ) -> Path:
     """Write a definition in one go: a template, or named systems matched against the catalog."""
-    seed = seed if seed is not None else secrets.randbelow(900_000) + 100_000
+    seed = seed if seed is not None else draw_seed()
     draft = Draft(
         seed=seed,
         company=company or suggest_company(seed, industry),
@@ -551,7 +550,7 @@ def clone_world(src: Path, dst: Path, new_seed: bool = False) -> Path:
     text = source.manifest_path.read_text(encoding="utf-8")
     seed = manifest.company.seed
     if new_seed:
-        seed = secrets.randbelow(900_000) + 100_000
+        seed = draw_seed()
         company = suggest_company(seed, manifest.company.industry)
         old = manifest.company
         text = (

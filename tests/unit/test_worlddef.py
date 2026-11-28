@@ -13,7 +13,7 @@ from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.network.sandbox import plan_from
-from mirrordimensions.project import Project
+from mirrordimensions.project import Project, draw_seed
 from mirrordimensions.service import validate
 from mirrordimensions.service.world import diff_dumps, run_stages
 from mirrordimensions.service.worlddef import (
@@ -57,6 +57,20 @@ def test_state_and_stage_invalidation(tmp_path: Path) -> None:
     assert first_stage_affected({**base, "data": "x"}, base) == 4
     assert first_stage_affected({**base, "systems": "x"}, base) == 2
     assert first_stage_affected({**base, "company": "x"}, base) == 1
+
+
+def test_a_new_world_gets_a_wide_seed_the_portal_can_hold(tmp_path: Path) -> None:
+    # Decision 0031: about 53 bits, 16 digits, and below 2**53 so JavaScript holds it exactly.
+    seeds = {draw_seed() for _ in range(200)}
+    assert len(seeds) == 200
+    assert all(10**15 <= s < 2**53 for s in seeds)
+    manifest, _ = load_model(new_world(tmp_path / "wide") / "mirror.yaml", Manifest)
+    assert manifest is not None and manifest.company.seed >= 10**15
+
+
+def test_a_world_keeps_the_seed_it_was_given(tmp_path: Path) -> None:
+    manifest, _ = load_model(new_world(tmp_path / "kept", seed=48213) / "mirror.yaml", Manifest)
+    assert manifest is not None and manifest.company.seed == 48213
 
 
 def test_clone_with_a_new_seed_keeps_the_shape(tmp_path: Path) -> None:
