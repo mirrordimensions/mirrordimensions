@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- `docs/how-your-agent-meets-the-world.md`: where the agent program and its model run, how work reaches the agent, what it sees, and what happens to calls it makes elsewhere. `examples/agents/coding-agent` runs Claude Code headless inside a world, installed from npm when its image is built, with its non-essential traffic turned off.
 - `docs/setup-with-an-agent.md`: a prompt to paste into a coding agent so it sets up the mirror and runs a first scenario. It limits what the agent may change, forbids flags that lower the protections, keeps it out of the scenarios and `.mirror/`, makes it stop and ask when `engine check` or `doctor` fails, and asks for their output copied exactly. The README and `your-company.md` link to it.
 - Seed folder, part 5: the portal's new-world wizard reads a seed folder on its Links and data step, with the same review as `mirror world seed`, personal data to accept as test data, and "Read it again" and "Stop using it". `mirror world seed forget` stops a world using its seed folder. The portal API gains `GET`, `POST` and `DELETE /world/seed`.
 - Seed folder, part 4: git repositories. A repository in the seed folder becomes a world repository beside the core ones, with its default branch's history (text files, secrets left out), its authors matched to the staff and its dates on the world's timeline. Repositories are read with Dulwich (Apache-2.0), never checked out, so no hook or filter runs; one that reaches outside the folder is refused.
