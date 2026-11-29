@@ -614,3 +614,12 @@ chat:
       replies:
         - ["i am in", "give me ten minutes"]
         - ["see you there", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - corporate statement/corporate statements
+  - booking invoice/booking invoices
+payers:
+  - corporate account/corporate accounts
+  - travel agency/travel agencies
+  - customer/customers

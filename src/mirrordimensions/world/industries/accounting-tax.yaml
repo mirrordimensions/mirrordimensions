@@ -1337,3 +1337,11 @@ systems:
     - workiva
     - cch axcess
     - quickbooks
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - fee note/fee notes
+  - engagement bill/engagement bills
+payers:
+  - client/clients
+  - taxpayer/taxpayers

@@ -1530,3 +1530,12 @@ incidents:
     fix_message:
       - '{s_load_fix|cap}'
       - Skip bad traveler rows, log them
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - shipment invoice/shipment invoices
+  - work order bill/work order bills
+payers:
+  - customer/customers
+  - operator/operators
+  - buyer/buyers

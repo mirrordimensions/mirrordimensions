@@ -1054,3 +1054,12 @@ comments:
   - Does this touch the settlement run?
   - Ask commercial before changing it.
   - Site operations would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - shipment invoice/shipment invoices
+  - settlement statement/settlement statements
+payers:
+  - buyer/buyers
+  - smelter/smelters
+  - customer/customers

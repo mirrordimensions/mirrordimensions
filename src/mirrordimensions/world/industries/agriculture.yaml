@@ -1085,3 +1085,12 @@ comments:
   - Does this touch the settlement run?
   - Ask grain accounting before changing it.
   - The elevators would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - grower statement/grower statements
+  - order bill/order bills
+payers:
+  - grower/growers
+  - farm/farms
+  - customer/customers

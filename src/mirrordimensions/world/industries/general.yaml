@@ -8798,3 +8798,12 @@ names:
 systems:
   typical: [github, slack, jira, okta, google workspace, confluence]
   common: [pagerduty, datadog, zendesk, salesforce]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - bill/bills
+  - statement/statements
+payers:
+  - customer/customers
+  - client/clients
+  - subscriber/subscribers

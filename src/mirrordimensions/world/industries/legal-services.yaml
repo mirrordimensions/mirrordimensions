@@ -588,3 +588,11 @@ chat:
       replies:
         - ["{s_ack}", "{c_lol}", "{s_thx}"]
         - ["good luck", "take care"]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - bill/bills
+  - fee statement/fee statements
+payers:
+  - client/clients
+  - payer/payers

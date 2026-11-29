@@ -600,3 +600,12 @@ chat:
       replies:
         - ["sure, see you there", "{c_yes}", "sorry, busy"]
         - ["{c_thanks}", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - licence invoice/licence invoices
+  - renewal bill/renewal bills
+payers:
+  - district/districts
+  - school/schools
+  - customer/customers

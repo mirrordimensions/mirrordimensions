@@ -539,3 +539,12 @@ comments:
   - '{b_cm_check}{c_sep} the entitlement table may be it.'
   - Which device was this on?
   - '{b_g_ask} the title id?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - subscription receipt/subscription receipts
+  - statement/statements
+payers:
+  - subscriber/subscribers
+  - member/members
+  - partner/partners

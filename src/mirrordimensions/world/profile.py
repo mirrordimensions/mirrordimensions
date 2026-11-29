@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from functools import cache
 from importlib.resources import files
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import Field
 from ruamel.yaml import YAML
@@ -122,6 +122,10 @@ class Systems(StrictModel):
     common: list[str] = Field(default_factory=list[str])
 
 
+# A noun as `one/many`, in lower-case words: `freight invoice/freight invoices`.
+NounPair = Annotated[str, Field(pattern=r"^[a-z]+( [a-z]+)*/[a-z]+( [a-z]+)*$")]
+
+
 class TeamLabel(StrictModel):
     """What this industry calls a team's department and its people's job."""
 
@@ -162,6 +166,17 @@ class Profile(StrictModel):
         default_factory=lambda: ["Annual subscription", "Setup fee"], min_length=2, max_length=2
     )
     name_suffixes: list[str] = Field(default_factory=lambda: ["Group", "Partners", "Holdings"])
+    bills: list[NounPair] = Field(
+        default_factory=lambda: ["invoice/invoices", "bill/bills", "statement/statements"],
+        min_length=1,
+        description="What this kind of company sends for payment, as `one/many`. The code in "
+        "its repositories is about these (decision 0028)",
+    )
+    payers: list[NounPair] = Field(
+        default_factory=lambda: ["customer/customers", "client/clients"],
+        min_length=1,
+        description="Whom it sends them to, as `one/many`",
+    )
     subscriptions: bool = Field(
         default=True,
         description="Whether this kind of company bills subscriptions; if not, the general "

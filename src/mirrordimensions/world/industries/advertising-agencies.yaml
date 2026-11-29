@@ -540,3 +540,12 @@ comments:
   - '{b_cm_check}{c_sep} the job table may be it.'
   - Which client was this on?
   - '{b_g_ask} the job number?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - media bill/media bills
+  - retainer invoice/retainer invoices
+payers:
+  - client/clients
+  - advertiser/advertisers
+  - brand/brands

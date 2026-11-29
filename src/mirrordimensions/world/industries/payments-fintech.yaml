@@ -1273,3 +1273,12 @@ systems:
   - datadog
   - pagerduty
   - snowflake
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - fee statement/fee statements
+  - invoice/invoices
+  - merchant statement/merchant statements
+payers:
+  - merchant/merchants
+  - customer/customers
+  - partner/partners

@@ -867,3 +867,12 @@ lines:
     - "{s_un_a} the commission rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} assigns refund fault? {s_un_c}"
     - "{s_un_a} why dispatch slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - restaurant statement/restaurant statements
+  - commission invoice/commission invoices
+  - invoice/invoices
+payers:
+  - restaurant/restaurants
+  - merchant/merchants
+  - partner/partners
