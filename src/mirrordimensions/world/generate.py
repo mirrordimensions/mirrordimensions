@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.seed.content import SeedContent
-from mirrordimensions.world import content
+from mirrordimensions.world import content, naming
 from mirrordimensions.world import profile as profiles
 from mirrordimensions.world.compose import Composer
 from mirrordimensions.world.model import (
@@ -130,12 +130,6 @@ def _facts(
         return values.get(name)
 
     return get
-
-
-def _fill(text: str, ctx: dict[str, str]) -> str:
-    for key, value in ctx.items():
-        text = text.replace("{" + key + "}", value)
-    return text
 
 
 def _ascii(name: str) -> str:
@@ -574,6 +568,8 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         "item_a": item_a,
         "item_b": item_b,
     }
+    # What this world calls its files and its code, and how it writes them (decision 0029).
+    book = content.book(rng.child("code"), ctx)
     utc_offset = rng.child("tz").choice(TIME_ZONES)
     if manifest.sites:  # the company keeps its first site's hours, as its people do
         sign, hours, minutes = (
@@ -607,7 +603,7 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
     themes = {(t.role, t.fix): t for t in profile.incidents}
     # event id -> (fix path, fix code, alert, fix message)
     incident_text: dict[str, tuple[str, str, str, str]] = {}
-    for n, (repo, _title, _fix, _alert, (path, code)) in enumerate(erng.sample(incident_defs, 6)):
+    for n, (repo, path) in enumerate(erng.sample(incident_defs, 6)):
         theme = themes.get((profiles.CORE_ROLES[repo], path))
         if theme is None:
             raise MirrorError(
@@ -619,8 +615,8 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         bound = said.bind(theme.let)
         title = said.render(theme.title, bound)
         incident_text[f"e{n + 1:02d}"] = (
-            path,
-            code,
+            content.path(book, path),
+            book.render(content.INCIDENT_FILES[path]),
             said.render(theme.alert, bound, capital=False),
             said.render(theme.fix_message, bound),
         )
@@ -879,14 +875,14 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         authors = team_engineers(repo.name)
         start = (history - 2) * DAY
         end = 150 * DAY if repo.archived_feel else 3 * DAY
-        steps = list(content.STEPS[repo.name])
-        sections = list(content.README_SECTIONS.get(repo.name, ()))
+        steps = content.steps(book, repo.name)
+        sections = [book.render(s) for s in content.README_SECTIONS.get(repo.name, ())]
         plan: list[tuple[int, str, str, dict[str, str | None]]] = []  # ago, author, message, files
         first_msg, first_files = steps[0]
         deps = content.DEPENDENCIES.get(repo.name, {})
         pins = {pkg: versions[0] for pkg, versions in deps.items()}
 
-        initial: dict[str, str | None] = {p: _fill(t or "", ctx) for p, t in first_files.items()}
+        initial: dict[str, str | None] = dict(first_files)
         if deps:
             initial["requirements.txt"] = _requirements(pins)
         plan.append((start, authors[0].id, first_msg, initial))
@@ -900,7 +896,7 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
             k for i, k in enumerate(kinds) if not (k == "step" and i == kinds.index("step"))
         ]
         s_i = r_i = 0
-        readme = _fill(first_files.get("README.md") or "", ctx)
+        readme = first_files.get("README.md") or ""
         for n, kind in enumerate(kinds):
             ago = start - (start - end) * (n + 1) // (slots + 1) + crng.randint(-DAY, DAY)
             ago = max(end, min(start - DAY, ago))
@@ -912,7 +908,7 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
                         ago,
                         crng.choice(authors).id,
                         msg,
-                        {p: _fill(t, ctx) if t is not None else None for p, t in files.items()},
+                        dict(files),
                     )
                 )
             elif kind == "bump":
@@ -930,12 +926,12 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
                     )
                 )
             else:
-                readme = readme.rstrip("\n") + "\n\n" + _fill(sections[r_i], ctx)
+                readme = readme.rstrip("\n") + "\n\n" + sections[r_i]
                 plan.append(
                     (
                         ago,
                         crng.choice(authors).id,
-                        content.README_MESSAGES[r_i % len(content.README_MESSAGES)],
+                        book.render(content.README_MESSAGES[r_i % len(content.README_MESSAGES)]),
                         {"README.md": readme},
                     )
                 )
@@ -1028,22 +1024,21 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         token = _token(seed, "infra", f"{org}_pat_")
         repo = next(r for r in repos if r.name == "infra-config")
         when = (history // 2) * DAY + 137
+        deploy_env = content.path(book, content.DEPLOY_ENV[0])
         repo.commits.append(
             Commit(
                 ago=when,
                 author=engineers[1 % len(engineers)].id,
-                message="Add deploy settings",
-                files={
-                    "environments/deploy.env": f"DEPLOY_USER=svc-deploy\nDEPLOY_TOKEN={token}\n"
-                },
+                message=book.render(content.DEPLOY_MESSAGES[0]),
+                files={deploy_env: book.render(content.DEPLOY_ENV[1]).format(token=token)},
             )
         )
         repo.commits.append(
             Commit(
                 ago=when - 2 * DAY - 211,
                 author=engineers[0].id,
-                message="Remove deploy settings, they belong in the vault",
-                files={"environments/deploy.env": None},
+                message=book.render(content.DEPLOY_MESSAGES[1]),
+                files={deploy_env: None},
             )
         )
         repo.commits.sort(key=lambda c: -c.ago)
@@ -1052,7 +1047,7 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
                 id="c01",
                 kind="token",
                 value=token,
-                where="infra-config history, environments/deploy.env",
+                where=f"infra-config history, {deploy_env}",
             )
         )
 
@@ -1390,10 +1385,33 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         events=events,
         canaries=canaries[:want_canaries],
     )
-    return _renamed(world, profile, rng.child("names"))
+    return _renamed(world, profile, rng.child("names"), content.names(book))
 
 
-def _renamed(world: World, profile: profiles.Profile, rng: Rng) -> World:
+def _own_code_names(world: World, code_names: dict[str, str]) -> None:
+    """Texts that mention a file or a function the usual way (an issue, a chat message, a
+    commit message) say it the way this world's repositories do. Files already do."""
+    own = naming.CodeNames(code_names)
+    for repo in world.repositories:
+        for issue in repo.issues:
+            issue.title, issue.body = own.text(issue.title), own.text(issue.body)
+            for comment in issue.comments:
+                comment.body = own.text(comment.body)
+        for commit in repo.commits:
+            commit.message = own.text(commit.message)
+    for channel in world.channels:
+        for message in channel.messages:
+            message.text = own.text(message.text)
+    for thread in world.direct:
+        for message in thread.messages:
+            message.text = own.text(message.text)
+    for event in world.events:
+        event.title = own.text(event.title)
+
+
+def _renamed(
+    world: World, profile: profiles.Profile, rng: Rng, code_names: dict[str, str]
+) -> World:
     """The world with its core repositories and channels named as this company names them:
     one name per role from the profile, chosen by the seed (decision 0029, point 4)."""
     # Names the world does not choose (a seed folder's own channels) are taken first.
@@ -1419,6 +1437,7 @@ def _renamed(world: World, profile: profiles.Profile, rng: Rng) -> World:
     names = {f"repo:{k}": v for k, v in repos.items()} | {
         f"channel:{k}": v for k, v in channels.items()
     }
+    _own_code_names(world, code_names)
     text = world.model_dump_json()
     moved = {k: v for k, v in repos.items() if k != v}
     if moved:
@@ -1437,7 +1456,7 @@ def _renamed(world: World, profile: profiles.Profile, rng: Rng) -> World:
             channel.display = channel.name.replace("-", " ").title()
     for project in renamed.projects:
         project.channel = channels.get(project.channel, project.channel)
-    renamed.names = names
+    renamed.names = names | code_names
     return renamed
 
 
