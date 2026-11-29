@@ -8,6 +8,8 @@ from collections.abc import Callable
 from mirrordimensions.engine.base import EngineStatus, Resources, UpdateOutcome
 from mirrordimensions.engine.checks import CheckResult, run_checks
 from mirrordimensions.engine.lima import LimaEngine, default_resources
+from mirrordimensions.engine.netcheck import NetworkReport
+from mirrordimensions.engine.netcheck import check as check_hosts
 from mirrordimensions.engine.registry import DriverName, get_engine, remember
 from mirrordimensions.engine.wsl import WslEngine
 from mirrordimensions.errors import MirrorError
@@ -72,6 +74,11 @@ def check_engine() -> list[CheckResult]:
         )
     with keep_awake("Checking the engine"):
         return run_checks(engine)
+
+
+def check_network() -> NetworkReport:
+    """Whether this computer's network lets setup download what it needs. Needs no engine."""
+    return check_hosts()
 
 
 def _quiet(_text: str) -> None:
