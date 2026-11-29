@@ -46,15 +46,29 @@ _FIND_SHELL = (
 )
 
 
+# The steps every world's browser image starts with, and the only ones that download.
+_BASE_STEPS = f"""FROM {BROWSER_BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \\
+ && rm -rf /var/lib/apt/lists/* && {_FIND_SHELL}
+"""
+BASE_TAG = "workstation-browser:base"
+
+
+def ensure_base(docker: Docker, platform: str | None = None) -> bool:
+    """Build the part of the browser image that downloads, ahead of any world, so a
+    world's own build finds it done and needs no network. Returns whether it was built."""
+    if docker.image_arch(BASE_TAG) is not None:
+        return False
+    docker.build({"Dockerfile": _BASE_STEPS.encode()}, BASE_TAG, platform)
+    return True
+
+
 def dockerfile(ca_pem: bytes) -> dict[str, bytes]:
     """The browser image for this install: the base image with the company's root in the
     browser's own store. Built at setup time; the build needs no network beyond the apt
     mirror for NSS tools, reached from the engine's own namespace."""
     nickname = "Corporate Root CA"
-    text = f"""FROM {BROWSER_BASE}
-RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools \\
- && rm -rf /var/lib/apt/lists/* && {_FIND_SHELL}
-COPY corp-root.crt {CA_PATH}
+    text = f"""{_BASE_STEPS}COPY corp-root.crt {CA_PATH}
 RUN update-ca-certificates \\
  && install -d -o {BROWSER_USER} -g {BROWSER_USER} -m 700 /home/{BROWSER_USER}/.pki {NSS_DB} \\
  && su {BROWSER_USER} -s /bin/sh -c 'certutil -d sql:{NSS_DB} -N --empty-password \\

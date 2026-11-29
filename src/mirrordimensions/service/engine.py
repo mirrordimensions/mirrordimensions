@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal
+
+from pydantic import BaseModel
 
 from mirrordimensions.engine.base import EngineStatus, Resources, UpdateOutcome
 from mirrordimensions.engine.checks import CheckResult, run_checks
 from mirrordimensions.engine.lima import LimaEngine, default_resources
-from mirrordimensions.engine.netcheck import NetworkReport
+from mirrordimensions.engine.netcheck import NetworkReport, engine_advice, from_engine
 from mirrordimensions.engine.netcheck import check as check_hosts
 from mirrordimensions.engine.registry import DriverName, get_engine, remember
 from mirrordimensions.engine.wsl import WslEngine
@@ -77,8 +80,116 @@ def check_engine() -> list[CheckResult]:
 
 
 def check_network() -> NetworkReport:
-    """Whether this computer's network lets setup download what it needs. Needs no engine."""
-    return check_hosts()
+    """Whether this network lets setup download what it needs: from this computer and,
+    when a Lima engine is running, from inside it. Needs no engine."""
+    engine = get_engine()
+    inside = None
+    if isinstance(engine, LimaEngine) and engine.status().state == "running":
+        inside = engine.python
+    return check_hosts(engine=inside)
+
+
+class Fetched(BaseModel):
+    name: str
+    outcome: Literal["here", "fetched", "failed", "waiting"]
+    detail: str = ""
+
+
+class FetchReport(BaseModel):
+    items: list[Fetched]
+    advice: list[str] = []
+    still_needed: list[str] = []
+
+    @property
+    def complete(self) -> bool:
+        return all(item.outcome in ("here", "fetched") for item in self.items)
+
+
+STILL_NEEDED = [
+    "Your model provider, on every run: the engine calls the endpoint in mirror.yaml.",
+    "An agent's own image, when you add an agent that brings one.",
+]
+
+
+def world_images() -> list[tuple[str, str | None]]:
+    """Every pinned image the engine checks and a world run, with the platform each is
+    pulled for (None: the engine's own)."""
+    from mirrordimensions.agents.browser import BROWSER_BASE
+    from mirrordimensions.engine.checks import PROBE_IMAGE
+    from mirrordimensions.network.sandbox import IMAGES
+    from mirrordimensions.snapshot.volumes import HELPER_IMAGE
+    from mirrordimensions.twins.base import images as twin_images
+    from mirrordimensions.twins.relay import RELAY_IMAGE
+
+    wanted: list[tuple[str, str | None]] = [(image, None) for image in IMAGES.values()]
+    wanted += [(HELPER_IMAGE, None), (RELAY_IMAGE, None), (PROBE_IMAGE, None)]
+    wanted += [(PROBE_IMAGE, "linux/amd64"), *twin_images(), (BROWSER_BASE, None)]
+    return list(dict.fromkeys(wanted))
+
+
+def _short(image: str) -> str:
+    return image.split("@", 1)[0]
+
+
+def fetch_engine(on_step: StepFn = None) -> FetchReport:
+    """Download everything the engine and a first world need, so it can be done once on a
+    network that allows it. Says what is here, what was fetched and what could not be."""
+    from docker.errors import DockerException
+
+    from mirrordimensions.agents import browser
+    from mirrordimensions.engine.docker_api import Docker
+
+    say = on_step or _quiet
+    engine = get_engine()
+    items: list[Fetched] = []
+    state = engine.status().state
+    with keep_awake("Fetching what the engine needs"):
+        if isinstance(engine, LimaEngine) and state == "absent":
+            for name, ensure in (
+                ("Lima", engine.ensure_lima),
+                ("The engine's Linux image", engine.ensure_guest_image),
+            ):
+                ensure(on_step)
+                items.append(Fetched(name=name, outcome="here"))
+        if state != "running":
+            why = "the engine is not set up" if state == "absent" else f"the engine is {state}"
+            run = "mirror engine setup" if state == "absent" else "mirror engine start"
+            items.append(
+                Fetched(
+                    name="Docker, gVisor and the container images",
+                    outcome="waiting",
+                    detail=f"{why}. Run: {run}, then this again",
+                )
+            )
+            return FetchReport(items=items, still_needed=STILL_NEEDED)
+        docker = Docker(engine.docker_endpoint())
+        for image, platform in world_images():
+            name = _short(image) + (f" ({platform})" if platform else "")
+            if "@" in image and platform is None and docker.image_arch(image) is not None:
+                items.append(Fetched(name=name, outcome="here"))
+                continue
+            say(f"Fetching {name}")
+            try:
+                docker.pull(image, platform=platform)
+                items.append(Fetched(name=name, outcome="fetched"))
+            except (DockerException, OSError) as error:
+                items.append(Fetched(name=name, outcome="failed", detail=str(error)[:160]))
+        if all(item.outcome != "failed" for item in items):
+            say("Preparing the browser image")
+            try:
+                built = browser.ensure_base(docker)
+                outcome = "fetched" if built else "here"
+                items.append(Fetched(name="The browser's packages", outcome=outcome))
+            except MirrorError as error:
+                items.append(
+                    Fetched(
+                        name="The browser's packages", outcome="failed", detail=error.why[-160:]
+                    )
+                )
+        advice: list[str] = []
+        if any(item.outcome == "failed" for item in items) and isinstance(engine, LimaEngine):
+            advice = engine_advice(from_engine(engine.python))
+    return FetchReport(items=items, advice=advice, still_needed=STILL_NEEDED)
 
 
 def _quiet(_text: str) -> None:

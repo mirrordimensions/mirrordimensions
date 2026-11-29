@@ -2202,7 +2202,10 @@ def engine_setup(
     )
     _show_engine(st, status)
     if not st.out.json_mode:
-        st.out.next_step("Next: mirror engine check")
+        st.out.next_step(
+            "Next: mirror engine check. To download everything a first world needs now: "
+            "mirror engine fetch"
+        )
 
 
 @engine_app.command("status")
@@ -2280,6 +2283,8 @@ def engine_network(ctx: typer.Context) -> None:
     else:
         for f in report.findings:
             said = f"{f.host}  ({f.what}, fetched by {f.where}"
+            if f.seen_from == "the engine":
+                said += ", seen from inside the engine"
             said += f", through the proxy {f.via})" if f.via else ")"
             if f.outcome == "open":
                 st.out.ok(said)
@@ -2289,6 +2294,38 @@ def engine_network(ctx: typer.Context) -> None:
         for text in report.advice:
             st.out.line(text)
     if not report.clear:
+        raise typer.Exit(1)
+
+
+@engine_app.command("fetch")
+def engine_fetch(ctx: typer.Context) -> None:
+    """Download everything the engine and a first world need, in one go: for doing once on a network that allows it."""
+    from mirrordimensions.service import engine as svc
+
+    st = _state(ctx)
+    report = svc.fetch_engine(on_step=None if st.out.json_mode else st.out.line)
+    if st.out.json_mode:
+        st.out.document(report)
+    else:
+        st.out.line()
+        for item in report.items:
+            if item.outcome in ("here", "fetched"):
+                st.out.ok(
+                    f"{item.name}  ({'already here' if item.outcome == 'here' else 'fetched'})"
+                )
+            elif item.outcome == "waiting":
+                st.out.note(f"{item.name}: not yet, {item.detail}")
+            else:
+                st.out.fail(f"{item.name}: {item.detail}")
+        st.out.line()
+        for text in report.advice:
+            st.out.line(text)
+        if report.complete:
+            st.out.line("Everything a first world needs is on this computer.")
+        st.out.line("Still needs the network:")
+        for text in report.still_needed:
+            st.out.line(f"  - {text}")
+    if not report.complete:
         raise typer.Exit(1)
 
 

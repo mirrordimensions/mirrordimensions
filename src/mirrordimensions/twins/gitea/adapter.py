@@ -30,6 +30,8 @@ IMAGE = "gitea/gitea:28.4.0-rootless@sha256:15ab7fadb44981a2b781f40c712cad070661
 DB_IMAGE = (
     "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
 )
+# Every image this twin runs, with the platform it is pulled for (None: the engine's).
+IMAGES: tuple[tuple[str, str | None], ...] = ((IMAGE, None), (DB_IMAGE, None))
 PORT = 3000
 ADMIN = "git-admin"
 PERMISSIONS = {"read": "read", "write": "write", "admin": "admin"}
