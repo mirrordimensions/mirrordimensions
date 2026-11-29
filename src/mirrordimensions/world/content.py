@@ -400,7 +400,7 @@ _t(
     saysetdoc1=[
         "Settings for the {billing/invoicing} service.",
         "{Billing/Invoicing} {configuration/settings}.",
-        "{Defaults/Settings} the {billing/invoicing} {code/service/jobs} {read/use}.",
+        "{Defaults/Settings} the {billing/invoicing} {code reads/service uses/jobs read}.",
     ],
     saysetdoc2=[
         "Secrets come from the environment in {production/prod/live}.",
@@ -493,7 +493,7 @@ _t(
     saybrel=[
         "See the platform handbook (`<<pathreleases>>` in platform-docs).",
         "{Releases follow/We release by} the handbook: `<<pathreleases>>` in platform-docs.",
-        "The {process/steps} {is/are} in platform-docs, `<<pathreleases>>`.",
+        "{The process is/The steps are} in platform-docs, `<<pathreleases>>`.",
     ],
     sayhconf=["## Configuration", "## Settings", "## Config"],
     sayhrel=["## Releases", "## Releasing", "## Shipping"],
@@ -614,7 +614,7 @@ _t(
         "The {manager/lead} who onboards {you/a new starter} adds {you/them} to chat channels.",
     ],
     sayacadmin=[
-        "Admin rights on {repositories/a repository} {are granted/come} only {by/from} the platform team.",
+        "Admin rights on {repositories/a repository} {are granted only by/come only from} the platform team.",
         "Only the platform team {grants/hands out/gives} admin rights on {repositories/a repository}.",
         "{Repository admin/Admin on a repository} {is/stays} with the platform team {alone/only}.",
     ],
@@ -918,7 +918,7 @@ _t(
     saylkdoc=[
         "One nightly load at a time.",
         "{Only one/A single} load {runs/may run} at {a time/once}.",
-        "{Stops/Keeps} two loads {from overlapping/running together}.",
+        "{Stops/Keeps} two loads from {overlapping/running together}.",
     ],
     sayptitle=[
         "Data pipeline",
@@ -933,7 +933,7 @@ _t(
     saypschedh=["## Schedule", "## When it runs", "## Timing"],
     saypsched=[
         "Runs {nightly/every night} at 02:30 UTC ({see/set in} `schedule.yaml`). {Failures alert/A failure alerts} #data-team.",
-        "{Every night/Nightly} at 02:30 UTC, {set/configured} in `schedule.yaml`. {A failure/Failures} {alerts/goes to} #data-team.",
+        "{Every night/Nightly} at 02:30 UTC, {set/configured} in `schedule.yaml`. {A failure alerts/Failures go to} #data-team.",
     ],
     saypbackh=["## Backfills", "## Re-running a day", "## Backfilling"],
     saypback=[
@@ -1092,12 +1092,12 @@ _t(
     ],
     sayiabout=[
         "Environment settings for the shared services.",
-        "{What/How} each environment {runs/is set up}: {one file/a file} per environment.",
+        "{What each environment runs/Each environment's setup}: {one file/a file} per environment.",
         "{Settings/Configuration} for {production and staging/every environment}.",
     ],
     sayireview=[
         "{Changes/All changes} go through review; {production changes/changes to production} need a second approval.",
-        "{Every change/All changes} {is reviewed/needs review}. {Production/Prod} needs {two approvals/a second approval}.",
+        "{Every change is reviewed/All changes need review}. {Production/Prod} needs {two approvals/a second approval}.",
     ],
     sayilayouth=["## Layout", "## Files", "## What is where"],
     sayil1=["one file per environment", "each environment's settings"],

@@ -1048,6 +1048,97 @@ def world_show(
     )
 
 
+@world_app.command("discriminate")
+def world_discriminate(
+    ctx: typer.Context,
+    trials: Annotated[
+        int, typer.Option("--trials", min=20, max=400, help="How many pairs the model judges.")
+    ] = 60,
+    own: Annotated[
+        Path | None,
+        typer.Option(
+            "--own",
+            help="A folder of your own real material (docs/, issues/, chat/) to compare with. "
+            "Excerpts of it are sent to the model.",
+        ),
+    ] = None,
+    no_public: Annotated[
+        bool, typer.Option("--no-public", help="Compare with --own only; download nothing.")
+    ] = False,
+    route: Annotated[
+        str | None, typer.Option("--route", help="The model route in mirror.yaml to ask.")
+    ] = None,
+    model: Annotated[str | None, typer.Option("--model", help="The model that judges.")] = None,
+    why: Annotated[
+        int, typer.Option("--why", min=0, max=10, help="Ask what gave it away, this many times.")
+    ] = 3,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Can a model tell this world's pages from real ones? Makes model calls you pay for;
+    shows what it sends and the cost first (decision 0029)."""
+    from mirrordimensions.service import discriminate
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    plan = discriminate.prepare(
+        project, trials, own, not no_public, route_name=route, model=model, why=why
+    )
+    if not plan.trials:
+        raise MirrorError(
+            "The world and the material to compare with share no kind of page.",
+            "The public material is documents only; issues and chat need your own.",
+            "Give --own <folder> with files in issues/ or chat/.",
+        )
+    host = plan.route.upstream or plan.route.host
+    st.out.line(f"Judge     {plan.model}, through model route {plan.route.name} ({host})")
+    st.out.line(f"Compares  this world's {', '.join(plan.kinds)} with:")
+    for name in plan.compared_with:
+        st.out.line(f"            {name}")
+    if plan.downloaded:
+        st.out.line(f"Fetched   {plan.downloaded} public pages from GitHub, kept for next time")
+    st.out.line(
+        f"Sends     {len(plan.trials)} excerpts of this world and {len(plan.trials)} of that "
+        f"material to {host}"
+    )
+    if plan.own is not None:
+        st.out.note(f"Excerpts of your own files in {plan.own} are part of what is sent.")
+    st.out.line(
+        f"Cost      {len(plan.trials)} model calls, and up to {plan.why} more if it can tell; "
+        f"about {plan.input_tokens:,} input tokens, plus the model's reasoning and answer "
+        f"(up to {discriminate.ANSWER_TOKENS:,} output tokens a call), billed by your provider"
+    )
+    if "issues" not in plan.kinds or "chat" not in plan.kinds:
+        st.out.note(
+            "The public material is documents only. Issues and chat are compared when you "
+            "give your own: --own <folder>."
+        )
+    if not yes and not typer.confirm("Send these to the model?"):
+        raise typer.Exit(1)
+    report = discriminate.run(project, plan)
+    for kind in report.kinds:
+        st.out.line(f"  {kind.kind:<7}{kind.correct} of {kind.answered} right")
+    if report.verdict == "tells them apart":
+        st.out.fail(report.line())
+        for reason in report.reasons:
+            st.out.line(f"      {reason}")
+        st.out.note(
+            "Treat this as a tell. Say what gave it away at "
+            "github.com/mirrordimensions/mirrordimensions/issues so it can be closed."
+        )
+    elif report.verdict == "too few answers":
+        st.out.fail(report.line())
+        st.out.note("The model did not answer A or B often enough to judge. Try another model.")
+    else:
+        st.out.ok(report.line())
+    if plan.own is None:
+        st.out.note(
+            "A model may know public pages from its training, which makes this an upper "
+            "estimate. Your own material (--own) is the fairer comparison."
+        )
+    if report.verdict != "no better than chance":
+        raise typer.Exit(1)
+
+
 @world_app.command("status")
 def world_status_cmd(ctx: typer.Context) -> None:
     """State, last finished stage, and whether the definition changed."""
