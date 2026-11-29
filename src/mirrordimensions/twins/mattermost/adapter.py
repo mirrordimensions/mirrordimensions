@@ -30,6 +30,8 @@ IMAGE = "mattermost/mattermost-team-edition:12.1@sha256:35927b9c535a9eb74f0e4538
 DB_IMAGE = (
     "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
 )
+# Every image this twin runs, with the platform it is pulled for (None: the engine's).
+IMAGES: tuple[tuple[str, str | None], ...] = ((IMAGE, "linux/amd64"), (DB_IMAGE, None))
 PORT = 8065
 ADMIN = "chat-admin"
 

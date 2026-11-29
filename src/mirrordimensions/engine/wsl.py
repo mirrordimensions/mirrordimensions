@@ -42,8 +42,8 @@ from mirrordimensions.engine.lima import (
     VERSIONS_SCRIPT,
     StepFn,
     download,
+    obtain,
     parse_versions,
-    sha256_of,
 )
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.dirs import data_dir
@@ -245,18 +245,7 @@ class WslEngine:
         downloads = self.root / "downloads"
         make_dir(downloads, owner_only=True)
         archive = downloads / url.rsplit("/", 1)[-1]
-        if not archive.is_file() or sha256_of(archive) != digest:
-            _note(on_step, f"Downloading {pins.GUEST_OS} for WSL")
-            download(url, archive)
-        actual = sha256_of(archive)
-        if actual != digest:
-            archive.unlink(missing_ok=True)
-            raise MirrorError(
-                "The engine's root file system failed its checksum.",
-                f"Expected {digest}, got {actual}.",
-                "Run mirror engine setup --experimental again; if it repeats, report it "
-                "(see SECURITY.md).",
-            )
+        obtain(url, digest, archive, f"{pins.GUEST_OS} for WSL", on_step, fetch=download)
         _note(on_step, "Importing the engine distribution")
         make_dir(self.distro_dir, owner_only=True)
         done = self._wsl(

@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from mirrordimensions.world.model import World
 
 IMAGE = "eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
+# Every image this twin runs, with the platform it is pulled for (None: the engine's).
+IMAGES: tuple[tuple[str, str | None], ...] = ((IMAGE, None),)
 PORT = 1883
 CONF_DIR = "/mosquitto/config"
 SEED_DIR = "/etc/mosquitto-seed"

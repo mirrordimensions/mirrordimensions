@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mirrordimensions.engine import pins
+from mirrordimensions.engine import netcheck, pins
 from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
@@ -47,6 +47,15 @@ LONGEST_SOCKET = f"/{INSTANCE}/ssh.sock.{'x' * 16}"
 MAX_SOCKET_PATH = 103
 # Which provisioning was applied since the engine last booted (/run is cleared at boot).
 APPLIED_MARKER = "/run/engine/applied.sha"
+# Where provisioning leaves the name of a step that failed, and what each step fetches.
+FAILED_MARKER = "/run/engine-failed"
+STAGES = {
+    "packages": "its packages",
+    "docker": "Docker's signing key",
+    "gvisor": "gVisor's signing key",
+    "install": "Docker and gVisor",
+    "microvm": "the microVM runtime",
+}
 StepFn = Callable[[str], None] | None
 
 # The guest's pending updates, installed in the engine's own network namespace; prints
@@ -91,9 +100,14 @@ def _note(on_step: StepFn, text: str) -> None:
 
 
 def render_config(
-    resources: Resources, guest_arch: pins.GuestArch, vm_type: str, nested: bool = False
+    resources: Resources,
+    guest_arch: pins.GuestArch,
+    vm_type: str,
+    nested: bool = False,
+    image: Path | None = None,
 ) -> str:
-    """The Lima configuration for the engine VM."""
+    """The Lima configuration for the engine VM. With `image`, the guest image is that
+    file on this computer (still checked against its digest) and Lima downloads nothing."""
     template = files("mirrordimensions.engine.provision").joinpath("lima.yaml").read_text("utf-8")
     script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
     # Lima expands Go templates in provisioning scripts; {{.User}} is the guest user.
@@ -101,7 +115,11 @@ def render_config(
     if nested:
         script += "\n" + microvm_script()
     location, digest = pins.GUEST_IMAGES[guest_arch]
-    images = f'  - location: "{location}"\n    arch: "{guest_arch}"\n    digest: "{digest}"'
+    if image is not None:
+        location = str(image)
+    # Written as JSON, which YAML reads: a path with backslashes or quotes stays one value.
+    where = json.dumps(location)
+    images = f'  - location: {where}\n    arch: "{guest_arch}"\n    digest: "{digest}"'
     provision = "\n".join(f"      {line}" if line else "" for line in script.splitlines())
     values = {
         "@@VM_TYPE@@": vm_type,
@@ -231,21 +249,24 @@ class LimaEngine:
         downloads = self.root / "downloads"
         make_dir(downloads, owner_only=True)
         archive = downloads / name
-        if not archive.is_file() or sha256_of(archive) != sha256:
-            _note(on_step, f"Downloading Lima {pins.LIMA_VERSION}")
-            download(pins.lima_url(name), archive)
-        actual = sha256_of(archive)
-        if actual != sha256:
-            archive.unlink(missing_ok=True)
-            raise MirrorError(
-                "The Lima download failed its checksum.",
-                f"Expected {sha256}, got {actual}.",
-                "Run mirror engine setup again; if it repeats, report it (see SECURITY.md).",
-            )
+        obtain(pins.lima_url(name), sha256, archive, f"Lima {pins.LIMA_VERSION}", on_step)
         make_dir(self.lima_dir, owner_only=True)
         with tarfile.open(archive) as tar:
             tar.extractall(self.lima_dir, filter="data")
         self.limactl.chmod(0o700)
+
+    def ensure_guest_image(self, on_step: StepFn = None) -> Path:
+        """The engine's Linux image, on this computer and checked. The mirror downloads it
+        itself, as it does Lima, so one a person fetched by hand serves as well."""
+        guest_arch: pins.GuestArch = "aarch64" if host_arch() == "arm64" else "x86_64"
+        url, digest = pins.GUEST_IMAGES[guest_arch]
+        downloads = self.root / "downloads"
+        make_dir(downloads, owner_only=True)
+        image = downloads / url.rsplit("/", 1)[-1]
+        obtain(
+            url, digest.removeprefix("sha256:"), image, f"{pins.GUEST_OS} for the engine", on_step
+        )
+        return image
 
     def _env(self) -> dict[str, str]:
         env = dict(os.environ)
@@ -303,9 +324,10 @@ class LimaEngine:
                     "Run mirror engine setup without --microvm; agents run as hardened "
                     "containers in the engine VM (decision 0010).",
                 )
+        image = None if self._instance() is not None else self.ensure_guest_image(on_step)
         write_text(
             self.config_path,
-            render_config(resources, guest_arch, vm_type, nested=microvm),
+            render_config(resources, guest_arch, vm_type, nested=microvm, image=image),
             owner_only=True,
         )
         done = self._limactl("validate", str(self.config_path))
@@ -336,7 +358,7 @@ class LimaEngine:
                 timeout=2400,
             )
             if done.returncode != 0:
-                raise _start_error(done)
+                raise self._provision_error(_tail(done))
         return self.start(on_step)
 
     def start(self, on_step: StepFn = None) -> EngineStatus:
@@ -351,7 +373,7 @@ class LimaEngine:
             _note(on_step, "Starting the engine")
             done = self._limactl("start", INSTANCE, "--tty=false", "--timeout=15m", timeout=1200)
             if done.returncode != 0:
-                raise _start_error(done)
+                raise self._provision_error(_tail(done))
         self._restrict_socket()
         self._reprovision_if_changed(on_step)
         return self.status()
@@ -395,11 +417,7 @@ class LimaEngine:
             timeout=1200,
         )
         if done.returncode != 0:
-            raise MirrorError(
-                "Updating the engine failed.",
-                "\n".join(done.stderr.strip().splitlines()[-5:]),
-                "Run mirror engine setup again. If it repeats: mirror engine destroy, then setup.",
-            )
+            raise self._provision_error(_tail(done))
         self.shell("sudo", "sh", "-c", f"mkdir -p /run/engine && echo {wanted} > {APPLIED_MARKER}")
 
     def stop(self) -> None:
@@ -426,6 +444,57 @@ class LimaEngine:
     def shell(self, *command: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
         """Run a command in the guest, for the host admin and the engine's own checks."""
         return self._limactl("shell", "--workdir", "/", INSTANCE, "--", *command, timeout=timeout)
+
+    def python(self, script: str, args: list[str], timeout: float = 180) -> str:
+        """Run a Python script in the engine, sent on standard input; what it printed."""
+        try:
+            done = subprocess.run(
+                [
+                    str(self.limactl),
+                    "shell",
+                    "--workdir",
+                    "/",
+                    INSTANCE,
+                    "--",
+                    "python3",
+                    "-",
+                    *args,
+                ],
+                input=script,
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return done.stdout
+
+    def _provision_error(self, tail: str) -> MirrorError:
+        """Why the engine's own setup failed, as far as the engine can say: which step,
+        and what its network let it reach."""
+        try:
+            stage = self.shell("cat", FAILED_MARKER, timeout=30).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            stage = ""
+        findings = netcheck.from_engine(self.python) if stage in STAGES else []
+        advice = netcheck.engine_advice(findings)
+        if not advice:
+            return MirrorError(
+                "The engine did not finish setting itself up."
+                if stage
+                else "The engine VM did not start.",
+                (f"The step that failed: {STAGES.get(stage, stage)}.\n" if stage else "")
+                + (tail or "No output."),
+                "Run mirror engine setup again; it carries on from where it stopped. The guest "
+                "log: mirror engine shell, then sudo tail /var/log/cloud-init-output.log",
+            )
+        return MirrorError(
+            f"The engine could not download {STAGES[stage]}.",
+            "\n".join(advice[:-2]),
+            "Either of these gets past it:\n  - " + "\n  - ".join(advice[-2:]),
+        )
 
     def update(self) -> UpdateOutcome:
         """Install the guest's pending updates now, in the engine's own network namespace
@@ -514,8 +583,12 @@ def cache_entries() -> list[Path]:
     ]
 
 
+def _tail(done: subprocess.CompletedProcess[str]) -> str:
+    return "\n".join((done.stderr or done.stdout).strip().splitlines()[-5:])
+
+
 def _start_error(done: subprocess.CompletedProcess[str]) -> MirrorError:
-    tail = "\n".join((done.stderr or done.stdout).strip().splitlines()[-5:])
+    tail = _tail(done)
     return MirrorError(
         "The engine VM did not start.",
         tail or f"limactl exited with code {done.returncode}.",
@@ -529,6 +602,18 @@ def sha256_of(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def by_hand(url: str, dest: Path) -> str:
+    """How to get past a download this network will not allow."""
+    return (
+        "Any one of these gets past it:\n"
+        "  - Run: mirror engine network. It says what this network blocks, and why.\n"
+        "  - Move to a network without these limits (home Wi-Fi or a phone hotspot, with "
+        "the VPN off) and run this again. It carries on from here.\n"
+        f"  - Fetch the file yourself: open {url} in a browser, save it as {dest}, and run "
+        "this again. The file is checked before it is used."
+    )
 
 
 def download(url: str, dest: Path) -> None:
@@ -547,6 +632,34 @@ def download(url: str, dest: Path) -> None:
             f"Could not download {dest.name} from {host}.",
             f"{reason}. On a company network this usually means a proxy that must be used, "
             "certificates replaced by the company's own, or a blocked host.",
-            "Run: mirror engine network. It says which, and what to do.",
+            by_hand(url, dest),
         ) from error
     tmp.replace(dest)
+
+
+def obtain(
+    url: str,
+    sha256: str,
+    dest: Path,
+    what: str,
+    on_step: StepFn = None,
+    fetch: Callable[[str, Path], None] = download,
+) -> bool:
+    """Make sure a pinned file is at `dest`: one already there is used if it matches its
+    checksum, whoever put it there. Returns whether it had to be downloaded."""
+    fetched = False
+    if not dest.is_file() or sha256_of(dest) != sha256:
+        _note(on_step, f"Downloading {what}")
+        fetch(url, dest)
+        fetched = True
+    actual = sha256_of(dest)
+    if actual != sha256:
+        dest.unlink(missing_ok=True)
+        raise MirrorError(
+            f"{dest.name} failed its checksum.",
+            f"Expected {sha256}, got {actual}. The file is not the one this version pins: "
+            "a download cut short, or something on the network rewrote it.",
+            "Run this again. If it repeats on another network too, report it (see "
+            "SECURITY.md).\n" + by_hand(url, dest),
+        )
+    return fetched

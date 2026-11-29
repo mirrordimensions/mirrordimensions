@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
+import re
 import socket
 import ssl
+import subprocess
+import sys
 import threading
 import urllib.error
 from collections.abc import Callable, Iterator
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -16,11 +21,15 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from ruamel.yaml import YAML
 
+from mirrordimensions.agents import browser
 from mirrordimensions.engine import lima, netcheck
+from mirrordimensions.engine.base import Resources
 from mirrordimensions.engine.netcheck import Finding, Need
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos import tls
+from mirrordimensions.service import engine as engine_service
 
 HOST = "downloads.northfield-freight.com"
 NEED = Need(host=HOST, what="packages", where="the engine")
@@ -331,3 +340,175 @@ def test_a_failed_download_says_what_to_do(tmp_path: Path, monkeypatch: pytest.M
     assert "UNEXPECTED_EOF" in raised.value.why
     assert "mirror engine network" in raised.value.fix
     assert list(tmp_path.iterdir()) == []
+
+
+# -- from inside the engine, and files fetched by hand ---------------------------------
+
+
+def _engine_python(script: str, args: list[str]) -> str:
+    """Stand in for the engine's Python with this computer's."""
+    done = subprocess.run(
+        [sys.executable, "-", *args], input=script, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_engine_s_own_probe_tells_the_cases_apart(tls_port: int, closing_port: int) -> None:
+    # The script the engine runs, run here against stand-in servers. The stand-in's
+    # certificate is not one this Python trusts, as a company's is not one the engine does.
+    with socket.create_server(("127.0.0.1", 0)) as gone:
+        free = gone.getsockname()[1]
+    printed = _engine_python(netcheck.ENGINE_PROBE, [f"localhost:{tls_port}", f"127.0.0.1:{free}"])
+    rows = [line.split("\t") for line in printed.splitlines()]
+    assert rows[0][:2] == ["localhost", "inspected"]
+    assert rows[0][2] == "signed by Northfield Network Security"
+    assert rows[1][:2] == ["127.0.0.1", "refused"]
+    cut = _engine_python(netcheck.ENGINE_PROBE, [f"localhost:{closing_port}"]).split("\t")
+    assert cut[1] == "cut" and "TLS greeting" in cut[2]
+
+
+def test_what_the_engine_printed_becomes_findings() -> None:
+    asked: list[list[str]] = []
+
+    def engine(_script: str, args: list[str]) -> str:
+        asked.append(args)
+        return (
+            "download.docker.com\tinspected\tsigned by Northfield Network Security\n"
+            "ports.ubuntu.com\topen\t\n"
+            "gvisor.dev\tsilent\tno answer in 10 seconds\n"
+            "not-asked.northfield-freight.com\topen\t\n"
+            "quay.io\tsomething else\t\n"
+        )
+
+    found = netcheck.from_engine(engine, "macos", "arm64")
+    places = set(asked[0])
+    assert {"ports.ubuntu.com:80", "download.docker.com:443"} <= places
+    assert all(":" in item for item in places) and "github.com:443" not in places
+    assert [(f.host, f.outcome) for f in found] == [
+        ("download.docker.com", "inspected"),
+        ("ports.ubuntu.com", "open"),
+        ("gvisor.dev", "silent"),
+    ]
+    assert all(f.seen_from == "the engine" for f in found) and not found[0].trusted
+    said = netcheck.engine_advice(found)
+    assert "(signed by Northfield Network Security)" in said[0]
+    assert said[0].partition(" for: ")[2].split(". ")[0] == "download.docker.com"
+    assert "gvisor.dev (silent)" in said[1]
+    assert "hotspot" in said[2] and "mirror engine fetch" in said[2]
+    assert netcheck.engine_advice(found[1:2]) == []
+    # Once the engine has been asked, the report says what it met, not what is likely.
+    whole = netcheck.advice([_finding("inspected", detail="signed by Northfield"), *found], "")
+    assert not any("is likely to fail" in line for line in whole)
+    assert any("From inside the engine" in line for line in whole)
+
+
+def test_a_file_fetched_by_hand_is_used_if_it_matches(tmp_path: Path) -> None:
+    dest = tmp_path / "lima.tar.gz"
+    dest.write_bytes(b"the pinned file")
+    digest = hashlib.sha256(b"the pinned file").hexdigest()
+
+    def never(_url: str, _dest: Path) -> None:
+        raise AssertionError("a file that matches is not downloaded again")
+
+    url = "https://downloads.northfield-freight.com/lima.tar.gz"
+    assert lima.obtain(url, digest, dest, "Lima", fetch=never) is False
+    # A wrong file is replaced by a download, and a download that is still wrong is
+    # removed and refused, with the way to fetch it by hand.
+    dest.write_bytes(b"something else")
+    said: list[str] = []
+    fetched = lima.obtain(
+        url,
+        digest,
+        dest,
+        "Lima",
+        said.append,
+        fetch=lambda _u, d: d.write_bytes(b"the pinned file"),
+    )
+    assert fetched is True and said == ["Downloading Lima"]
+    dest.unlink()
+    with pytest.raises(MirrorError) as raised:
+        lima.obtain(url, digest, dest, "Lima", fetch=lambda _u, d: d.write_bytes(b"rewritten"))
+    assert "checksum" in raised.value.what and not dest.exists()
+    assert url in raised.value.fix and str(dest) in raised.value.fix
+
+
+def test_a_failed_download_offers_three_ways_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cut(*_args: object, **_kwargs: object) -> None:
+        raise urllib.error.URLError("certificate verify failed")
+
+    monkeypatch.setattr(lima.urllib.request, "urlopen", cut)
+    url = "https://downloads.northfield-freight.com/a/image.img"
+    with pytest.raises(MirrorError) as raised:
+        lima.download(url, tmp_path / "image.img")
+    fix = raised.value.fix
+    assert "mirror engine network" in fix and "hotspot" in fix
+    assert f"open {url} in a browser" in fix and str(tmp_path / "image.img") in fix
+
+
+class _Engine(lima.LimaEngine):
+    """An engine whose guest answers as told."""
+
+    def __init__(self, root: Path, stage: str, printed: str) -> None:
+        super().__init__(root)
+        self.stage, self.printed = stage, printed
+
+    def shell(self, *command: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(command), 0, self.stage + "\n", "")
+
+    def python(self, script: str, args: list[str], timeout: float = 180) -> str:
+        return self.printed
+
+
+def test_a_failed_step_in_the_engine_is_explained_by_its_network(tmp_path: Path) -> None:
+    blocked = "download.docker.com\tinspected\tsigned by Northfield Network Security\n"
+    error = lima.LimaEngine._provision_error(_Engine(tmp_path, "docker", blocked), "curl: (60)")  # pyright: ignore[reportPrivateUsage]
+    assert error.what == "The engine could not download Docker's signing key."
+    assert "Northfield Network Security" in error.why
+    assert "hotspot" in error.fix and "restricted-networks.md" in error.fix
+    # A step that failed for another reason keeps its own output and says which step.
+    other = lima.LimaEngine._provision_error(  # pyright: ignore[reportPrivateUsage]
+        _Engine(tmp_path, "install", "download.docker.com\topen\t\n"), "dpkg: error"
+    )
+    assert "did not finish" in other.what
+    assert "Docker and gVisor" in other.why and "dpkg: error" in other.why
+    # No step recorded: the VM itself did not come up.
+    none = lima.LimaEngine._provision_error(_Engine(tmp_path, "", ""), "vz: not permitted")  # pyright: ignore[reportPrivateUsage]
+    assert none.what == "The engine VM did not start." and "vz: not permitted" in none.why
+
+
+def test_provisioning_names_each_step_that_downloads() -> None:
+    script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
+    named = re.findall(r"^\s*STAGE=(\w+)$", script, re.MULTILINE)
+    assert named == ["start", "packages", "docker", "gvisor", "install", "configure"]
+    assert set(named) - {"start", "configure"} <= set(lima.STAGES)
+    assert (
+        f"FAILED={lima.FAILED_MARKER}" in script
+        and 'trap \'echo "$STAGE" > "$FAILED"\' ERR' in script
+    )
+    config = files("mirrordimensions.engine.provision").joinpath("lima.yaml").read_text("utf-8")
+    assert f"test -f {lima.FAILED_MARKER}" in config
+
+
+def test_the_engine_s_linux_can_be_a_file_on_this_computer(tmp_path: Path) -> None:
+    image = tmp_path / "ubuntu.img"
+    text = lima.render_config(
+        Resources(cpus=2, memory_gb=4, disk_gb=20), "aarch64", "vz", image=image
+    )
+    loaded = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
+    assert loaded["images"] == [
+        {"location": str(image), "arch": "aarch64", "digest": lima.pins.GUEST_IMAGES["aarch64"][1]}
+    ]
+
+
+def test_every_image_a_first_world_runs_is_listed_once() -> None:
+    wanted = engine_service.world_images()
+    assert len(wanted) == len(set(wanted))
+    names = {image.split("@")[0] for image, _platform in wanted}
+    assert {"gitea/gitea:28.4.0-rootless", "postgres:17-alpine", "coredns/coredns:1.15.0"} <= names
+    assert ("alpine:3.22", "linux/amd64") in wanted
+    # Everything but the engine check's own probe is pinned by digest.
+    assert all("@sha256:" in image for image, _platform in wanted if image != "alpine:3.22")
+    assert browser.dockerfile(b"pem")["Dockerfile"].decode().startswith(browser._BASE_STEPS)  # pyright: ignore[reportPrivateUsage]
