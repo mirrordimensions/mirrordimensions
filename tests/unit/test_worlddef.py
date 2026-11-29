@@ -13,7 +13,7 @@ from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.network.sandbox import plan_from
-from mirrordimensions.project import Project
+from mirrordimensions.project import Project, draw_seed
 from mirrordimensions.service import validate
 from mirrordimensions.service.world import diff_dumps, run_stages
 from mirrordimensions.service.worlddef import (
@@ -26,6 +26,7 @@ from mirrordimensions.service.worlddef import (
     system_notes,
     world_status,
 )
+from mirrordimensions.world.names import CompanySuggestion
 
 
 def test_template_and_named_systems(tmp_path: Path) -> None:
@@ -46,6 +47,20 @@ def test_template_and_named_systems(tmp_path: Path) -> None:
     assert [a.product for a in plan_from(manifest).apps] == ["gitea"]
 
 
+@pytest.mark.parametrize("domain", ["acme_pay.com", "acme", "acme pay.com"])
+def test_a_domain_the_world_cannot_use_is_refused_before_anything_is_written(
+    tmp_path: Path, domain: str
+) -> None:
+    company = CompanySuggestion(name="Acme Pay", domain=domain, industry="payments-fintech")
+    with pytest.raises(MirrorError, match="not a domain name"):
+        new_world(tmp_path / "w", template="software-team", seed=7, company=company)
+    assert not (tmp_path / "w").exists()
+    # The same folder takes a good domain afterwards.
+    good = CompanySuggestion(name="Acme Pay", domain="acme-pay.com", industry="payments-fintech")
+    root = new_world(tmp_path / "w", template="software-team", seed=7, company=good)
+    assert validate(Project(root=root)) == []
+
+
 def test_state_and_stage_invalidation(tmp_path: Path) -> None:
     root = new_world(tmp_path / "w", seed=7)
     assert world_status(Project(root=root)).state == "defined"
@@ -57,6 +72,20 @@ def test_state_and_stage_invalidation(tmp_path: Path) -> None:
     assert first_stage_affected({**base, "data": "x"}, base) == 4
     assert first_stage_affected({**base, "systems": "x"}, base) == 2
     assert first_stage_affected({**base, "company": "x"}, base) == 1
+
+
+def test_a_new_world_gets_a_wide_seed_the_portal_can_hold(tmp_path: Path) -> None:
+    # Decision 0031: about 53 bits, 16 digits, and below 2**53 so JavaScript holds it exactly.
+    seeds = {draw_seed() for _ in range(200)}
+    assert len(seeds) == 200
+    assert all(10**15 <= s < 2**53 for s in seeds)
+    manifest, _ = load_model(new_world(tmp_path / "wide") / "mirror.yaml", Manifest)
+    assert manifest is not None and manifest.company.seed >= 10**15
+
+
+def test_a_world_keeps_the_seed_it_was_given(tmp_path: Path) -> None:
+    manifest, _ = load_model(new_world(tmp_path / "kept", seed=48213) / "mirror.yaml", Manifest)
+    assert manifest is not None and manifest.company.seed == 48213
 
 
 def test_clone_with_a_new_seed_keeps_the_shape(tmp_path: Path) -> None:

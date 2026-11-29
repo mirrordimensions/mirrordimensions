@@ -6,21 +6,21 @@ from __future__ import annotations
 
 import hashlib
 import json
-import secrets
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from ruamel.yaml import YAML
 
 from mirrordimensions.catalog.index import Match, match_systems
+from mirrordimensions.config.common import Hostname
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.network.ca import create_root_ca
-from mirrordimensions.project import MANIFEST, STATE_DIR, Project
+from mirrordimensions.project import MANIFEST, STATE_DIR, Project, draw_seed
 from mirrordimensions.service.project import PROJECT_GITIGNORE, render_manifest
 from mirrordimensions.world.names import CompanySuggestion, slug, suggest_company
 
@@ -230,7 +230,7 @@ def load_draft(root: Path) -> Draft:
     path = draft_path(root)
     if path.is_file():
         return Draft.model_validate_json(path.read_text(encoding="utf-8"))
-    return Draft(seed=secrets.randbelow(900_000) + 100_000)
+    return Draft(seed=draw_seed())
 
 
 def save_draft(root: Path, draft: Draft) -> list[Change]:
@@ -426,6 +426,28 @@ def _with_import(root: Path, draft: Draft) -> list[Change]:
     return changes
 
 
+_HOSTNAME: TypeAdapter[str] = TypeAdapter(Hostname)
+
+
+def check_company(company: CompanySuggestion) -> None:
+    """Refuse a company name or domain the definition cannot hold, before anything is written."""
+    if not 2 <= len(company.name.strip()) <= 80:
+        raise MirrorError(
+            f"The company name {company.name!r} is too short or too long.",
+            "It needs 2 to 80 characters.",
+            "Choose another name with --company.",
+        )
+    try:
+        _HOSTNAME.validate_python(company.domain)
+    except ValidationError:
+        raise MirrorError(
+            f"{company.domain!r} is not a domain name the world can use.",
+            "A domain is labels of letters, digits and hyphens joined by dots, such as acme-pay.com;"
+            " underscores and spaces are not allowed.",
+            "Choose another domain with --domain.",
+        ) from None
+
+
 def _write_world(root: Path, draft: Draft) -> Path:
     root = root.resolve()
     existing = root / MANIFEST
@@ -437,8 +459,9 @@ def _write_world(root: Path, draft: Draft) -> Path:
         from mirrordimensions.service import imports
 
         imports.ready(Project(root=root))  # refuses, saying what is left to settle
-    text = render_world(root, draft, status="defined")
     company = draft.company or suggest_company(draft.seed, attempt=draft.attempt)
+    check_company(company)
+    text = render_world(root, draft, status="defined")
     make_dir(root)
     write_text(existing, text)
     _with_import(root, draft)
@@ -470,7 +493,7 @@ def new_world(
     substitute: bool = True,
 ) -> Path:
     """Write a definition in one go: a template, or named systems matched against the catalog."""
-    seed = seed if seed is not None else secrets.randbelow(900_000) + 100_000
+    seed = seed if seed is not None else draw_seed()
     draft = Draft(
         seed=seed,
         company=company or suggest_company(seed, industry),
@@ -551,7 +574,7 @@ def clone_world(src: Path, dst: Path, new_seed: bool = False) -> Path:
     text = source.manifest_path.read_text(encoding="utf-8")
     seed = manifest.company.seed
     if new_seed:
-        seed = secrets.randbelow(900_000) + 100_000
+        seed = draw_seed()
         company = suggest_company(seed, manifest.company.industry)
         old = manifest.company
         text = (

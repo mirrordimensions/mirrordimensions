@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import secrets
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +19,7 @@ from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.hostos.info import HostInfo, host_info
 from mirrordimensions.network.ca import create_root_ca
-from mirrordimensions.project import MANIFEST, STATE_DIR, Project, find_project
+from mirrordimensions.project import MANIFEST, STATE_DIR, Project, draw_seed, find_project
 from mirrordimensions.world import denylist
 from mirrordimensions.world.names import CompanySuggestion, slug, suggest_company
 
@@ -92,7 +91,7 @@ def init_project(
             "Choose another folder, or edit the existing manifest.",
         )
     if seed is None:
-        seed = secrets.randbelow(900_000) + 100_000
+        seed = draw_seed()
     company = suggest_company(seed, industry)
     project_name = (slug(name or root.name) or slug(company.name))[:63].rstrip("-")
     if not project_name or not project_name[0].isalpha():
