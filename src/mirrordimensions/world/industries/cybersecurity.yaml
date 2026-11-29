@@ -528,3 +528,12 @@ comments:
   - '{b_cm_check}{c_sep} the tenant filter may be it.'
   - Which tenant was this on?
   - '{b_g_ask} the sensor version?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - subscription invoice/subscription invoices
+  - renewal bill/renewal bills
+payers:
+  - customer/customers
+  - tenant/tenants
+  - client/clients

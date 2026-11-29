@@ -1329,3 +1329,12 @@ systems:
     - snowflake
     - guidewire
     - applied epic
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - premium notice/premium notices
+  - installment bill/installment bills
+  - statement/statements
+payers:
+  - policyholder/policyholders
+  - insured/insureds
+  - agent/agents

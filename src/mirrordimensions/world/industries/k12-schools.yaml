@@ -574,3 +574,12 @@ chat:
       replies:
         - ["{c_ack}", "{c_thanks}", "{c_em}"]
         - ["have a good one", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - fee statement/fee statements
+  - statement/statements
+  - bill/bills
+payers:
+  - family/families
+  - student/students
+  - guardian/guardians

@@ -1091,3 +1091,12 @@ comments:
   - Does this touch the settlement run?
   - Ask asset finance before changing it.
   - Site operations would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - settlement statement/settlement statements
+  - energy bill/energy bills
+payers:
+  - offtaker/offtakers
+  - customer/customers
+  - counterparty/counterparties

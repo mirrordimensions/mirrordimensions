@@ -875,3 +875,12 @@ lines:
     - "{s_un_a} the tax rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} handles exemptions? {s_un_c}"
     - "{s_un_a} why the lane sync slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - account statement/account statements
+  - order bill/order bills
+payers:
+  - business account/business accounts
+  - customer/customers
+  - shopper/shoppers

@@ -572,3 +572,12 @@ comments:
   - Which client was this on?
   - Did finance see this on the {b_doc}?
   - '{b_g_ask} the engagement code?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - services invoice/services invoices
+  - retainer bill/retainer bills
+payers:
+  - client/clients
+  - customer/customers
+  - account/accounts

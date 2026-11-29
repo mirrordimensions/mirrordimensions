@@ -1312,3 +1312,12 @@ incidents:
       - '{s_sess_fix|cap}'
       - '{s_sess_fix|cap}, check the domain'
       - Put the cookie domain back
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - utility bill/utility bills
+  - bill/bills
+  - fee notice/fee notices
+payers:
+  - resident/residents
+  - ratepayer/ratepayers
+  - applicant/applicants

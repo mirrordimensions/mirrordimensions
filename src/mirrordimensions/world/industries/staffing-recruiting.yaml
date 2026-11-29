@@ -495,3 +495,12 @@ incidents:
       - "Paginate the timesheet list"
       - "Portal: page the timesheet list"
       - "Load timesheets in pages"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - timesheet invoice/timesheet invoices
+  - placement bill/placement bills
+payers:
+  - client/clients
+  - employer/employers
+  - customer/customers

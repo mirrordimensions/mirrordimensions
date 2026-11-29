@@ -1183,3 +1183,12 @@ comments:
   - Does this touch the bill run?
   - Ask regulatory affairs before changing it.
   - Customer care would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - bill/bills
+  - utility bill/utility bills
+  - statement/statements
+payers:
+  - customer/customers
+  - ratepayer/ratepayers
+  - account holder/account holders

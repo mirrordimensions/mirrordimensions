@@ -1086,3 +1086,12 @@ chat:
             - '{c_yes}, done'
         -   - '{s_thx}'
             - ''
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - order invoice/order invoices
+  - chargeback statement/chargeback statements
+payers:
+  - wholesaler/wholesalers
+  - distributor/distributors
+  - customer/customers

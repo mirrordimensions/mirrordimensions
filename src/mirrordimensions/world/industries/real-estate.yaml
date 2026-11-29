@@ -541,3 +541,12 @@ chat:
       replies:
         - ["{c_ack}", "{c_thanks}", "no problem"]
         - ["enjoy the time off", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - rent statement/rent statements
+  - statement/statements
+  - invoice/invoices
+payers:
+  - tenant/tenants
+  - resident/residents
+  - owner/owners

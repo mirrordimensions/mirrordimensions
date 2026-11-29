@@ -1102,3 +1102,12 @@ chat:
             - '{c_yes}, done'
         -   - '{s_thx}'
             - ''
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - collaboration invoice/collaboration invoices
+  - milestone bill/milestone bills
+payers:
+  - partner/partners
+  - sponsor/sponsors
+  - customer/customers

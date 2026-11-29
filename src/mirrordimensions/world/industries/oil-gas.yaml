@@ -1231,3 +1231,12 @@ comments:
   - Ask the field before changing meters.
   - '{og_cm_close}'
   - Control room would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - transport invoice/transport invoices
+  - statement/statements
+payers:
+  - shipper/shippers
+  - customer/customers
+  - counterparty/counterparties

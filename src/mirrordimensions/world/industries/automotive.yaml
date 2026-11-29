@@ -1485,3 +1485,12 @@ incidents:
     fix_message:
       - '{s_load_fix|cap}'
       - Skip bad station rows, log them
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - parts invoice/parts invoices
+  - shipment bill/shipment bills
+payers:
+  - dealer/dealers
+  - customer/customers
+  - plant/plants

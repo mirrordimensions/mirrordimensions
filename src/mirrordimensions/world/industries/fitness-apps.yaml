@@ -891,3 +891,12 @@ lines:
     - "{s_un_a} the renewal rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} handles store refunds? {s_un_c}"
     - "{s_un_a} why sync slowed down? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - subscription receipt/subscription receipts
+  - statement/statements
+payers:
+  - subscriber/subscribers
+  - member/members
+  - employer/employers

@@ -541,3 +541,12 @@ comments:
   - '{b_cm_check}{c_sep} the entitlement table may be it.'
   - Which edition was this on?
   - '{b_g_ask} the plan code?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - subscription bill/subscription bills
+  - ad invoice/ad invoices
+payers:
+  - subscriber/subscribers
+  - advertiser/advertisers
+  - reader/readers

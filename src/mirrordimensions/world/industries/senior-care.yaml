@@ -556,3 +556,12 @@ comments:
   - Family support can confirm.
   - A state rule may apply.
   - 'Use the visit id, {not/never} the name.'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - statement/statements
+  - monthly bill/monthly bills
+  - invoice/invoices
+payers:
+  - resident/residents
+  - family/families
+  - payer/payers
