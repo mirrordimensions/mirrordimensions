@@ -18,6 +18,13 @@ import ssl
 
 def outbound_context(roots: str | None = None) -> ssl.SSLContext:
     """A client context that trusts this computer's roots (or the file given)."""
-    context = ssl.create_default_context(cafile=roots)
+    context = strict_context(roots)
     context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
+def strict_context(roots: str | None = None) -> ssl.SSLContext:
+    """Python's own default checks, for telling the two apart (engine/netcheck.py)."""
+    context = ssl.create_default_context(cafile=roots)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context

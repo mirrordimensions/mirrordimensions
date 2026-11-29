@@ -121,6 +121,7 @@ def pki(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 def _tls(pki: tuple[Path, Path, Path]) -> Iterator[int]:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(pki[1], pki[2])
 
     def handle(conn: socket.socket) -> None:
@@ -170,7 +171,7 @@ def test_a_company_root_this_computer_trusts_but_python_finds_too_bare(
     assert (found.outcome, found.trusted) == ("inspected", True)
     assert found.detail == "signed by Northfield Network Security"
     with pytest.raises(ssl.SSLCertVerificationError, match="key usage"):
-        ssl.create_default_context(cafile=root).wrap_socket(
+        tls.strict_context(root).wrap_socket(
             socket.create_connection(("127.0.0.1", bare_port)), server_hostname=HOST
         )
     with tls.outbound_context(root).wrap_socket(
@@ -282,7 +283,7 @@ def test_what_setup_needs_differs_by_computer() -> None:
     assert mac["github.com"].where == "this computer"
     assert mac["ports.ubuntu.com"].port == 80 and "archive.ubuntu.com" not in mac
     windows = {n.host for n in netcheck.needs("windows", "x64")}
-    assert "releases.ubuntu.com" in windows and "github.com" not in windows
+    assert {"releases.ubuntu.com"} <= windows and not {"github.com"} & windows
     assert {"archive.ubuntu.com", "security.ubuntu.com"} <= windows
     # Whatever the engine downloads from is the same on every computer.
     assert {"download.docker.com", "gvisor.dev", "registry-1.docker.io", "quay.io"} <= windows
@@ -326,7 +327,7 @@ def test_a_failed_download_says_what_to_do(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(lima.urllib.request, "urlopen", cut)
     with pytest.raises(MirrorError) as raised:
         lima.download("https://downloads.northfield-freight.com/a/lima.tar.gz", tmp_path / "l.tgz")
-    assert "downloads.northfield-freight.com" in raised.value.what
+    assert raised.value.what == "Could not download l.tgz from downloads.northfield-freight.com."
     assert "UNEXPECTED_EOF" in raised.value.why
     assert "mirror engine network" in raised.value.fix
     assert list(tmp_path.iterdir()) == []

@@ -26,7 +26,7 @@ from cryptography.x509.oid import NameOID
 from pydantic import BaseModel
 
 from mirrordimensions.hostos.info import Arch, HostOS, host_arch, host_os
-from mirrordimensions.hostos.tls import outbound_context
+from mirrordimensions.hostos.tls import outbound_context, strict_context
 
 Where = Literal["this computer", "the engine"]
 Outcome = Literal["open", "inspected", "cut", "refused", "silent", "no name", "proxy"]
@@ -238,7 +238,7 @@ def probe(
     # First as Python checks by default; then as a download does (hostos/tls.py). A chain
     # that passes only the second is one a company's own root signed.
     try:
-        with ssl.create_default_context(cafile=roots).wrap_socket(sock, server_hostname=need.host):
+        with strict_context(roots).wrap_socket(sock, server_hostname=need.host):
             return finding("open")
     except ssl.SSLCertVerificationError as error:
         said = error.verify_message
@@ -258,6 +258,7 @@ def probe(
 def _who_signed(connect: Callable[[], socket.socket], host: str) -> str:
     """Who issued the certificate a host showed, read without trusting it."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # only to read the issuer's name; nothing is sent
     try:
