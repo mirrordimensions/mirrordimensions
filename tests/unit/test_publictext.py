@@ -5,14 +5,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from ruamel.yaml import YAML
 
 from mirrordimensions.config.manifest import Manifest
+from mirrordimensions.errors import MirrorError
+from mirrordimensions.network.egress_check import DoctorReport
 from mirrordimensions.service.project import render_manifest
+from mirrordimensions.service.sandbox import public_text_check
 from mirrordimensions.world import publictext
+from mirrordimensions.world.compose import Composer, may_end_on_last
 from mirrordimensions.world.generate import generate
 from mirrordimensions.world.model import Comment, Issue, Repository, World
 from mirrordimensions.world.names import suggest_company
+from mirrordimensions.world.rng import Rng
 
 
 def _world(issues: list[Issue]) -> World:
@@ -124,3 +130,81 @@ def test_a_yaml_comment_does_not_hide_a_run(tmp_path: Path) -> None:
         ago=1,
     )
     assert publictext.check(_world([issue]), grams).public == 1
+
+
+def _copied_from_the_package() -> Issue:
+    # A sentence of this package's own, as a world would hold it if text were copied in.
+    return Issue(
+        number=1,
+        title="Check",
+        body=(publictext.__doc__ or "").split("\n\n")[1].replace("\n", " "),
+        author="p001",
+        ago=10,
+    )
+
+
+def test_a_world_over_the_limit_is_refused_and_one_within_it_is_not() -> None:
+    over = publictext.check(_world([_copied_from_the_package()]))
+    assert not over.within_limit
+    with pytest.raises(MirrorError) as refused:
+        over.refuse()
+    assert "company.seed" in refused.value.fix and "8 words" in refused.value.why
+    publictext.check(_world([])).refuse()
+
+
+def test_doctor_counts_public_text_under_undetectability() -> None:
+    world = _world([_copied_from_the_package()])
+    failed = public_text_check(world, frozenset())
+    assert (failed.suite, failed.outcome) == ("content", "fail")
+    report = DoctorReport(isolation="full", boundary="dedicated-vm", checks=[])
+    assert report.all_held
+    report.add(failed)
+    assert report.undetectability == "failed" and not report.all_held
+    assert report.isolation == "full" and report.coverage == "complete"
+    # The user's own text is theirs, not the package's, and is left out.
+    skipped = public_text_check(
+        world, frozenset({f"Check. {world.repositories[0].issues[0].body}"})
+    )
+    assert skipped.outcome == "pass"
+    held = DoctorReport(isolation="full", boundary="dedicated-vm", checks=[])
+    held.add(skipped)
+    assert held.all_held
+
+
+@pytest.mark.parametrize(
+    "industry", ["general", "logistics", "hospitals", "insurance-pc", "state-government", "banking"]
+)
+def test_a_world_from_any_industry_is_within_the_limit(industry: str) -> None:
+    seed = 90210
+    text = render_manifest("northfield-ops", suggest_company(seed, industry), seed)
+    world = generate(Manifest.model_validate(YAML(typ="safe").load(text)))  # pyright: ignore[reportUnknownMemberType]
+    report = publictext.check(world)
+    assert report.within_limit, report.line()
+    report.refuse()
+
+
+def test_joined_texts_never_pair_entries_that_are_neighbours_in_a_profile() -> None:
+    # A list's last entry is followed in the file by the next list's first, so joined they
+    # would be the profile's own words. Many draws, none makes that pairing.
+    title = ["Booking shows {a/b} twice", "Calendar is wrong"]
+    first = ["Staff saw it.", "Users saw it."]
+    second = ["Two people got one slot.", "The page and calendar disagree."]
+    only = ["It matters most near the deadline."]
+    lists = [title, first, second, only]
+    # The one-entry list must give its first, so no list before it may give its last.
+    assert may_end_on_last(lists) == [False, False, False, True]
+    assert may_end_on_last([title, first, [*second, "A third way to say it."], only]) == [
+        True,
+        True,
+        False,
+        True,
+    ]
+    for seed in range(300):
+        said = Composer(Rng(seed, "t"), {})
+        may_end = may_end_on_last(lists)
+        texts = [said.next_in_run(a, {}, ok) for a, ok in zip(lists, may_end, strict=True)]
+        for k in range(len(lists) - 1):
+            assert (texts[k], texts[k + 1]) != (lists[k][-1], lists[k + 1][0]), (seed, k)
+    # With room to choose, every entry still comes up.
+    seen = {Composer(Rng(s, "t"), {}).next_in_run(first, {}) for s in range(60)}
+    assert seen == set(first)

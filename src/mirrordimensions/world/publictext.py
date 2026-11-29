@@ -4,7 +4,8 @@
 The project is open source and models may be trained on it, so a world whose text is in the
 repository can be recognised. Every text the agent can read is compared with the text of the
 installed package: a text counts as public when it holds a run of `RUN` or more words found
-there (decision 0029). The comparison is offline; nothing is sent anywhere.
+there (decision 0029). The comparison is offline; nothing is sent anywhere. A world over
+the limit is not built, and `mirror doctor` counts it as a failed check.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from mirrordimensions.errors import MirrorError
 from mirrordimensions.world.model import World
 
 RUN = 8
@@ -48,6 +50,20 @@ class PublicTextReport(BaseModel):
     @property
     def within_limit(self) -> bool:
         return self.share <= self.limit
+
+    def refuse(self) -> None:
+        """Stop when the world is over the limit: an agent that has read the published
+        package could recognise this world's text (decision 0029, point 2)."""
+        if self.within_limit:
+            return
+        raise MirrorError(
+            "This world's text is too close to the published package.",
+            self.line() + ".",
+            "Change company.seed in mirror.yaml and run mirror world create again. If a "
+            "seed folder or a profile of your own holds text copied from the package's "
+            "documentation, remove it. If it happens with neither, report it: it is a "
+            "fault in the generator.",
+        )
 
     def line(self) -> str:
         parts = ", ".join(f"{k.kind} {k.public}/{k.total}" for k in self.kinds if k.total)
