@@ -117,7 +117,9 @@ def render_config(
     location, digest = pins.GUEST_IMAGES[guest_arch]
     if image is not None:
         location = str(image)
-    images = f'  - location: "{location}"\n    arch: "{guest_arch}"\n    digest: "{digest}"'
+    # Written as JSON, which YAML reads: a path with backslashes or quotes stays one value.
+    where = json.dumps(location)
+    images = f'  - location: {where}\n    arch: "{guest_arch}"\n    digest: "{digest}"'
     provision = "\n".join(f"      {line}" if line else "" for line in script.splitlines())
     values = {
         "@@VM_TYPE@@": vm_type,

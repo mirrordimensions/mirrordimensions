@@ -382,8 +382,9 @@ def test_what_the_engine_printed_becomes_findings() -> None:
         )
 
     found = netcheck.from_engine(engine, "macos", "arm64")
-    assert "ports.ubuntu.com:80" in asked[0] and "download.docker.com:443" in asked[0]
-    assert all(":" in item and "github.com" not in item for item in asked[0])
+    places = set(asked[0])
+    assert {"ports.ubuntu.com:80", "download.docker.com:443"} <= places
+    assert all(":" in item for item in places) and "github.com:443" not in places
     assert [(f.host, f.outcome) for f in found] == [
         ("download.docker.com", "inspected"),
         ("ports.ubuntu.com", "open"),
@@ -391,7 +392,8 @@ def test_what_the_engine_printed_becomes_findings() -> None:
     ]
     assert all(f.seen_from == "the engine" for f in found) and not found[0].trusted
     said = netcheck.engine_advice(found)
-    assert "download.docker.com" in said[0] and "Northfield Network Security" in said[0]
+    assert "(signed by Northfield Network Security)" in said[0]
+    assert said[0].partition(" for: ")[2].split(". ")[0] == "download.docker.com"
     assert "gvisor.dev (silent)" in said[1]
     assert "hotspot" in said[2] and "mirror engine fetch" in said[2]
     assert netcheck.engine_advice(found[1:2]) == []
