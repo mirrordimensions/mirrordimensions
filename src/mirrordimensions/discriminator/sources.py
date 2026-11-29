@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos.tls import outbound_context
 
 RAW = "https://raw.githubusercontent.com"
 LIMIT = 400_000  # bytes: a page far larger than any listed here is not a page
@@ -107,7 +108,7 @@ def _download(url: str) -> bytes:
         )
     request = urllib.request.Request(url, headers={"User-Agent": "mirrordimensions"})  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=30, context=outbound_context()) as response:  # noqa: S310
             return response.read(LIMIT + 1)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise MirrorError(

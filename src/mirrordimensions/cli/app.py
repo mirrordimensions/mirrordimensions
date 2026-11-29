@@ -2268,6 +2268,30 @@ def engine_check(ctx: typer.Context) -> None:
         raise typer.Exit(1)
 
 
+@engine_app.command("network")
+def engine_network(ctx: typer.Context) -> None:
+    """Check that this network lets setup download what it needs: proxies, replaced certificates, blocked hosts."""
+    from mirrordimensions.service import engine as svc
+
+    st = _state(ctx)
+    report = svc.check_network()
+    if st.out.json_mode:
+        st.out.document(report)
+    else:
+        for f in report.findings:
+            said = f"{f.host}  ({f.what}, fetched by {f.where}"
+            said += f", through the proxy {f.via})" if f.via else ")"
+            if f.outcome == "open":
+                st.out.ok(said)
+            else:
+                st.out.fail(f"{said}: {f.outcome}" + (f", {f.detail}" if f.detail else ""))
+        st.out.line()
+        for text in report.advice:
+            st.out.line(text)
+    if not report.clear:
+        raise typer.Exit(1)
+
+
 @engine_app.command("update")
 def engine_update(
     ctx: typer.Context,
