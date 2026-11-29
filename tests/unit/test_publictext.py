@@ -89,15 +89,16 @@ def test_the_corpus_is_the_package_and_skips_the_built_portal() -> None:
     assert not any(n.startswith(("portal/static", "portal/web")) for n in names)
 
 
-def test_repository_files_are_still_reported() -> None:
+def test_repository_files_are_counted_and_are_not_public() -> None:
     # Composed text is under the limit (test_profiles.py). The code in the core repositories
-    # is still fixed (content.py), and the check says so rather than hiding it.
+    # is written for each world (test_code.py), and the check reads every file to say so.
     seed = 48213
     text = render_manifest("northfield-ops", suggest_company(seed), seed)
     world = generate(Manifest.model_validate(YAML(typ="safe").load(text)))  # pyright: ignore[reportUnknownMemberType]
     report = publictext.check(world)
     files = next(k for k in report.kinds if k.kind == "file")
-    assert files.public > files.total // 2
+    assert files.total > 30 and files.public == 0
+    assert report.within_limit, report.line()
     assert "decision 0029" in report.line()
 
 
