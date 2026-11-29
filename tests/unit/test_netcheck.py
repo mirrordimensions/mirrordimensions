@@ -20,6 +20,7 @@ from cryptography.x509.oid import NameOID
 from mirrordimensions.engine import lima, netcheck
 from mirrordimensions.engine.netcheck import Finding, Need
 from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos import tls
 
 HOST = "downloads.northfield-freight.com"
 NEED = Need(host=HOST, what="packages", where="the engine")
@@ -29,20 +30,36 @@ def _name(org: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, org)])
 
 
-def _certificates(folder: Path) -> tuple[Path, Path, Path]:
-    """A company's own root and a certificate it issued for HOST: (root, cert, key)."""
+def _certificates(folder: Path, bare: bool = False) -> tuple[Path, Path, Path]:
+    """A company's own root and a certificate it issued for HOST: (root, cert, key).
+
+    A bare root has no key usage extension, as many company roots do not."""
     now = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
     later = now + datetime.timedelta(days=3650)
     root_key = ec.generate_private_key(ec.SECP256R1())
+    usage = x509.KeyUsage(
+        digital_signature=True,
+        key_cert_sign=True,
+        crl_sign=True,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        encipher_only=False,
+        decipher_only=False,
+    )
+    builder = x509.CertificateBuilder()
+    if not bare:
+        builder = builder.add_extension(usage, critical=True)
     root = (
-        x509.CertificateBuilder()
-        .subject_name(_name("Northfield Network Security"))
+        builder.subject_name(_name("Northfield Network Security"))
         .issuer_name(_name("Northfield Network Security"))
         .public_key(root_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now)
         .not_valid_after(later)
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(root_key.public_key()), False)
         .sign(root_key, hashes.SHA256())
     )
     key = ec.generate_private_key(ec.SECP256R1())
@@ -55,6 +72,9 @@ def _certificates(folder: Path) -> tuple[Path, Path, Path]:
         .not_valid_before(now)
         .not_valid_after(later)
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(HOST)]), critical=False)
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(root_key.public_key()), False
+        )
         .sign(root_key, hashes.SHA256())
     )
     paths = (folder / "root.pem", folder / "cert.pem", folder / "key.pem")
@@ -99,15 +119,14 @@ def pki(tmp_path: Path) -> tuple[Path, Path, Path]:
     return _certificates(tmp_path)
 
 
-@pytest.fixture
-def tls_port(pki: tuple[Path, Path, Path]) -> Iterator[int]:
+def _tls(pki: tuple[Path, Path, Path]) -> Iterator[int]:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(pki[1], pki[2])
 
     def handle(conn: socket.socket) -> None:
         try:
-            with context.wrap_socket(conn, server_side=True) as tls:
-                tls.recv(1)
+            with context.wrap_socket(conn, server_side=True) as served:
+                served.recv(1)
         except OSError:
             conn.close()
 
@@ -115,16 +134,19 @@ def tls_port(pki: tuple[Path, Path, Path]) -> Iterator[int]:
 
 
 @pytest.fixture
+def tls_port(pki: tuple[Path, Path, Path]) -> Iterator[int]:
+    yield from _tls(pki)
+
+
+@pytest.fixture
+def bare_port(tmp_path: Path) -> Iterator[int]:
+    (tmp_path / "bare").mkdir()
+    yield from _tls(_certificates(tmp_path / "bare", bare=True))
+
+
+@pytest.fixture
 def closing_port() -> Iterator[int]:
     yield from _serve(lambda conn: conn.close())
-
-
-def _trusting(root: Path) -> ssl.SSLContext:
-    """A computer that has been given the company's root."""
-    context = ssl.create_default_context(cafile=str(root))
-    # The certificates made here carry only what these tests read.
-    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
-    return context
 
 
 def _to(port: int) -> netcheck.Dial:
@@ -134,16 +156,34 @@ def _to(port: int) -> netcheck.Dial:
 def test_a_host_with_a_certificate_this_computer_trusts_is_open(
     pki: tuple[Path, Path, Path], tls_port: int
 ) -> None:
-    trusted = _trusting(pki[0])
-    found = netcheck.probe(NEED, trusted=trusted, dial=_to(tls_port))
+    found = netcheck.probe(NEED, roots=str(pki[0]), dial=_to(tls_port))
     assert (found.outcome, found.via) == ("open", "")
+
+
+def test_a_company_root_this_computer_trusts_but_python_finds_too_bare(
+    tmp_path: Path, bare_port: int
+) -> None:
+    # The usual company network: its root is in the computer's trust store but has no key
+    # usage extension. Python 3.13 refuses it by default; the mirror's downloads accept it.
+    root = str(tmp_path / "bare" / "root.pem")
+    found = netcheck.probe(NEED, roots=root, dial=_to(bare_port))
+    assert (found.outcome, found.trusted) == ("inspected", True)
+    assert found.detail == "signed by Northfield Network Security"
+    with pytest.raises(ssl.SSLCertVerificationError, match="key usage"):
+        ssl.create_default_context(cafile=root).wrap_socket(
+            socket.create_connection(("127.0.0.1", bare_port)), server_hostname=HOST
+        )
+    with tls.outbound_context(root).wrap_socket(
+        socket.create_connection(("127.0.0.1", bare_port)), server_hostname=HOST
+    ) as accepted:
+        assert accepted.version()
 
 
 def test_a_replaced_certificate_is_named_by_who_signed_it(tls_port: int) -> None:
     # The public roots do not know the company's own root: this is what a TLS-inspecting
     # network looks like to a download.
     found = netcheck.probe(NEED, dial=_to(tls_port))
-    assert found.outcome == "inspected"
+    assert (found.outcome, found.trusted) == ("inspected", False)
     assert found.detail == "signed by Northfield Network Security"
 
 
@@ -205,9 +245,8 @@ def test_through_a_proxy_and_its_sign_in_is_never_shown(
     seen: list[bytes] = []
     ok = b"HTTP/1.1 200 Connection established\r\n\r\n"
     for port in _serve(_proxy(tls_port, seen, ok)):
-        trusted = _trusting(pki[0])
         proxy = f"http://m.okafor:s3cret@127.0.0.1:{port}"
-        found = netcheck.probe(NEED, proxy=proxy, trusted=trusted)
+        found = netcheck.probe(NEED, proxy=proxy, roots=str(pki[0]))
         assert found.outcome == "open"
         assert found.via == f"127.0.0.1:{port}"
         assert "okafor" not in found.model_dump_json() and "s3cret" not in found.model_dump_json()
@@ -262,9 +301,12 @@ def test_the_advice_follows_what_was_found() -> None:
     assert len(clear) == 1 and clear[0].startswith("Every host answered")
     blocked = netcheck.advice([_finding("open"), _finding("cut", "gvisor.dev")], "")
     assert "gvisor.dev" in blocked[0] and "allow" in blocked[0] and len(blocked) == 1
-    inspected = netcheck.advice([_finding("inspected", detail="signed by Northfield")], "")
-    assert "SSL_CERT_FILE" in inspected[0] and "signed by Northfield" in inspected[0]
-    assert "does not yet" in inspected[1]
+    seen = _finding("inspected", detail="signed by Northfield")
+    inspected = netcheck.advice([seen], "")
+    assert "trusts them" in inspected[0] and "signed by Northfield" in inspected[0]
+    assert "SSL_CERT_FILE" not in inspected[0] and "does not yet" in inspected[1]
+    unknown = netcheck.advice([seen.model_copy(update={"trusted": False})], "")
+    assert "SSL_CERT_FILE" in unknown[0] and "does not yet" in unknown[1]
     script = netcheck.advice([_finding("silent")], "http://wpad.northfield-freight.com/proxy.pac")
     assert "HTTPS_PROXY" in script[0]
     proxied = netcheck.advice([_finding("open", via="10.1.2.3:8080")], "http://x/proxy.pac")

@@ -37,6 +37,7 @@ from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.dirs import data_dir, engine_vm_dir
 from mirrordimensions.hostos.files import make_dir, set_owner_only, write_text
 from mirrordimensions.hostos.info import host_arch, host_os
+from mirrordimensions.hostos.tls import outbound_context
 
 INSTANCE = "engine"
 # The longest socket path Lima makes under its home: SSH's control socket, with the 16
@@ -535,7 +536,8 @@ def download(url: str, dest: Path) -> None:
     host = urlsplit(url).hostname or url
     request = urllib.request.Request(url, headers={"User-Agent": "mirrordimensions-engine-setup"})  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=120) as response, tmp.open("wb") as out:  # noqa: S310
+        opened = urllib.request.urlopen(request, timeout=120, context=outbound_context())  # noqa: S310
+        with opened as response, tmp.open("wb") as out:
             shutil.copyfileobj(response, out)
     except (OSError, http.client.HTTPException) as error:
         # URLError, a TLS failure and a timeout are all OSError.

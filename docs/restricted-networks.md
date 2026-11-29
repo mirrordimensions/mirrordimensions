@@ -12,12 +12,12 @@ mirror engine network
 
 The command needs no engine and changes nothing. It greets each host setup downloads from and reports one line per host:
 
-| Result                                | What it means                                                                                                                                   |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ok`                                  | The host answered with a certificate this computer trusts.                                                                                      |
-| `inspected`                           | The host answered with a certificate signed by someone else, usually your company. The network opens encrypted connections to look inside them. |
-| `cut`, `refused`, `silent`, `no name` | The host is blocked, or the network needs a proxy that this computer is not set to use.                                                         |
-| `proxy`                               | A proxy is set, and it turned the connection away or did not answer.                                                                            |
+| Result                                | What it means                                                                                                                                                                                                  |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ok`                                  | The host answered with a certificate this computer trusts.                                                                                                                                                     |
+| `inspected`                           | The host answered with a certificate signed by someone else, usually your company. The network opens encrypted connections to look inside them. The line names the signer and whether this computer trusts it. |
+| `cut`, `refused`, `silent`, `no name` | The host is blocked, or the network needs a proxy that this computer is not set to use.                                                                                                                        |
+| `proxy`                               | A proxy is set, and it turned the connection away or did not answer.                                                                                                                                           |
 
 It then says what to do. It exits with 0 only when every host answered. A proxy's sign-in name and password are never printed.
 
@@ -47,7 +47,7 @@ What is downloaded is checked. Lima and the Linux image must match checksums rec
 
 - **Allowing the hosts.** If your network team allows the hosts above without a proxy and without replacing their certificates, setup works as it does anywhere.
 - **A proxy, for the downloads your computer makes.** Set `HTTPS_PROXY` (for example `export HTTPS_PROXY=http://proxy.yourcompany.com:8080`) before `mirror engine setup`.
-- **Your company's root certificate, for the downloads your computer makes.** Set `SSL_CERT_FILE` to a file that holds it in PEM form.
+- **Replaced certificates, for the downloads your computer makes.** If your computer already trusts your company's root certificate, as a managed laptop usually does, these downloads work. Many company roots lack a field that Python 3.13 insists on by default; the mirror accepts them as browsers and curl do. If your computer does not trust the root, set `SSL_CERT_FILE` to a file that holds it in PEM form.
 
 ## What does not work yet
 

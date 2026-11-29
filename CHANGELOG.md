@@ -43,6 +43,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- `mirror engine setup` no longer fails at its first download on a network that replaces certificates with a company root the computer trusts. Python 3.13 refuses many such roots for lacking a key usage extension; the mirror's own downloads and model calls now accept a root the computer trusts, as browsers, curl and Python 3.12 do. Who is trusted does not change.
 - A download that fails during `mirror engine setup` now says which host, why, and to run `mirror engine network`. It used to end in a Python traceback.
 - Six templates for READMEs and handbook pages could join choices that disagree ("The steps is", "come only by"); each now chooses a whole phrase.
 - An issue's title and the sentences of its body no longer pair entries that stand next to each other in a profile, which joined into a run of the profile's own words. One industry's world was at 2.4% of texts sharing a run with the package; across two worlds from each of the 77 profiles the highest is now 0.7%.

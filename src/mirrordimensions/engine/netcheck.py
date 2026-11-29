@@ -26,6 +26,7 @@ from cryptography.x509.oid import NameOID
 from pydantic import BaseModel
 
 from mirrordimensions.hostos.info import Arch, HostOS, host_arch, host_os
+from mirrordimensions.hostos.tls import outbound_context
 
 Where = Literal["this computer", "the engine"]
 Outcome = Literal["open", "inspected", "cut", "refused", "silent", "no name", "proxy"]
@@ -48,6 +49,7 @@ class Finding(BaseModel):
     outcome: Outcome
     detail: str = ""
     via: str = ""  # the proxy used, without any sign-in it carries
+    trusted: bool = True  # for "inspected": this computer trusts whoever signed instead
 
 
 class NetworkReport(BaseModel):
@@ -192,12 +194,12 @@ def probe(
     need: Need,
     proxy: str = "",
     timeout: float = TIMEOUT,
-    trusted: ssl.SSLContext | None = None,
+    roots: str | None = None,
     dial: Dial = _direct,
 ) -> Finding:
     """Greet one host the way a download would, and say what answered."""
 
-    def finding(outcome: Outcome, detail: str = "") -> Finding:
+    def finding(outcome: Outcome, detail: str = "", trusted: bool = True) -> Finding:
         via = without_sign_in(proxy) if proxy else ""
         return Finding(
             host=need.host,
@@ -206,6 +208,7 @@ def probe(
             outcome=outcome,
             detail=detail,
             via=via,
+            trusted=trusted,
         )
 
     def connect() -> socket.socket:
@@ -232,17 +235,24 @@ def probe(
     if need.port != 443:
         sock.close()
         return finding("open")
-    context = trusted or ssl.create_default_context()
+    # First as Python checks by default; then as a download does (hostos/tls.py). A chain
+    # that passes only the second is one a company's own root signed.
     try:
-        with context.wrap_socket(sock, server_hostname=need.host):
+        with ssl.create_default_context(cafile=roots).wrap_socket(sock, server_hostname=need.host):
             return finding("open")
     except ssl.SSLCertVerificationError as error:
-        return finding("inspected", _who_signed(connect, need.host) or error.verify_message)
+        said = error.verify_message
     except TimeoutError:
         return finding("silent", "connected, then no answer")
     except (ssl.SSLError, OSError) as error:
         reason = getattr(error, "reason", None) or getattr(error, "strerror", None) or str(error)
         return finding("cut", f"cut during the TLS greeting ({reason})")
+    signer = _who_signed(connect, need.host) or said
+    try:
+        with outbound_context(roots).wrap_socket(connect(), server_hostname=need.host):
+            return finding("inspected", signer)
+    except (ssl.SSLError, OSError, _ProxySaidNo):
+        return finding("inspected", signer, trusted=False)
 
 
 def _who_signed(connect: Callable[[], socket.socket], host: str) -> str:
@@ -286,12 +296,16 @@ def advice(findings: list[Finding], script: str) -> list[str]:
         )
     if inspected:
         who = sorted({f.detail for f in inspected if f.detail})
-        said.append(
-            "This network replaces certificates with its own"
-            + (f" ({'; '.join(who)})" if who else "")
-            + ". For the downloads this computer makes, set SSL_CERT_FILE to a file holding "
-            "your company's root certificate."
-        )
+        text = "This network replaces certificates with its own"
+        text += f" ({'; '.join(who)})." if who else "."
+        if all(f.trusted for f in inspected):
+            text += " This computer trusts them, so the downloads it makes itself work."
+        else:
+            text += (
+                " This computer does not trust them. For the downloads it makes itself, set "
+                "SSL_CERT_FILE to a file holding your company's root certificate."
+            )
+        said.append(text)
     if proxied or inspected:
         said.append(
             "The engine downloads its packages and container images itself, and does not yet "
