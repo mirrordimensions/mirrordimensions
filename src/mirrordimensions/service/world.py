@@ -154,15 +154,18 @@ class _Run:
         return [self.generate, self.network, self.start, self.load, self.traces, self.snapshot]
 
     def generate(self) -> None:
-        write_text(self.project.state_dir / "world.json", self.text, owner_only=True)
         w = self.world
+        # Before anything is written or started: a world over the limit is not built.
+        public = publictext.check(w, skip=seed_svc.seeded_texts(self.project))
+        public.refuse()
+        write_text(self.project.state_dir / "world.json", self.text, owner_only=True)
         _step(
             self.on_step,
             f"World generated from seed {self.manifest.company.seed}: {len(w.people)} people, "
             f"{len(w.repositories)} repositories, {sum(len(r.issues) for r in w.repositories)} issues, "
             f"{sum(len(c.messages) for c in w.channels)} messages",
         )
-        _step(self.on_step, publictext.check(w, skip=seed_svc.seeded_texts(self.project)).line())
+        _step(self.on_step, public.line())
 
     def network(self) -> None:
         if self.fresh:

@@ -49,6 +49,7 @@ class Composer:
         self.rng = rng
         self.symbols = symbols
         self.facts = facts
+        self._on_last = False  # the text before, in a run of texts, was its list's last
 
     def pick(self, alternatives: Alternatives) -> str:
         if isinstance(alternatives, str):
@@ -76,6 +77,27 @@ class Composer:
         if not capital:
             return text
         text = re.sub(r"(^|[.!?] )(\S+)", lambda m: m.group(1) + _raise(m.group(2)), text)
+        return text
+
+    def next_in_run(
+        self, alternatives: Sequence[str], bound: Mapping[str, str], may_end: bool = True
+    ) -> str:
+        """One text of several that are joined and read as one: an issue's title, then each
+        sentence of its body. In a profile those lists stand one after another, so the last
+        entry of one list is followed in the file by the first entry of the next. Joined in
+        a world they would be a run of the profile's own words, however short each is. So
+        that pairing is not made: after a list's last entry the next list's first is not
+        chosen, and a list's last entry is not chosen when the next list could then only
+        give its first (`may_end` false; see `may_end_on_last`)."""
+        count = len(alternatives)
+        index = self.rng.randint(0, count - 1)
+        allowed = [
+            i for i in range(count) if not (self._on_last and i == 0) and (may_end or i < count - 1)
+        ]
+        if allowed and index not in allowed:
+            index = allowed[index % len(allowed)]
+        text = self.render(alternatives[index], bound)
+        self._on_last = bool(text) and index == count - 1
         return text
 
     def _expand(self, template: str, bound: Mapping[str, str], depth: int) -> str:
@@ -153,6 +175,18 @@ def _spaces(text: str) -> str:
     text = re.sub(r"\b([Aa]n?)( )([A-Za-z0-9][\w-]*)", _article, text)
     text = re.sub(r"\b([A-Za-z]+) \1\b", r"\1", text, flags=re.I)
     return re.sub(r"\b1 (minute|hour|day|week|month|year|second)s\b", r"1 \1", text)
+
+
+def may_end_on_last(lists: Sequence[Sequence[str]]) -> list[bool]:
+    """For lists of alternatives joined in order: whether each may give its last entry. It
+    may not when the list after it has to give its first, because it has one entry, or has
+    two and may not give its last either."""
+    allowed = [True] * len(lists)
+    must_be_first = False  # of the list after the one being looked at
+    for k in range(len(lists) - 1, -1, -1):
+        allowed[k] = not must_be_first
+        must_be_first = len(lists[k]) == 1 or (len(lists[k]) == 2 and not allowed[k])
+    return allowed
 
 
 def slots(template: str) -> Iterator[str]:
