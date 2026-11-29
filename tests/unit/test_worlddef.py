@@ -26,6 +26,7 @@ from mirrordimensions.service.worlddef import (
     system_notes,
     world_status,
 )
+from mirrordimensions.world.names import CompanySuggestion
 
 
 def test_template_and_named_systems(tmp_path: Path) -> None:
@@ -44,6 +45,20 @@ def test_template_and_named_systems(tmp_path: Path) -> None:
     )
     # Unavailable systems are recorded but left out of creation.
     assert [a.product for a in plan_from(manifest).apps] == ["gitea"]
+
+
+@pytest.mark.parametrize("domain", ["acme_pay.com", "acme", "acme pay.com"])
+def test_a_domain_the_world_cannot_use_is_refused_before_anything_is_written(
+    tmp_path: Path, domain: str
+) -> None:
+    company = CompanySuggestion(name="Acme Pay", domain=domain, industry="payments-fintech")
+    with pytest.raises(MirrorError, match="not a domain name"):
+        new_world(tmp_path / "w", template="software-team", seed=7, company=company)
+    assert not (tmp_path / "w").exists()
+    # The same folder takes a good domain afterwards.
+    good = CompanySuggestion(name="Acme Pay", domain="acme-pay.com", industry="payments-fintech")
+    root = new_world(tmp_path / "w", template="software-team", seed=7, company=good)
+    assert validate(Project(root=root)) == []
 
 
 def test_state_and_stage_invalidation(tmp_path: Path) -> None:
