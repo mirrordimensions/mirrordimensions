@@ -568,3 +568,12 @@ comments:
   - Client care can confirm.
   - A state board rule may apply.
   - 'Use the visit id, {not/never} the name.'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - statement/statements
+  - treatment bill/treatment bills
+  - invoice/invoices
+payers:
+  - patient/patients
+  - client/clients
+  - pet owner/pet owners

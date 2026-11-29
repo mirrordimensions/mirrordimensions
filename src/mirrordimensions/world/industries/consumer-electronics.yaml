@@ -887,3 +887,12 @@ lines:
     - "{s_un_a} the warranty rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} reads serials? {s_un_c}"
     - "{s_un_a} why OTA checks slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - order invoice/order invoices
+  - channel statement/channel statements
+payers:
+  - retailer/retailers
+  - distributor/distributors
+  - customer/customers

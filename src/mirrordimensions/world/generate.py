@@ -569,7 +569,7 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         "item_b": item_b,
     }
     # What this world calls its files and its code, and how it writes them (decision 0029).
-    book = content.book(rng.child("code"), ctx)
+    book = content.book(rng.child("code"), ctx, profile.bills, profile.payers)
     utc_offset = rng.child("tz").choice(TIME_ZONES)
     if manifest.sites:  # the company keeps its first site's hours, as its people do
         sign, hours, minutes = (

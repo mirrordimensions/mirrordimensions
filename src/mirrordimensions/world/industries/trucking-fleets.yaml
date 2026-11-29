@@ -1044,3 +1044,12 @@ comments:
   - Does this touch the invoice run?
   - Ask billing before changing it.
   - Dispatch would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - freight bill/freight bills
+  - freight invoice/freight invoices
+  - invoice/invoices
+payers:
+  - shipper/shippers
+  - broker/brokers
+  - customer/customers

@@ -612,3 +612,12 @@ chat:
       replies:
         - ["i am in", "give me ten minutes"]
         - ["see you there", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - folio/folios
+  - group invoice/group invoices
+  - statement/statements
+payers:
+  - guest/guests
+  - group/groups
+  - corporate account/corporate accounts

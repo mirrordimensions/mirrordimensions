@@ -962,3 +962,12 @@ lines:
     - "{s_un_a} the freeze rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} picks the debit day? {s_un_c}"
     - "{s_un_a} why the door sync slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - dues statement/dues statements
+  - statement/statements
+  - invoice/invoices
+payers:
+  - member/members
+  - guest/guests
+  - corporate account/corporate accounts

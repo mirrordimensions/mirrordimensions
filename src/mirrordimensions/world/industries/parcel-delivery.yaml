@@ -1053,3 +1053,12 @@ comments:
   - Does this touch the invoice run?
   - Ask pricing before changing it.
   - The hub would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - shipping invoice/shipping invoices
+  - account statement/account statements
+payers:
+  - shipper/shippers
+  - sender/senders
+  - customer/customers

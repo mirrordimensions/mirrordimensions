@@ -538,3 +538,12 @@ chat:
       replies:
         - ["{c_ack}", "{c_thanks}", "no problem"]
         - ["enjoy the time off", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - fee invoice/fee invoices
+  - project bill/project bills
+payers:
+  - client/clients
+  - owner/owners
+  - developer/developers

@@ -1303,3 +1303,12 @@ incidents:
       - '{s_sess_fix|cap}'
       - '{s_sess_fix|cap}, check the domain'
       - Put the cookie domain back
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - voucher/vouchers
+  - billing statement/billing statements
+payers:
+  - contracting office/contracting offices
+  - agency/agencies
+  - customer/customers

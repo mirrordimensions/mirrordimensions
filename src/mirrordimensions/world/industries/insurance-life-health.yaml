@@ -1324,3 +1324,12 @@ systems:
   - servicenow
   - snowflake
   - confluence
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - premium notice/premium notices
+  - premium bill/premium bills
+  - statement/statements
+payers:
+  - policyholder/policyholders
+  - member/members
+  - employer group/employer groups

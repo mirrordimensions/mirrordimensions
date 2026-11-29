@@ -881,3 +881,12 @@ lines:
     - "{s_un_a} the pricing rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} picks the tax rate? {s_un_c}"
     - "{s_un_a} why the POS sync slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - account statement/account statements
+  - order bill/order bills
+payers:
+  - customer/customers
+  - trade account/trade accounts
+  - shopper/shoppers

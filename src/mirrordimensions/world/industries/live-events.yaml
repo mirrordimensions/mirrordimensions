@@ -611,3 +611,12 @@ chat:
       replies:
         - ["i am in", "give me ten minutes"]
         - ["see you there", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - order invoice/order invoices
+  - statement/statements
+  - invoice/invoices
+payers:
+  - ticket buyer/ticket buyers
+  - promoter/promoters
+  - client/clients

@@ -896,3 +896,12 @@ lines:
     - "{s_un_a} the deduction rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} maps the 810? {s_un_c}"
     - "{s_un_a} why the order import slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - trade invoice/trade invoices
+  - shipment bill/shipment bills
+payers:
+  - retailer/retailers
+  - distributor/distributors
+  - customer/customers

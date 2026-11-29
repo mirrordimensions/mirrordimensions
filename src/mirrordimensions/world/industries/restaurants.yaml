@@ -881,3 +881,12 @@ lines:
     - "{s_un_a} the tax rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} handles deposits? {s_un_c}"
     - "{s_un_a} why the menu sync slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - catering bill/catering bills
+  - statement/statements
+payers:
+  - customer/customers
+  - guest/guests
+  - corporate account/corporate accounts
