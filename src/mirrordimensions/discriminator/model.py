@@ -17,6 +17,7 @@ from typing import Any
 
 from mirrordimensions.config.manifest import ModelRoute
 from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos.tls import outbound_context
 
 # The strongest judge is the fairest test; the user can name another.
 DEFAULT_MODEL = {"anthropic": "claude-opus-5-5"}
@@ -32,7 +33,7 @@ Send = Callable[[str, dict[str, str], bytes], bytes]
 def _post(url: str, headers: dict[str, str], body: bytes) -> bytes:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=120, context=outbound_context()) as response:  # noqa: S310
             return response.read()
     except urllib.error.HTTPError as exc:
         said = exc.read().decode("utf-8", errors="replace")[:300]

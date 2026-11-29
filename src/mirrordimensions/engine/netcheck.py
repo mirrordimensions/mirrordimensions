@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What this computer's network lets engine setup download.
+
+Setup fetches from a fixed list of hosts: some from this computer, the rest from inside
+the engine VM. A company network can stand in the way in three ways: a proxy that must be
+used, a device that replaces certificates with the company's own, or a host that is simply
+blocked. This module looks at each host from this computer and says which it met.
+
+It looks and reports. It changes nothing, sends nothing but a TLS greeting, and reads no
+page.
+"""
+
+from __future__ import annotations
+
+import base64
+import socket
+import ssl
+import subprocess
+import urllib.request
+from collections.abc import Callable
+from typing import Literal
+from urllib.parse import urlsplit
+
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+from pydantic import BaseModel
+
+from mirrordimensions.hostos.info import Arch, HostOS, host_arch, host_os
+from mirrordimensions.hostos.tls import outbound_context, strict_context
+
+Where = Literal["this computer", "the engine"]
+Outcome = Literal["open", "inspected", "cut", "refused", "silent", "no name", "proxy"]
+TIMEOUT = 10.0
+
+
+class Need(BaseModel):
+    """One host setup downloads from, what it holds, and which side fetches it."""
+
+    host: str
+    what: str
+    where: Where
+    port: int = 443
+
+
+class Finding(BaseModel):
+    host: str
+    what: str
+    where: Where
+    outcome: Outcome
+    detail: str = ""
+    via: str = ""  # the proxy used, without any sign-in it carries
+    trusted: bool = True  # for "inspected": this computer trusts whoever signed instead
+
+
+class NetworkReport(BaseModel):
+    findings: list[Finding]
+    proxy_script: str = ""
+    advice: list[str] = []
+
+    @property
+    def clear(self) -> bool:
+        return all(f.outcome == "open" for f in self.findings) and not self.proxy_script
+
+
+def needs(system: HostOS | None = None, arch: Arch | None = None) -> list[Need]:
+    """Every host setup and a first world download from, for this kind of computer."""
+    system, arch = system or host_os(), arch or host_arch()
+    found: list[Need] = []
+    if system == "windows":
+        found.append(
+            Need(host="releases.ubuntu.com", what="the engine's Linux", where="this computer")
+        )
+    else:
+        lima = "Lima, which runs the engine"
+        found += [
+            Need(host="github.com", what=lima, where="this computer"),
+            Need(host="release-assets.githubusercontent.com", what=lima, where="this computer"),
+            Need(host="cloud-images.ubuntu.com", what="the engine's Linux", where="this computer"),
+        ]
+    packages = "the engine's packages"
+    if arch == "arm64":
+        found.append(Need(host="ports.ubuntu.com", what=packages, where="the engine", port=80))
+    else:
+        found += [
+            Need(host="archive.ubuntu.com", what=packages, where="the engine", port=80),
+            Need(host="security.ubuntu.com", what=packages, where="the engine", port=80),
+        ]
+    images = "container images"
+    found += [
+        Need(host="download.docker.com", what="Docker", where="the engine"),
+        Need(host="gvisor.dev", what="gVisor", where="the engine"),
+        Need(host="storage.googleapis.com", what="gVisor", where="the engine"),
+        Need(host="registry-1.docker.io", what=images, where="the engine"),
+        Need(host="auth.docker.io", what=images, where="the engine"),
+        Need(host="production.cloudflare.docker.com", what=images, where="the engine"),
+        Need(host="quay.io", what=images, where="the engine"),
+        Need(host="cdn01.quay.io", what=images, where="the engine"),
+    ]
+    return found
+
+
+def proxy_for(host: str) -> str:
+    """The proxy this computer is set to use for a host: from the environment, else from
+    the system's own settings where Python can read them. Empty if none."""
+    if urllib.request.proxy_bypass(host):
+        return ""
+    proxies = urllib.request.getproxies()
+    return proxies.get("https") or proxies.get("all") or ""
+
+
+def proxy_script() -> str:
+    """The address of a proxy auto-configuration script, if this computer uses one.
+
+    Such a script chooses a proxy per address. Browsers run it; neither the mirror nor the
+    tools setup uses do, so on a network that needs it they connect directly and fail.
+    Read on macOS only: see docs/restricted-networks.md."""
+    if host_os() != "macos":
+        return ""
+    try:
+        done = subprocess.run(
+            ["/usr/sbin/scutil", "--proxy"], capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return script_in(done.stdout)
+
+
+def script_in(settings: str) -> str:
+    """The script address in `scutil --proxy` output, if the script is switched on."""
+    values: dict[str, str] = {}
+    for line in settings.splitlines():
+        key, sep, value = line.partition(" : ")
+        if sep:
+            values[key.strip()] = value.strip()
+    if values.get("ProxyAutoConfigEnable") != "1":
+        return ""
+    return values.get("ProxyAutoConfigURLString", "")
+
+
+def without_sign_in(proxy: str) -> str:
+    """A proxy address as it may be shown: the host and port, never a name or password."""
+    parts = urlsplit(proxy if "//" in proxy else f"//{proxy}")
+    return f"{parts.hostname or ''}:{parts.port or 80}"
+
+
+def _through(proxy: str, host: str, port: int, timeout: float) -> socket.socket:
+    """A connection to host:port opened through an HTTP proxy's CONNECT."""
+    parts = urlsplit(proxy if "//" in proxy else f"//{proxy}")
+    sock = socket.create_connection((parts.hostname or "", parts.port or 80), timeout=timeout)
+    request = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+    if parts.username:
+        pair = f"{parts.username}:{parts.password or ''}".encode()
+        request += f"Proxy-Authorization: Basic {base64.b64encode(pair).decode()}\r\n"
+    sock.sendall((request + "\r\n").encode())
+    answer = b""
+    while b"\r\n\r\n" not in answer and len(answer) < 65536:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        answer += chunk
+    status = answer.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
+    code = status[1] if len(status) > 1 else ""
+    if code != "200":
+        sock.close()
+        raise _ProxySaidNo(code)
+    return sock
+
+
+class _ProxySaidNo(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _issuer(der: bytes | None) -> str:
+    if not der:
+        return "an unnamed issuer"
+    name = x509.load_der_x509_certificate(der).issuer
+    for oid in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME):
+        found = name.get_attributes_for_oid(oid)
+        if found:
+            return str(found[0].value)
+    return name.rfc4514_string() or "an unnamed issuer"
+
+
+Dial = Callable[[str, int, float], socket.socket]
+
+
+def _direct(host: str, port: int, timeout: float) -> socket.socket:
+    return socket.create_connection((host, port), timeout=timeout)
+
+
+def probe(
+    need: Need,
+    proxy: str = "",
+    timeout: float = TIMEOUT,
+    roots: str | None = None,
+    dial: Dial = _direct,
+) -> Finding:
+    """Greet one host the way a download would, and say what answered."""
+
+    def finding(outcome: Outcome, detail: str = "", trusted: bool = True) -> Finding:
+        via = without_sign_in(proxy) if proxy else ""
+        return Finding(
+            host=need.host,
+            what=need.what,
+            where=need.where,
+            outcome=outcome,
+            detail=detail,
+            via=via,
+            trusted=trusted,
+        )
+
+    def connect() -> socket.socket:
+        if proxy:
+            return _through(proxy, need.host, need.port, timeout)
+        return dial(need.host, need.port, timeout)
+
+    try:
+        sock = connect()
+    except _ProxySaidNo as said:
+        if said.code == "407":
+            return finding("proxy", "the proxy asks for a sign-in")
+        return finding("proxy", f"the proxy answered {said.code or 'nothing'}")
+    except OSError as error:
+        if proxy:
+            return finding("proxy", f"the proxy did not answer ({error.strerror or error})")
+        if isinstance(error, socket.gaierror):
+            return finding("no name", "the name was not found")
+        if isinstance(error, ConnectionRefusedError):
+            return finding("refused", "the connection was refused")
+        if isinstance(error, TimeoutError):
+            return finding("silent", f"no answer in {timeout:.0f} seconds")
+        return finding("cut", error.strerror or str(error))
+    if need.port != 443:
+        sock.close()
+        return finding("open")
+    # First as Python checks by default; then as a download does (hostos/tls.py). A chain
+    # that passes only the second is one a company's own root signed.
+    try:
+        with strict_context(roots).wrap_socket(sock, server_hostname=need.host):
+            return finding("open")
+    except ssl.SSLCertVerificationError as error:
+        said = error.verify_message
+    except TimeoutError:
+        return finding("silent", "connected, then no answer")
+    except (ssl.SSLError, OSError) as error:
+        reason = getattr(error, "reason", None) or getattr(error, "strerror", None) or str(error)
+        return finding("cut", f"cut during the TLS greeting ({reason})")
+    signer = _who_signed(connect, need.host) or said
+    try:
+        with outbound_context(roots).wrap_socket(connect(), server_hostname=need.host):
+            return finding("inspected", signer)
+    except (ssl.SSLError, OSError, _ProxySaidNo):
+        return finding("inspected", signer, trusted=False)
+
+
+def _who_signed(connect: Callable[[], socket.socket], host: str) -> str:
+    """Who issued the certificate a host showed, read without trusting it."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE  # only to read the issuer's name; nothing is sent
+    try:
+        with context.wrap_socket(connect(), server_hostname=host) as tls:
+            return "signed by " + _issuer(tls.getpeercert(binary_form=True))
+    except (ssl.SSLError, OSError, _ProxySaidNo, ValueError):
+        return ""
+
+
+def advice(findings: list[Finding], script: str) -> list[str]:
+    """What the findings mean and what to do, in the order to do it."""
+    said: list[str] = []
+    stopped = [f for f in findings if f.outcome in ("cut", "refused", "silent", "no name")]
+    inspected = [f for f in findings if f.outcome == "inspected"]
+    proxied = sorted({f.via for f in findings if f.via})
+    refused = [f for f in findings if f.outcome == "proxy"]
+    if script and not proxied:
+        said.append(
+            f"This computer picks its proxy with a script ({script}). Setup does not run such "
+            "scripts and connects directly. Set HTTPS_PROXY to your company's proxy, "
+            "then run this again."
+        )
+    if refused:
+        said.append(
+            "Through the proxy, these failed: "
+            + ", ".join(f"{f.host} ({f.detail})" for f in refused)
+            + ". Check the proxy's address in HTTPS_PROXY and any sign-in it needs, or ask "
+            "for these hosts to be allowed."
+        )
+    if stopped:
+        said.append(
+            "Not reachable from this computer: "
+            + ", ".join(f.host for f in stopped)
+            + ". Ask your network team to allow them; docs/restricted-networks.md has the "
+            "whole list to hand over."
+        )
+    if inspected:
+        who = sorted({f.detail for f in inspected if f.detail})
+        text = "This network replaces certificates with its own"
+        text += f" ({'; '.join(who)})." if who else "."
+        if all(f.trusted for f in inspected):
+            text += " This computer trusts them, so the downloads it makes itself work."
+        else:
+            text += (
+                " This computer does not trust them. For the downloads it makes itself, set "
+                "SSL_CERT_FILE to a file holding your company's root certificate."
+            )
+        said.append(text)
+    if proxied or inspected:
+        said.append(
+            "The engine downloads its packages and container images itself, and does not yet "
+            "use this computer's proxy or added certificates. On this network that part of "
+            "setup is likely to fail: see docs/restricted-networks.md."
+        )
+    if not said:
+        said.append(
+            "Every host answered. The engine uses this computer's connection, so setup should "
+            "be able to download what it needs."
+        )
+    return said
+
+
+def check(
+    system: HostOS | None = None, arch: Arch | None = None, timeout: float = TIMEOUT
+) -> NetworkReport:
+    script = proxy_script()
+    findings = [probe(need, proxy_for(need.host), timeout) for need in needs(system, arch)]
+    return NetworkReport(findings=findings, proxy_script=script, advice=advice(findings, script))
