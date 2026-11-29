@@ -8,25 +8,35 @@ STATE=/var/lib/engine
 # Filled in by the driver: the guest user whose session forwards the Docker socket.
 ENGINE_USER="__ENGINE_USER__"
 mkdir -p "$STATE"
+# If a step fails, its name is left where setup can read it (/run is cleared at boot).
+FAILED=/run/engine-failed
+rm -f "$FAILED"
+STAGE=start
+trap 'echo "$STAGE" > "$FAILED"' ERR
 
 if [ ! -f "$STATE/packages" ]; then
+  STAGE=packages
   apt-get update -q
   apt-get install -y -q ca-certificates curl gnupg nftables
   install -m 0755 -d /etc/apt/keyrings
+  STAGE=docker
   # Docker's apt repository (key fingerprint checked below).
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | grep -q "^fpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:"
   . /etc/os-release
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
+  STAGE=gvisor
   # gVisor's apt repository (key fingerprint checked below).
   curl -fsSL https://gvisor.dev/archive.key -o /etc/apt/keyrings/gvisor.asc
   gpg --show-keys --with-colons /etc/apt/keyrings/gvisor.asc | grep -q "^fpr:::::::::6F1DF85E3A71C24918E727D56FC6D554E32BD943:"
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/gvisor.asc] https://storage.googleapis.com/gvisor/releases release main" > /etc/apt/sources.list.d/gvisor.list
+  STAGE=install
   apt-get update -q
   apt-get install -y -q docker-ce docker-ce-cli containerd.io docker-compose-plugin runsc
   touch "$STATE/packages"
   date -u +%Y-%m-%d > "$STATE/updated"
 fi
+STAGE=configure
 
 # Updates are installed only when asked (`mirror engine update`), never by themselves:
 # an update could restart Docker during a run, and two runs should not differ by a kernel

@@ -205,3 +205,13 @@ def get_twin(product: str | None) -> Twin | None:
 
         return DevicePlatform()
     return None
+
+
+def images() -> list[tuple[str, str | None]]:
+    """Every image the twins run, with the platform each is pulled for, so that all of
+    them can be downloaded ahead of a first world (`mirror engine fetch`)."""
+    from mirrordimensions.twins.gitea import adapter as gitea
+    from mirrordimensions.twins.mattermost import adapter as mattermost
+    from mirrordimensions.twins.mosquitto import adapter as mosquitto
+
+    return [*gitea.IMAGES, *mattermost.IMAGES, *mosquitto.IMAGES]

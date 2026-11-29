@@ -7,6 +7,7 @@ pin down what it asks WSL to do.
 
 from __future__ import annotations
 
+import hashlib
 import socket
 import ssl
 import subprocess
@@ -79,7 +80,8 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeWsl:
     stand_in = FakeWsl(tmp_path)
     monkeypatch.setattr(wsl.subprocess, "run", stand_in)
     monkeypatch.setattr(wsl, "download", lambda _url, dest: dest.write_bytes(b"rootfs"))
-    monkeypatch.setattr(wsl, "sha256_of", lambda _path: wsl.pins.WSL_ROOTFS[1])
+    stood_in = (wsl.pins.WSL_ROOTFS[0], hashlib.sha256(b"rootfs").hexdigest())
+    monkeypatch.setattr(wsl.pins, "WSL_ROOTFS", stood_in)
     monkeypatch.setattr(WslEngine, "_keep_alive", lambda self: None)
     monkeypatch.setattr(WslEngine, "_keepalive_alive", lambda self: True)
     return stand_in
