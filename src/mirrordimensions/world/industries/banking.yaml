@@ -1485,3 +1485,12 @@ systems:
     - nCino
     - servicenow
     - verafin
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - fee statement/fee statements
+  - statement/statements
+  - fee notice/fee notices
+payers:
+  - customer/customers
+  - account holder/account holders
+  - client/clients

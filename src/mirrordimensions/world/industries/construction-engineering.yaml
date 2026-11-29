@@ -1486,3 +1486,12 @@ incidents:
     fix_message:
       - '{s_load_fix|cap}'
       - Skip bad timesheet rows, log them
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - progress billing/progress billings
+  - pay application/pay applications
+  - invoice/invoices
+payers:
+  - owner/owners
+  - client/clients
+  - general contractor/general contractors

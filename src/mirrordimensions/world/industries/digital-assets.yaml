@@ -1334,3 +1334,12 @@ systems:
     - hashicorp vault
     - fireblocks
     - chainalysis
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - fee statement/fee statements
+  - fee invoice/fee invoices
+  - statement/statements
+payers:
+  - customer/customers
+  - account holder/account holders
+  - trader/traders

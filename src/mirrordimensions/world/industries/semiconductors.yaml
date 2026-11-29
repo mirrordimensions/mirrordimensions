@@ -544,3 +544,12 @@ comments:
   - '{b_cm_check}{c_sep} the price table may be it.'
   - Which part number was this?
   - '{b_g_ask} the order number?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - order invoice/order invoices
+  - shipment bill/shipment bills
+payers:
+  - customer/customers
+  - distributor/distributors
+  - buyer/buyers

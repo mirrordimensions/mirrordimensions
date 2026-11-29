@@ -600,3 +600,12 @@ chat:
       replies:
         - ["sure, see you there", "{c_yes}", "sorry, busy"]
         - ["{c_thanks}", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - pledge statement/pledge statements
+  - invoice/invoices
+  - dues notice/dues notices
+payers:
+  - donor/donors
+  - member/members
+  - sponsor/sponsors

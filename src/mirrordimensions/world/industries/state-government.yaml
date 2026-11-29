@@ -1290,3 +1290,12 @@ incidents:
       - '{s_sess_fix|cap}'
       - '{s_sess_fix|cap}, check the domain'
       - Put the cookie domain back
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - fee notice/fee notices
+  - bill/bills
+  - penalty notice/penalty notices
+payers:
+  - licensee/licensees
+  - applicant/applicants
+  - filer/filers

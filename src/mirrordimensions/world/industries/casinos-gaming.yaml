@@ -613,3 +613,12 @@ chat:
       replies:
         - ["i am in", "give me ten minutes"]
         - ["see you there", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - folio/folios
+  - statement/statements
+  - invoice/invoices
+payers:
+  - guest/guests
+  - patron/patrons
+  - group client/group clients

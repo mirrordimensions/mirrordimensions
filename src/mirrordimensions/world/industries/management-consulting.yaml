@@ -480,3 +480,11 @@ incidents:
       - "{s_dup_fix|cap}"
       - "Invoice mailer: {s_dup_fix}"
       - "Fix duplicate invoice emails, {s_dup_fix}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - fee note/fee notes
+  - engagement bill/engagement bills
+payers:
+  - client/clients
+  - sponsor/sponsors

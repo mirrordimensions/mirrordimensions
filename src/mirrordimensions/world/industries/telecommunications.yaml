@@ -542,3 +542,12 @@ comments:
   - '{b_cm_check}{c_sep} the rating table may be it.'
   - Which line was this on?
   - '{b_g_ask} the plan code?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - bill/bills
+  - statement/statements
+  - invoice/invoices
+payers:
+  - subscriber/subscribers
+  - customer/customers
+  - account holder/account holders

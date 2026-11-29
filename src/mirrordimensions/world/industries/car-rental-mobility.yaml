@@ -611,3 +611,12 @@ chat:
       replies:
         - ["i am in", "give me ten minutes"]
         - ["see you there", ""]
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - rental invoice/rental invoices
+  - invoice/invoices
+  - charge statement/charge statements
+payers:
+  - renter/renters
+  - customer/customers
+  - corporate account/corporate accounts

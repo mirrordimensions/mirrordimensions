@@ -542,3 +542,12 @@ comments:
   - '{b_cm_check}{c_sep} the entitlement table may be it.'
   - Which platform was this on?
   - '{b_g_ask} the player id?'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - receipt/receipts
+  - invoice/invoices
+  - statement/statements
+payers:
+  - player/players
+  - customer/customers
+  - partner/partners

@@ -582,3 +582,12 @@ comments:
   - Clinical operations can confirm.
   - A state rule may apply here.
   - 'Add the visit id, {not/never} the name.'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - statement/statements
+  - membership bill/membership bills
+  - invoice/invoices
+payers:
+  - member/members
+  - patient/patients
+  - employer/employers

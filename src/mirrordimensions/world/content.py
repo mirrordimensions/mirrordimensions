@@ -78,11 +78,46 @@ _t(
 )
 
 # ---------------------------------------------------------------------------------------
+# What the company bills, and whom. An industry's profile names both (decision 0028), so a
+# freight company's code is about freight invoices and shippers, an insurer's about premium
+# notices and policyholders. These are the general profile's, which `book` replaces.
+
+
+def _nouns(pairs: list[str], one: str, in_code: bool = True) -> dict[str, list[str]]:
+    """The forms the templates need of each `one/many` noun: as written and as a name in
+    code (`freight_invoice`); and, where code names things after it, as a class
+    (`FreightInvoice`), a constant, a URL part and the short form on a document number."""
+    single = [pair.split("/")[0] for pair in pairs]
+    many = [pair.split("/")[1] for pair in pairs]
+    forms = {
+        f"w{one}": single,
+        f"w{one}s": many,
+        f"u{one}": [w.replace(" ", "_") for w in single],
+        f"u{one}s": [w.replace(" ", "_") for w in many],
+    }
+    if in_code:
+        forms |= {
+            f"c{one}": [w.title().replace(" ", "") for w in single],
+            f"k{one}": [w.upper().replace(" ", "_") for w in single],
+            f"k{one}s": [w.upper().replace(" ", "_") for w in many],
+            f"r{one}": [w.replace(" ", "-") for w in single],
+            f"r{one}s": [w.replace(" ", "-") for w in many],
+            f"k{one}short": [w.split()[-1][:3].upper() for w in single],
+        }
+    return forms
+
+
+BILLS = ["invoice/invoices", "bill/bills", "statement/statements"]
+PAYERS = ["customer/customers", "client/clients", "subscriber/subscribers"]
+_g("bill", **_nouns(BILLS, "bill"))
+_g("payer", **_nouns(PAYERS, "payer", in_code=False))
+
+# ---------------------------------------------------------------------------------------
 # The billing service.
 
 _t(
     bpkg=["billing", "invoicing", "ledger", "receivables", "accounts"],
-    minvoice=["invoice", "invoices", "totals", "statements"],
+    minvoice=["<<ubill>>", "<<ubills>>", "totals", "<<ubill>>_totals"],
     memails=["emails", "notices", "mailer", "messages"],
     mcredit=["credit_notes", "credits", "refund_notes", "adjustments"],
     mequeue=["email_queue", "mail_queue", "outbox", "send_queue"],
@@ -90,13 +125,13 @@ _t(
     msentlog=["sent_log", "delivery_log", "sent_index", "mail_log"],
     dconf=["config", "conf", "settings", "cfg"],
     msettings=["settings", "base", "defaults", "app"],
-    citem=["LineItem", "InvoiceLine", "BillLine", "Charge", "Entry"],
+    citem=["LineItem", "<<cbill>>Line", "BillLine", "Charge", "Entry"],
     adesc=["description", "label", "name", "title"],
     aqty=["quantity", "qty", "units", "pieces"],
     aprice=["unit_price", "price", "unit_cost", "each"],
     fsubtotal=["subtotal", "sum_lines", "lines_total", "net_of_lines"],
     fdiscount=["apply_discount", "discounted", "with_discount", "take_discount", "less_discount"],
-    ftotal=["total", "invoice_total", "amount_due", "grand_total"],
+    ftotal=["total", "<<ubill>>_total", "amount_due", "grand_total"],
     kcent=["CENT", "PENNY", "TWO_PLACES", "MINOR_UNIT"],
     vacc=["result", "running", "acc", "so_far"],
     vamount=["amount", "value", "gross", "base"],
@@ -110,9 +145,9 @@ _t(
     trange=["discount_out_of_range", "discount_over_100", "rejects_bad_discount", "bounds"],
     ttotal=["total_with_tax", "tax_after_discount", "total_adds_tax", "grand_total"],
     sayinvdoc=[
-        "{Invoice/Bill/Statement} totals for <<company>> {customer/client/subscriber} accounts.",
-        "{Works out/Computes/Adds up} what a <<company>> {customer/client/account} is {charged/billed/invoiced}.",
-        "{Totals/Sums/Amounts} on {invoices/bills/statements} {sent/issued/raised} by <<company>>.",
+        "<<wbill|cap>> totals for <<company>> <<wpayer>> accounts.",
+        "{Works out/Computes/Adds up} what a <<company>> <<wpayer>> is {charged/billed/owed}.",
+        "{Totals/Sums/Amounts} on <<wbills>> {sent/issued/raised} by <<company>>.",
     ],
     sayinvrange=[
         "{discount/percentage/the discount} {must be/has to be/should be} {between 0 and 100/from 0 to 100/within 0-100}{ percent/}",
@@ -240,28 +275,32 @@ _t(
     fsubject=["subject", "subject_line", "email_subject", "headline"],
     fbody=["body", "email_body", "message_body", "text_for"],
     vsender=["sender", "company", "from_name", "issuer"],
-    vnumber=["number", "invoice_number", "ref", "reference"],
-    vname=["name", "recipient", "customer", "contact"],
+    vnumber=["number", "<<ubill>>_number", "ref", "reference"],
+    vname=["name", "recipient", "<<upayer>>", "contact"],
     vamt=["amount", "total_due", "balance", "owed"],
     vdue=["due", "due_date", "pay_by", "deadline"],
     vfirst=["first", "given", "first_name", "greeting"],
     vtext=["text", "message", "out", "rendered"],
-    winvoice=["invoice", "statement", "bill"],
     whi=["Hi", "Hello", "Dear", "Good day"],
-    wthere=["there", "customer", "all"],
+    wthere=["there", "<<wpayer>>", "all"],
     wfor=["for", "totalling", "in the amount of"],
     wattached=["is attached", "is enclosed", "is ready"],
     wpayment=["Payment is due by", "Please pay by", "It falls due on", "We need payment by"],
-    sinva=["INV-1042", "INV-2210", "INV-0871", "INV-3305"],
-    sinvb=["INV-7", "INV-12", "INV-3", "INV-58"],
+    sinva=[
+        "<<kbillshort>>-1042",
+        "<<kbillshort>>-2210",
+        "<<kbillshort>>-0871",
+        "<<kbillshort>>-3305",
+    ],
+    sinvb=["<<kbillshort>>-7", "<<kbillshort>>-12", "<<kbillshort>>-3", "<<kbillshort>>-58"],
     sdatea=["March 3", "June 14", "October 21", "January 9"],
     sdateb=["May 1", "August 30", "December 2", "April 17"],
-    tsubject=["subject", "subject_line", "subject_names_invoice"],
+    tsubject=["subject", "subject_line", "subject_names_<<ubill>>"],
     tfirst=["body_uses_first_name", "greets_by_first_name", "first_name_greeting"],
     tnoname=["body_without_a_name", "no_name_fallback", "blank_name"],
     sayemdoc=[
-        "The {invoice/billing/statement} email {customers/clients/account holders} {receive/get/are sent}.",
-        "{Wording/Text/Copy} of the {email/message/notice} that {goes out/is sent} with {an invoice/a bill/each statement}.",
+        "The <<wbill>> email <<wpayers>> {receive/get/are sent}.",
+        "{Wording/Text/Copy} of the {email/message/notice} that {goes out/is sent} with {a/each/every} <<wbill>>.",
     ],
     sayemreply=[
         "{Reply to/Answer} this {email/message} if {anything/something} looks {wrong/off/incorrect}.",
@@ -281,14 +320,14 @@ EMAILS = r'''"""<<sayemdoc>>"""
 
 
 def <<fsubject>>(<<vsender>>: str, <<vnumber>>: str) -> str:
-    return f"{<<vsender>>} <<winvoice>> {<<vnumber>>}"
+    return f"{<<vsender>>} <<wbill>> {<<vnumber>>}"
 
 
 def <<fbody>>(<<vname>>: str, <<vnumber>>: str, <<vamt>>: <<xdec>>, <<vdue>>: str) -> str:
     <<vfirst>> = <<vname>>.split()[0] if <<vname>>.strip() else "<<wthere>>"
     return (
         f"<<whi>> {<<vfirst>>},\n\n"
-        f"<<winvoice|cap>> {<<vnumber>>} <<wfor>> ${<<vamt>>:,.2f} <<wattached>>. "
+        f"<<wbill|cap>> {<<vnumber>>} <<wfor>> ${<<vamt>>:,.2f} <<wattached>>. "
         f"<<wpayment>> {<<vdue>>}.\n\n"
         "<<sayemreply>>"
     )
@@ -300,7 +339,7 @@ from <<bpkg>>.<<memails>> import <<fbody>>, <<fsubject>>
 
 
 def test_<<tsubject>>():
-    assert <<fsubject>>("<<companyq>>", "<<sinva>>") == "<<companyq>> <<winvoice>> <<sinva>>"
+    assert <<fsubject>>("<<companyq>>", "<<sinva>>") == "<<companyq>> <<wbill>> <<sinva>>"
 
 
 def test_<<tfirst>>():
@@ -316,16 +355,16 @@ def test_<<tnoname>>():
 
 _t(
     fcredit=["credit_amount", "credit_owed", "refund_due", "owed_back"],
-    vinvtotal=["invoice_total", "billed", "invoice_amount", "charged"],
+    vinvtotal=["<<ubill>>_total", "billed", "<<ubill>>_amount", "charged"],
     vrefunded=["refunded", "refunds", "returned", "paid_back"],
     vowed=["owed", "due_back", "outstanding", "sum_back"],
     saycrdoc=[
-        "Credit notes: {money/amounts/sums} owed back to a {customer/client} against {an invoice/a bill}.",
-        "{What/How much} a {customer/client/payer} is {owed/due} back {on/against} {an invoice/a bill/a statement}.",
+        "Credit notes: {money/amounts/sums} owed back to a <<wpayer>> against a <<wbill>>.",
+        "{What/How much} a <<wpayer>> is {owed/due} back {on/against} a <<wbill>>.",
     ],
     saycrfn=[
-        "{What/The amount} {is still/remains} owed back, {never more than/capped at/at most} the {invoice/bill} {total/amount}.",
-        "{Capped at/Never above} the {invoice/billed} {total/amount}, {whatever/however much} was refunded.",
+        "{What/The amount} {is still/remains} owed back, {never more than/capped at/at most} the <<wbill>> {total/amount}.",
+        "{Capped at/Never above} the {<<wbill>>/billed} {total/amount}, {whatever/however much} was refunded.",
     ],
     saycrerr=[
         "refunds {cannot/must not/can not} be negative",
@@ -349,12 +388,12 @@ def <<fcredit>>(<<vinvtotal>>: <<xdec>>, <<vrefunded>>: list[<<xdec>>]) -> <<xde
 
 _t(
     kdburl=["DATABASE_URL", "DB_URL", "DATABASE_DSN", "DB_DSN"],
-    kdue=["INVOICE_DUE_DAYS", "PAYMENT_TERMS_DAYS", "DUE_IN_DAYS", "NET_DAYS"],
+    kdue=["<<kbill>>_DUE_DAYS", "PAYMENT_TERMS_DAYS", "DUE_IN_DAYS", "NET_DAYS"],
     kcur=["CURRENCY", "DEFAULT_CURRENCY", "BILLING_CURRENCY"],
     kpayurl=["PAYMENTS_API_URL", "PAYMENTS_URL", "PSP_API_URL", "PAYMENTS_BASE_URL"],
     edburl=["BILLING_DATABASE_URL", "BILLING_DB_URL", "BILLING_DSN", "DATABASE_URL"],
-    sdbuser=["billing", "billing_app", "svc_billing", "invoices"],
-    sdbname=["billing", "billing_prod", "invoices", "ledger"],
+    sdbuser=["billing", "billing_app", "svc_billing", "<<ubills>>"],
+    sdbname=["billing", "billing_prod", "<<ubills>>", "ledger"],
     sdbhost=["db-billing.internal", "billing-db.internal", "pg-billing.internal", "db01.internal"],
     ndue=["30", "14", "45", "21"],
     spayver=["v2", "v1", "v3", "2024-06"],
@@ -386,18 +425,18 @@ SETTINGS = SETTINGS_V2 + '<<kpayurl>> = "https://payments.<<domain>>/<<spayver>>
 _t(
     saybtitle=[
         "{Billing/Invoicing} service",
-        "{Billing/Invoicing/Invoices}",
+        "{Billing/Invoicing/<<wbills|cap>>}",
         "<<company>> {billing/invoicing}",
     ],
     saybabout=[
-        "{Invoice/Bill} totals, discounts and tax for <<company>>.",
-        "{Works out/Computes} what <<company>> {customers/clients} {owe/are billed}: totals, discounts, tax.",
-        "The {code/service} behind <<company>> {invoices/bills/statements}.",
+        "<<wbill|cap>> totals, discounts and tax for <<company>>.",
+        "{Works out/Computes} what <<company>> <<wpayers>> {owe/are billed}: totals, discounts, tax.",
+        "The {code/service} behind <<company>> <<wbills>>.",
     ],
     cinit=["Initial import", "Initial commit", "First import", "Import from the old repository"],
     cbdiscount=[
-        "Add discounts to invoice totals",
-        "Invoice totals: support a discount",
+        "Add discounts to <<wbill>> totals",
+        "<<wbill|cap>> totals: support a discount",
         "Discount support for totals",
         "Totals can take a percentage discount",
     ],
@@ -426,10 +465,10 @@ _t(
         "Take the DSN from an env var",
     ],
     cbemails=[
-        "Add the invoice email text",
-        "Invoice email wording",
-        "Add the email customers get",
-        "Email text for invoices",
+        "Add the <<wbill>> email text",
+        "<<wbill|cap>> email wording",
+        "Add the email <<wpayers>> get",
+        "Email text for <<wbills>>",
     ],
     cbcredit=[
         "Add credit note amounts",
@@ -505,9 +544,9 @@ _t(
     monboarding=["onboarding", "first-week", "new-starters", "getting-started"],
     mrbworkers=[
         "billing-workers",
-        "invoice-workers",
+        "<<rbill>>-workers",
         "restart-billing-workers",
-        "stuck-invoice-queue",
+        "stuck-<<rbill>>-queue",
     ],
     mrbnightly=["nightly-load", "failed-nightly-load", "warehouse-load", "overnight-load"],
     mwriteup=["incident-writeup", "postmortems", "incident-reviews", "write-ups"],
@@ -538,7 +577,7 @@ _t(
     ],
     sayocopen=[
         "{Open/Raise/Start} an incident in #incidents for {anything/whatever is} customer-facing.",
-        "{Anything/Whatever} customers {can see/notice/feel} gets an incident in #incidents.",
+        "{Anything/Whatever} <<wpayers>> {can see/notice/feel} gets an incident in #incidents.",
         "{Customer-facing/Customer-visible} {problem/trouble/breakage}? {Open/Start/Raise} an incident in #incidents.",
     ],
     sayochand=[
@@ -623,12 +662,12 @@ _t(
     saybwtitle=[
         "Restarting the billing workers",
         "Billing workers",
-        "A stuck invoice queue",
-        "When the invoice queue stops",
+        "A stuck <<wbill>> queue",
+        "When the <<wbill>> queue stops",
     ],
     saybwwhen=[
-        "Only when the {invoice queue/queue} has {stopped draining/not drained} for {more than/over} {15/10/20} minutes.",
-        "{Use this/Do this} when the {invoice queue/queue} has not {drained/moved} for {15/10/20} minutes {or more/or longer}.",
+        "Only when the {<<wbill>> queue/queue} has {stopped draining/not drained} for {more than/over} {15/10/20} minutes.",
+        "{Use this/Do this} when the {<<wbill>> queue/queue} has not {drained/moved} for {15/10/20} minutes {or more/or longer}.",
     ],
     saybw1=[
         "Check #incidents for an open incident first.",
@@ -663,8 +702,8 @@ _t(
         "{Due/Write it} within {two/three} working days of {a/any} customer-facing incident:",
     ],
     saywu1=[
-        "What customers saw, and how long",
-        "What {customers/users} {saw/noticed}, and {for how long/how long it lasted}",
+        "What <<wpayers>> saw, and how long",
+        "What {<<wpayers>>/users} {saw/noticed}, and {for how long/how long it lasted}",
     ],
     saywu2=["What we changed to fix it", "{The fix/What fixed it}: what we changed"],
     saywu3=[
@@ -727,7 +766,7 @@ _t(
         "Runbook: restarting the billing workers",
         "Runbook for the billing workers",
         "Add the billing workers runbook",
-        "Runbook: stuck invoice queue",
+        "Runbook: stuck <<wbill>> queue",
     ],
     cdnl=[
         "Runbook: a nightly load that failed",
@@ -826,12 +865,12 @@ _t(
     fnormalize=["normalize", "clean_row", "tidy_row", "standardize"],
     vrow=["row", "record", "raw", "source"],
     vout=["out", "cleaned", "got", "result"],
-    aacct=["account_id", "account", "acct_id", "customer_id"],
+    aacct=["account_id", "account", "acct_id", "<<upayer>>_id"],
     acreated=["created_at", "created", "opened_at", "inserted_at"],
     aregion=["region", "area", "zone", "territory"],
     wunknown=["unknown", "unspecified", "none", "other"],
-    stbla=["accounts", "customers", "clients", "tenants"],
-    stblb=["invoices", "bills", "charges", "statements"],
+    stbla=["accounts", "<<upayers>>", "parties", "tenants"],
+    stblb=["<<ubills>>", "charges", "billing_documents", "receivables"],
     stblc=["payments", "receipts", "settlements", "refunds"],
     sacct=["ac-1093", "cu-2207", "ac-0418", "id-7730"],
     twindow=["window_is_yesterday", "loads_yesterday", "window", "day_before"],
@@ -1155,26 +1194,26 @@ _t(
     fresolve=["resolve", "route_for", "handler_for", "lookup"],
     vpath=["path", "url", "target", "request_path"],
     hhome=["home", "index", "landing", "dashboard"],
-    hlist=["list_invoices", "invoices", "invoice_list", "show_invoices"],
+    hlist=["list_<<ubills>>", "<<ubills>>", "<<ubill>>_list", "show_<<ubills>>"],
     haccount=["account", "profile", "account_page", "my_account"],
     hsupport=["support_request", "support", "contact_support", "help_request"],
     h404=["not_found", "missing", "page_not_found", "no_such_page"],
     tresolve=["resolve", "routes", "known_and_unknown_paths", "trailing_slash"],
-    kpagesize=["PAGE_SIZE", "PER_PAGE", "INVOICES_PER_PAGE", "PAGE_LENGTH"],
+    kpagesize=["PAGE_SIZE", "PER_PAGE", "<<kbills>>_PER_PAGE", "PAGE_LENGTH"],
     npagesize=["50", "25", "100", "40"],
     fpages=["pages", "page_count", "n_pages", "last_page"],
-    vtotal=["total", "count", "invoices", "n"],
+    vtotal=["total", "count", "<<ubills>>", "n"],
     kcookie=["COOKIE_NAME", "SESSION_COOKIE", "COOKIE", "SESSION_NAME"],
     ksecure=["COOKIE_SECURE", "SECURE", "SESSION_SECURE", "HTTPS_ONLY"],
     scookie=["portal_session", "sid", "portal_sid", "session_id"],
     saywdoc=[
-        "Customer portal routes.",
+        "<<wpayer|cap>> portal routes.",
         "{Which/What} page {each/a} path {leads to/serves}.",
-        "{URL/Path} table for the {portal/customer portal}.",
+        "{URL/Path} table for the {portal/<<wpayer>> portal}.",
     ],
     saypgdoc=[
-        "Invoice lists are paged; {large/big} accounts have {thousands/hundreds} of invoices.",
-        "{Big/Large} accounts have {thousands/hundreds} of invoices, so {the list/their list} {is paged/comes in pages}.",
+        "<<wbill|cap>> lists are paged; {large/big} accounts have {thousands/hundreds} of <<wbills>>.",
+        "{Big/Large} accounts have {thousands/hundreds} of <<wbills>>, so {the list/their list} {is paged/comes in pages}.",
     ],
     sayssdoc=[
         "Session cookie settings.",
@@ -1182,18 +1221,18 @@ _t(
         "The {portal's/login} session cookie.",
     ],
     saywtitle=[
-        "Customer portal",
-        "<<company>> {portal/customer portal}",
+        "<<wpayer|cap>> portal",
+        "<<company>> {portal/<<wpayer>> portal}",
         "{Account/Self-service} portal",
         "Portal",
     ],
     saywabout=[
-        "The {web front end/site} customers use to {manage/look after} their account and {download/get} invoices.",
-        "{Where/The site where} customers {manage/look after} their account and {download/get} {invoices/their invoices}.",
+        "The {web front end/site} <<wpayers>> use to {manage/look after} their account and {download/get} <<wbills>>.",
+        "{Where/The site where} <<wpayers>> {manage/look after} their account and {download/get} {<<wbills>>/their <<wbills>>}.",
     ],
     saywfooter=[
-        "Questions about {your invoice/a bill}? {Contact/Reach} support through the {Support page/Help page}.",
-        "{A question/Something unclear} about {an invoice/your bill}? The Support page {reaches us/is the way to ask}.",
+        "Questions about {your <<wbill>>/a charge}? {Contact/Reach} support through the {Support page/Help page}.",
+        "{A question/Something unclear} about {a <<wbill>>/your <<wbill>>}? The Support page {reaches us/is the way to ask}.",
     ],
     saywrunh=["## Running locally", "## Local setup", "## Development"],
     saywrun=[
@@ -1216,7 +1255,7 @@ _t(
 
 _PORTAL_APP = (
     '"""<<saywdoc>>"""\n\n\n<<kroutes>> = {{\n    "/": "<<hhome>>",\n{more}'
-    '    "/invoices": "<<hlist>>",\n{last}}}\n\n\n'
+    '    "/<<rbills>>": "<<hlist>>",\n{last}}}\n\n\n'
     "def <<fresolve>>(<<vpath>>: str) -> str:\n"
     '    return <<kroutes>>.get(<<vpath>>.rstrip("/") or "/", "<<h404>>")\n'
 )
@@ -1229,7 +1268,7 @@ PORTAL_TESTS = """from <<wpkg>>.<<mapp>> import <<fresolve>>
 
 
 def test_<<tresolve>>():
-    assert <<fresolve>>("/invoices/") == "<<hlist>>"
+    assert <<fresolve>>("/<<rbills>>/") == "<<hlist>>"
     assert <<fresolve>>("/support") == "<<hsupport>>"
     assert <<fresolve>>("/nope") == "<<h404>>"
 """
@@ -1305,7 +1344,7 @@ OPS_SCRIPTS_STEPS: list[Step] = [
 _t(
     kqueue=["QUEUE", "QUEUE_NAME", "OUTBOX", "TOPIC"],
     kattempts=["MAX_ATTEMPTS", "ATTEMPTS", "MAX_TRIES", "RETRY_LIMIT"],
-    squeue=["invoice-emails", "billing-mail", "outbound-invoices", "invoice-notices"],
+    squeue=["<<rbill>>-emails", "billing-mail", "outbound-<<rbills>>", "<<rbill>>-notices"],
     nattempts=["5", "3", "4", "6"],
     ktimeout=["TIMEOUT_SECONDS", "TIMEOUT", "CALLBACK_TIMEOUT", "WAIT_SECONDS"],
     kretries=["RETRIES", "MAX_RETRIES", "RETRY_COUNT", "TRIES"],
@@ -1317,8 +1356,8 @@ _t(
     fsent=["already_sent", "was_sent", "sent_before", "is_duplicate"],
     vsent=["sent", "seen", "delivered", "log"],
     sayeqdoc=[
-        "Invoice emails go through a queue {so/, so that} a slow mail provider {cannot/does not} hold up billing.",
-        "{Invoice/Billing} emails are queued: {a slow/a stalled} mail provider {must not/cannot} {hold up/block} billing.",
+        "<<wbill|cap>> emails go through a queue {so/, so that} a slow mail provider {cannot/does not} hold up billing.",
+        "{<<wbill|cap>>/Billing} emails are queued: {a slow/a stalled} mail provider {must not/cannot} {hold up/block} billing.",
     ],
     saycbdoc=[
         "Callbacks from the payments provider.",
@@ -1326,8 +1365,8 @@ _t(
         "The payments provider {calls us back/notifies us} here.",
     ],
     saysldoc=[
-        "Which invoice emails {have gone out/were sent}, so {a retry/a second try} does not send {one/any} twice.",
-        "{Remembers/Tracks} which invoice emails {went out/were sent}; a retry {must not/should not} send {one/an email} twice.",
+        "Which <<wbill>> emails {have gone out/were sent}, so {a retry/a second try} does not send {one/any} twice.",
+        "{Remembers/Tracks} which <<wbill>> emails {went out/were sent}; a retry {must not/should not} send {one/an email} twice.",
     ],
 )
 
@@ -1560,12 +1599,21 @@ TYPO_SWAPS = (
 )
 
 
-def book(rng: Rng, facts: dict[str, str]) -> Codebook:
+def book(
+    rng: Rng,
+    facts: dict[str, str],
+    bills: list[str] | None = None,
+    payers: list[str] | None = None,
+) -> Codebook:
     """One world's choices. `facts` are what the world already knows: its company, its
-    domain, the two things on a sample invoice."""
+    domain, the two things on a sample invoice. `bills` and `payers` are what its industry
+    sends for payment and to whom, as `one/many`."""
     quoted = facts["company"].replace("\\", "\\\\").replace('"', '\\"')
     known = {k.replace("_", ""): v for k, v in facts.items()} | {"companyq": quoted}
-    return Codebook(rng, TABLES, GROUPS, known)
+    tables = (
+        TABLES | _nouns(bills or BILLS, "bill") | _nouns(payers or PAYERS, "payer", in_code=False)
+    )
+    return Codebook(rng, tables, GROUPS, known)
 
 
 def path(chosen: Codebook, usual: str) -> str:

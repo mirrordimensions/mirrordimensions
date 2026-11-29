@@ -888,3 +888,12 @@ lines:
     - "{s_un_a} the promo rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} sets shipping? {s_un_c}"
     - "{s_un_a} why the order sync slowed? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - wholesale invoice/wholesale invoices
+  - order bill/order bills
+payers:
+  - retailer/retailers
+  - salon/salons
+  - customer/customers

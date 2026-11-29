@@ -1047,3 +1047,12 @@ comments:
   - Does this touch the invoice run?
   - Ask the tariff team before changing.
   - Control room would want to know.
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - port bill/port bills
+  - terminal invoice/terminal invoices
+payers:
+  - shipping line/shipping lines
+  - customer/customers
+  - agent/agents

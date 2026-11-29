@@ -1594,3 +1594,12 @@ incidents:
     fix_message:
       - '{s_cert_fix|cap}, {s_cert_warn}'
       - '{s_cert_fix|cap}'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - invoice/invoices
+  - shipment invoice/shipment invoices
+  - tolling bill/tolling bills
+payers:
+  - customer/customers
+  - buyer/buyers
+  - distributor/distributors

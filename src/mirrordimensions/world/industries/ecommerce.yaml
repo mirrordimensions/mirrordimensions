@@ -868,3 +868,12 @@ lines:
     - "{s_un_a} the fee rules in {repo}? {s_un_c}"
     - "{s_un_a} how {repo} rounds payouts? {s_un_c}"
     - "{s_un_a} why checkout slowed down? {s_un_c}"
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - seller statement/seller statements
+  - commission invoice/commission invoices
+  - invoice/invoices
+payers:
+  - seller/sellers
+  - merchant/merchants
+  - vendor/vendors

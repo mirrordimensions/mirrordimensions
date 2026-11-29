@@ -577,3 +577,12 @@ comments:
   - Store operations can confirm.
   - A state board rule may apply.
   - 'Use the fill id, {not/never} the name.'
+# What this kind of company sends for payment, and whom it sends it to: one and many.
+bills:
+  - statement/statements
+  - prescription bill/prescription bills
+  - invoice/invoices
+payers:
+  - patient/patients
+  - customer/customers
+  - payer/payers
