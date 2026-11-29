@@ -26,7 +26,7 @@ from mirrordimensions.hostos.files import write_text
 from mirrordimensions.hostos.lock import ProjectLock
 from mirrordimensions.network import sandbox
 from mirrordimensions.network.certs import ensure_leaves
-from mirrordimensions.network.egress_check import DoctorReport, run_doctor
+from mirrordimensions.network.egress_check import Check, DoctorReport, run_doctor
 from mirrordimensions.network.events import Collector
 from mirrordimensions.project import Project
 from mirrordimensions.twins.base import get_twin
@@ -252,17 +252,28 @@ def doctor(project: Project, latency_budget_ms: float = 10.0) -> DoctorReport:
     if note:
         report.notes.append(note)
     world_file = project.state_dir / "world.json"
-    if world_file.is_file():  # reported, not yet a check (decision 0029)
+    if world_file.is_file():
         world = World.model_validate_json(world_file.read_text(encoding="utf-8"))
         from mirrordimensions.service import seed as seed_svc
 
-        skip = seed_svc.seeded_texts(project)
-        report.notes.append(publictext.check(world, skip=skip).line())
+        report.add(public_text_check(world, seed_svc.seeded_texts(project)))
     # Kept for the portal's Health screen, which shows the last check and its age.
     kept = report.model_dump(mode="json")
     kept["checked_at"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     write_text(project.state_dir / DOCTOR_FILE, json.dumps(kept, indent=2) + "\n", owner_only=True)
     return report
+
+
+def public_text_check(world: World, skip: frozenset[str]) -> Check:
+    """Undetectability, on the world's own text: it is not in the published package
+    (decision 0029, point 2)."""
+    found = publictext.check(world, skip=skip)
+    return Check(
+        suite="content",
+        name="World text is not in the published package",
+        outcome="pass" if found.within_limit else "fail",
+        detail=found.line(),
+    )
 
 
 def admin_fetcher(project: Project, app_id: str) -> Callable[[str, str, bytes], tuple[int, bytes]]:
