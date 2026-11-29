@@ -20,7 +20,7 @@ from mirrordimensions.errors import MirrorError
 from mirrordimensions.seed.content import SeedContent
 from mirrordimensions.world import content, naming
 from mirrordimensions.world import profile as profiles
-from mirrordimensions.world.compose import Composer
+from mirrordimensions.world.compose import Composer, may_end_on_last
 from mirrordimensions.world.model import (
     Canary,
     Channel,
@@ -716,13 +716,18 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
             theme = themes[index]
             said = Composer(irng, profile.symbols, issue_facts(repo))
             bound = said.bind(theme.let)
-            title = said.render(theme.title, bound)
+            may_end = may_end_on_last([theme.title, *theme.body])
+            title = said.next_in_run(theme.title, bound, may_end[0])
             if title.lower() in titles_used:
                 theme_uses[(role, index)] = theme_uses.get((role, index), 0) + 1
                 continue
             titles_used.add(title.lower())
             theme_uses[(role, index)] = theme_uses.get((role, index), 0) + 1
-            body = " ".join(text for text in (said.render(s, bound) for s in theme.body) if text)
+            sentences = [
+                said.next_in_run(s, bound, ok)
+                for s, ok in zip(theme.body, may_end[1:], strict=True)
+            ]
+            body = " ".join(text for text in sentences if text)
             closed = irng.chance(0.55) and ago > 10 * DAY
             closed_ago = irng.randint(DAY // 2, max(DAY, ago - DAY)) if closed else None
             if closed_ago is not None:
