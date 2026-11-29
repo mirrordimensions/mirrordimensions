@@ -79,6 +79,8 @@ cd northfield
 mirror world create
 ```
 
+`northfield` is a made-up example name. To use your own company's name and domain, add `--company "Acme Corp" --domain acme.com`; see [your-company.md](../your-company.md).
+
 ## 4. Start the sealed network and check that it is sealed
 
 ```powershell

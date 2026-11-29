@@ -11,10 +11,11 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from ruamel.yaml import YAML
 
 from mirrordimensions.catalog.index import Match, match_systems
+from mirrordimensions.config.common import Hostname
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
@@ -426,6 +427,28 @@ def _with_import(root: Path, draft: Draft) -> list[Change]:
     return changes
 
 
+_HOSTNAME: TypeAdapter[str] = TypeAdapter(Hostname)
+
+
+def check_company(company: CompanySuggestion) -> None:
+    """Refuse a company name or domain the definition cannot hold, before anything is written."""
+    if not 2 <= len(company.name.strip()) <= 80:
+        raise MirrorError(
+            f"The company name {company.name!r} is too short or too long.",
+            "It needs 2 to 80 characters.",
+            "Choose another name with --company.",
+        )
+    try:
+        _HOSTNAME.validate_python(company.domain)
+    except ValidationError:
+        raise MirrorError(
+            f"{company.domain!r} is not a domain name the world can use.",
+            "A domain is labels of letters, digits and hyphens joined by dots, such as acme-pay.com;"
+            " underscores and spaces are not allowed.",
+            "Choose another domain with --domain.",
+        ) from None
+
+
 def _write_world(root: Path, draft: Draft) -> Path:
     root = root.resolve()
     existing = root / MANIFEST
@@ -437,8 +460,9 @@ def _write_world(root: Path, draft: Draft) -> Path:
         from mirrordimensions.service import imports
 
         imports.ready(Project(root=root))  # refuses, saying what is left to settle
-    text = render_world(root, draft, status="defined")
     company = draft.company or suggest_company(draft.seed, attempt=draft.attempt)
+    check_company(company)
+    text = render_world(root, draft, status="defined")
     make_dir(root)
     write_text(existing, text)
     _with_import(root, draft)
