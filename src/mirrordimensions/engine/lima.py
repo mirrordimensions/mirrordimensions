@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from mirrordimensions.engine import pins
 from mirrordimensions.engine.base import (
@@ -530,7 +532,19 @@ def sha256_of(path: Path) -> str:
 
 def download(url: str, dest: Path) -> None:
     tmp = dest.with_suffix(dest.suffix + ".part")
+    host = urlsplit(url).hostname or url
     request = urllib.request.Request(url, headers={"User-Agent": "mirrordimensions-engine-setup"})  # noqa: S310
-    with urllib.request.urlopen(request, timeout=120) as response, tmp.open("wb") as out:  # noqa: S310
-        shutil.copyfileobj(response, out)
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, tmp.open("wb") as out:  # noqa: S310
+            shutil.copyfileobj(response, out)
+    except (OSError, http.client.HTTPException) as error:
+        # URLError, a TLS failure and a timeout are all OSError.
+        tmp.unlink(missing_ok=True)
+        reason = getattr(error, "reason", None) or error
+        raise MirrorError(
+            f"Could not download {dest.name} from {host}.",
+            f"{reason}. On a company network this usually means a proxy that must be used, "
+            "certificates replaced by the company's own, or a blocked host.",
+            "Run: mirror engine network. It says which, and what to do.",
+        ) from error
     tmp.replace(dest)
