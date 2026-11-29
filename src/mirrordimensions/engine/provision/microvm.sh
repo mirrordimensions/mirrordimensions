@@ -11,6 +11,7 @@ set -eux -o pipefail
 export DEBIAN_FRONTEND=noninteractive
 STATE=/var/lib/engine
 mkdir -p "$STATE"
+STAGE=microvm
 
 KATA_VERSION="4.4.0"
 # Kata 4.4 is tested with Firecracker v1.17.0 (its versions.yaml) and does not bundle it.

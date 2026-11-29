@@ -50,6 +50,7 @@ class Finding(BaseModel):
     detail: str = ""
     via: str = ""  # the proxy used, without any sign-in it carries
     trusted: bool = True  # for "inspected": this computer trusts whoever signed instead
+    seen_from: Where = "this computer"
 
 
 class NetworkReport(BaseModel):
@@ -95,6 +96,7 @@ def needs(system: HostOS | None = None, arch: Arch | None = None) -> list[Need]:
         Need(host="production.cloudflare.docker.com", what=images, where="the engine"),
         Need(host="quay.io", what=images, where="the engine"),
         Need(host="cdn01.quay.io", what=images, where="the engine"),
+        Need(host="mcr.microsoft.com", what=images, where="the engine"),
     ]
     return found
 
@@ -268,13 +270,145 @@ def _who_signed(connect: Callable[[], socket.socket], host: str) -> str:
         return ""
 
 
+# Run by the engine's own Python, with `host:port` arguments; prints one line per host:
+# host, outcome, detail, separated by tabs. It is sent on standard input and stored nowhere.
+ENGINE_PROBE = r"""
+import re, socket, ssl, subprocess, sys
+
+def signer(host, port):
+    loose = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    loose.minimum_version = ssl.TLSVersion.TLSv1_2
+    loose.check_hostname = False
+    loose.verify_mode = ssl.CERT_NONE
+    try:
+        raw = socket.create_connection((host, port), 10)
+        with loose.wrap_socket(raw, server_hostname=host) as t:
+            der = t.getpeercert(True)
+        said = subprocess.run(
+            ["openssl", "x509", "-inform", "DER", "-noout", "-issuer", "-nameopt", "RFC2253"],
+            input=der, capture_output=True, timeout=10,
+        ).stdout.decode("utf-8", "replace")
+        found = re.search(r"O=([^,\n]+)", said) or re.search(r"CN=([^,\n]+)", said)
+        return "signed by " + found.group(1).strip() if found else ""
+    except Exception:
+        return ""
+
+def look(host, port):
+    try:
+        sock = socket.create_connection((host, port), 10)
+    except socket.gaierror:
+        return "no name", "the name was not found"
+    except ConnectionRefusedError:
+        return "refused", "the connection was refused"
+    except TimeoutError:
+        return "silent", "no answer in 10 seconds"
+    except OSError as error:
+        return "cut", str(error.strerror or error)
+    if port == 80:
+        sock.close()
+        return "open", ""
+    strict = ssl.create_default_context()
+    strict.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        with strict.wrap_socket(sock, server_hostname=host):
+            return "open", ""
+    except ssl.SSLCertVerificationError as error:
+        return "inspected", signer(host, port) or str(error.verify_message)
+    except TimeoutError:
+        return "silent", "connected, then no answer"
+    except (ssl.SSLError, OSError) as error:
+        return "cut", "cut during the TLS greeting (%s)" % (getattr(error, "reason", None) or error)
+
+for item in sys.argv[1:]:
+    host, _, port = item.rpartition(":")
+    outcome, detail = look(host, int(port))
+    print("\t".join((host, outcome, detail.replace("\t", " ").replace("\n", " "))))
+"""
+
+RunPython = Callable[[str, list[str]], str]
+_OUTCOMES: frozenset[str] = frozenset(
+    {"open", "inspected", "cut", "refused", "silent", "no name", "proxy"}
+)
+
+
+def from_engine(
+    run: RunPython, system: HostOS | None = None, arch: Arch | None = None
+) -> list[Finding]:
+    """What the engine itself can reach: the hosts it downloads from, greeted from inside it.
+
+    `run` runs a Python script in the engine with arguments and returns what it printed.
+    The engine has no proxy settings and no added certificates, so a replaced certificate
+    is always one it does not trust."""
+    wanted = {n.host: n for n in needs(system, arch) if n.where == "the engine"}
+    printed = run(ENGINE_PROBE, [f"{n.host}:{n.port}" for n in wanted.values()])
+    findings: list[Finding] = []
+    for line in printed.splitlines():
+        host, _, rest = line.partition("\t")
+        outcome, _, detail = rest.partition("\t")
+        if host not in wanted or outcome not in _OUTCOMES:
+            continue
+        findings.append(
+            Finding(
+                host=host,
+                what=wanted[host].what,
+                where="the engine",
+                outcome=outcome,  # type: ignore[arg-type]
+                detail=detail.strip(),
+                trusted=outcome != "inspected",
+                seen_from="the engine",
+            )
+        )
+    return findings
+
+
+OPEN_NETWORK = (
+    "Move this computer to a network without these limits (home Wi-Fi or a phone hotspot, "
+    "with the VPN off), then run: mirror engine setup, and after it: mirror engine fetch. "
+    "Setup carries on from where it stopped, and fetch downloads everything a first world "
+    "needs, so nothing has to be downloaded again on the company network."
+)
+
+
+def engine_advice(findings: list[Finding]) -> list[str]:
+    """What the engine's own findings mean. Empty when it reached everything."""
+    bad = [f for f in findings if f.seen_from == "the engine" and f.outcome != "open"]
+    if not bad:
+        return []
+    inspected = [f for f in bad if f.outcome == "inspected"]
+    stopped = [f for f in bad if f.outcome != "inspected"]
+    said: list[str] = []
+    if inspected:
+        who = sorted({f.detail for f in inspected if f.detail})
+        said.append(
+            "From inside the engine, this network replaces certificates with its own"
+            + (f" ({'; '.join(who)})" if who else "")
+            + " for: "
+            + ", ".join(f.host for f in inspected)
+            + ". The engine is given nothing from this computer, so it does not have your "
+            "company's certificate and refuses them."
+        )
+    if stopped:
+        said.append(
+            "From inside the engine, not reachable: "
+            + ", ".join(f"{f.host} ({f.outcome})" for f in stopped)
+            + "."
+        )
+    said.append(OPEN_NETWORK)
+    said.append(
+        "Or ask your network team to allow the hosts in docs/restricted-networks.md "
+        "without replacing their certificates."
+    )
+    return said
+
+
 def advice(findings: list[Finding], script: str) -> list[str]:
     """What the findings mean and what to do, in the order to do it."""
     said: list[str] = []
-    stopped = [f for f in findings if f.outcome in ("cut", "refused", "silent", "no name")]
-    inspected = [f for f in findings if f.outcome == "inspected"]
-    proxied = sorted({f.via for f in findings if f.via})
-    refused = [f for f in findings if f.outcome == "proxy"]
+    here = [f for f in findings if f.seen_from == "this computer"]
+    stopped = [f for f in here if f.outcome in ("cut", "refused", "silent", "no name")]
+    inspected = [f for f in here if f.outcome == "inspected"]
+    proxied = sorted({f.via for f in here if f.via})
+    refused = [f for f in here if f.outcome == "proxy"]
     if script and not proxied:
         said.append(
             f"This computer picks its proxy with a script ({script}). Setup does not run such "
@@ -307,7 +441,9 @@ def advice(findings: list[Finding], script: str) -> list[str]:
                 "SSL_CERT_FILE to a file holding your company's root certificate."
             )
         said.append(text)
-    if proxied or inspected:
+    asked_engine = any(f.seen_from == "the engine" for f in findings)
+    said += engine_advice(findings)
+    if (proxied or inspected) and not asked_engine:
         said.append(
             "The engine downloads its packages and container images itself, and does not yet "
             "use this computer's proxy or added certificates. On this network that part of "
@@ -322,8 +458,14 @@ def advice(findings: list[Finding], script: str) -> list[str]:
 
 
 def check(
-    system: HostOS | None = None, arch: Arch | None = None, timeout: float = TIMEOUT
+    system: HostOS | None = None,
+    arch: Arch | None = None,
+    timeout: float = TIMEOUT,
+    engine: RunPython | None = None,
 ) -> NetworkReport:
+    """Greet every host from this computer and, given a running engine, from inside it."""
     script = proxy_script()
     findings = [probe(need, proxy_for(need.host), timeout) for need in needs(system, arch)]
+    if engine is not None:
+        findings += from_engine(engine, system, arch)
     return NetworkReport(findings=findings, proxy_script=script, advice=advice(findings, script))

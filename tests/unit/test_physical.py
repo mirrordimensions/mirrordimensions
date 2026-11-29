@@ -174,6 +174,9 @@ def test_the_platforms_log_and_badge_list_show_a_leavers_badge_failing(
         "people": people,
     }
     monkeypatch.setattr(server.sys.stdout, "write", lambda _: 0)
+    # The platform starts at the present moment. A fixed Wednesday keeps the two days since
+    # the leaver's last one working days, whatever day the test runs on.
+    monkeypatch.setattr(server.time, "time", lambda: MONDAY_6AM + 2 * 86400 + 6 * 3600)
     p = server.Platform(config)
     log = p.access_log(0.0)
     denied = [e for e in log if e["type"] == "access.denied"]

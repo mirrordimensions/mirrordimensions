@@ -50,5 +50,7 @@ probes:
     script: |
       #!/bin/bash
       set -eu -o pipefail
-      timeout 600s bash -c "until test -f /var/lib/engine/provisioned; do sleep 3; done"
+      # A failed step ends the wait at once: setup reads which step and says what to do.
+      timeout 600s bash -c "until test -f /var/lib/engine/provisioned || test -f /run/engine-failed; do sleep 3; done"
+      test -f /var/lib/engine/provisioned
     hint: See /var/log/cloud-init-output.log in the guest (mirror engine shell)
