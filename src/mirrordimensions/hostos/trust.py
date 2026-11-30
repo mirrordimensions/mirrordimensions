@@ -9,7 +9,7 @@ into passing is refused unless the operating system trusts it too.
 Each system is asked in its own way:
 
 - macOS: `security verify-cert`, which applies the keychains' trust settings.
-- Windows: the root stores of the machine and the user, by SHA-1 thumbprint.
+- Windows: the root stores of the machine and the user, by SHA-256 of the certificate.
 - Linux: the distribution's bundle of trusted roots.
 """
 
@@ -56,7 +56,7 @@ def system_trusts(pem: str) -> bool | None:
     if system == "macos":
         return _macos(pem)
     if system == "windows":
-        return _windows(hashlib.sha1(ders[0], usedforsecurity=False).hexdigest().upper())
+        return _windows(hashlib.sha256(ders[0]).hexdigest().upper())
     if system == "linux":
         return in_bundles(ders[0], [Path(p) for p in LINUX_BUNDLES])
     return None
@@ -93,10 +93,10 @@ def _macos(pem: str) -> bool | None:
     return done.returncode == 0
 
 
-def _windows(thumbprint: str) -> bool | None:
+def _windows(digest: str) -> bool | None:
     script = (
         "$found = Get-ChildItem Cert:\\LocalMachine\\Root, Cert:\\CurrentUser\\Root | "
-        f"Where-Object {{ $_.Thumbprint -eq '{thumbprint}' }}; "
+        f"Where-Object {{ $_.GetCertHashString('SHA256') -eq '{digest}' }}; "
         "if ($found) { 'trusted' } else { 'unknown' }"
     )
     try:
