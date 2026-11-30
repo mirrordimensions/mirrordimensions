@@ -16,3 +16,13 @@ def project_dir(tmp_path: Path) -> Path:
     root = tmp_path / "northfield-ops"
     init_project(root, seed=GOLDEN_SEED)
     return root
+
+
+@pytest.fixture(autouse=True)
+def no_company_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Tests never read or write this computer's own company network setting."""
+    from mirrordimensions.engine import outbound
+
+    file = tmp_path / "config" / outbound.FILE
+    monkeypatch.setattr(outbound, "path", lambda: file)
+    return file

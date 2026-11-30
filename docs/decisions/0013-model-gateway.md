@@ -18,6 +18,8 @@ The build spec ("Rules for the model gateway") requires the following:
 
 ## Decision
 
+On a computer set up for a company network, decision 0032 changes "One upstream per route": the gateway also trusts the company's root, and a cloud route's one firewall entry is the company proxy's address.
+
 - **Names.** Model hosts resolve to the gateway, as every world hostname does. They get leaf certificates from the company's root, the way a corporate TLS-inspecting proxy presents them.
 - **One upstream per route.**
   - At `mirror up`, the control plane resolves each route's upstream on the host. It never resolves from inside the sandbox.

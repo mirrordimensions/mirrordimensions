@@ -434,7 +434,11 @@ def advice(findings: list[Finding], script: str) -> list[str]:
         text = "This network replaces certificates with its own"
         text += f" ({'; '.join(who)})." if who else "."
         if all(f.trusted for f in inspected):
-            text += " This computer trusts them, so the downloads it makes itself work."
+            text += (
+                " This computer trusts them, so the downloads it makes itself work. For model "
+                "calls from a world, give the gateway that root: mirror engine company-network "
+                "--ca-file <root.pem>."
+            )
         else:
             text += (
                 " This computer does not trust them. For the downloads it makes itself, set "
