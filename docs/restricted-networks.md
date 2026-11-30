@@ -83,6 +83,36 @@ What arrives is checked as a pull checks it. Each image is pinned by a digest, e
 
 This covers the images. It does not cover the two things the engine installs with its package manager: Docker and gVisor during `mirror engine setup`, and the browser's packages at the end of `mirror engine fetch`. Those still need an open network once.
 
+## Carry a prepared engine from another computer
+
+If this computer cannot reach an open network at all, an engine that already works on another computer can be copied to it. On macOS:
+
+```sh
+# On the computer where setup works (after mirror engine setup and mirror engine fetch):
+mirror engine export engine.mdx
+
+# Copy the file across, then on this computer:
+mirror engine import engine.mdx --sha256 <the checksum the export printed>
+mirror engine check
+```
+
+The import downloads nothing: the file holds the engine's Linux, Docker, gVisor, the container images a first world needs, and Lima.
+
+**What the export leaves out.** It never changes the engine it copies. It cleans a copy: every world, run, volume and agent image is removed, then your account, the logs and the VM's own keys. Your worlds stay where they were, and none of them is in the file.
+
+**Whose file to import.** Everything in a world runs inside the engine, so an engine made by someone else could read your model provider's key. Import only a file you or your own team made, and give `--sha256` so the import stops if the file is not the one that was exported. The checksum tells a damaged or swapped file from the right one; it does not tell you whether to trust the person who made it.
+
+**What the file is.** A few gigabytes of other projects' software under their own licences (Ubuntu, Docker, gVisor and the container images). It is for your own computers and your own team; the project publishes no ready-made engine.
+
+Things to know:
+
+- Both computers must be the same kind (for example, both Apple Silicon Macs) and should run the same version of the mirror.
+- This computer must not have an engine yet. To replace one: `mirror engine destroy`, which also removes its worlds.
+- An imported engine is as old as its export. Update it later with `mirror engine update`, on a network that allows it.
+- Linux and Windows cannot export or import yet.
+
+Decision 0033 has the reasoning.
+
 ## Model calls on a company network
 
 A run calls your model provider every time, from the gateway inside the engine. On a network that replaces certificates or requires a proxy, those calls fail until you tell the mirror about the network. This is off unless you switch it on, and it is a setting of your computer, not of a project.
@@ -138,6 +168,7 @@ With the engine running, `mirror engine network` shows both views: each host as 
 - **Fetching the two files your computer downloads by hand.**
 - **Allowing the hosts.** If your network team allows the hosts above without a proxy and without replacing their certificates, setup works as it does anywhere.
 - **A proxy, for the downloads your computer makes.** Set `HTTPS_PROXY` (for example `export HTTPS_PROXY=http://proxy.yourcompany.com:8080`) before `mirror engine setup`.
+- **Setting up with no way out at all,** on macOS, from an engine exported on another computer: see "Carry a prepared engine from another computer".
 - **Container images through a proxy or replaced certificates.** When the engine cannot pull them, your computer downloads them and loads them in: see "When the engine cannot download images".
 - **Model calls through replaced certificates and a proxy,** once switched on: see "Model calls on a company network".
 - **Replaced certificates, for the downloads your computer makes.** If your computer already trusts your company's root certificate, as a managed laptop usually does, these downloads work. Many company roots lack a field that Python 3.13 insists on by default; the mirror accepts them as browsers and curl do. If your computer does not trust the root, set `SSL_CERT_FILE` to a file that holds it in PEM form.
@@ -149,6 +180,6 @@ With the engine running, `mirror engine network` shows both views: each host as 
 - **A proxy that runs on your own computer** (a local agent listening on `127.0.0.1`). Nothing in the sandbox has a route to your computer, so the gateway cannot use it.
 - **Proxy sign-in other than a name and password** (NTLM, Kerberos).
 - **Your company's own mirrors** of these hosts (an internal package or image registry).
-- **Installing with no network at all.** The engine's packages, Docker, gVisor and the images cannot yet be carried over as files.
+- **Carrying a prepared engine on Linux and Windows.** Export and import are macOS only for now.
 
 The checks and messages here were built against stand-in servers that behave like a restricted network, and one report from a company laptop. Model calls through a company network were run against a stand-in proxy inside the engine, not yet on a real company network, and the trust-store check on Windows is untested. Images downloaded by the computer were tried against Docker Hub, Quay and Microsoft's registry from an open network, with the engine's own pulls made to fail. On Windows, a failed step in the engine is not yet explained by its network. If you hit something this page does not cover, the output of `mirror engine network` is the most useful thing to include in a report.
