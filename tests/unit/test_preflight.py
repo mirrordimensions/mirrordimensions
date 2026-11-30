@@ -71,6 +71,8 @@ def test_a_company_network_client_is_named_not_blamed() -> None:
     assert found == ["Cisco Secure Client", "Zscaler"]
     item = preflight.network_client_item(found)
     assert item.outcome == "note" and "mirror engine network" in item.fix
+    assert item.name == "A company network client is running"
+    assert item.detail.startswith("Cisco Secure Client, Zscaler: it may")
     assert preflight.network_client_item([]).outcome == "ok"
     assert preflight.network_clients(["Finder", "bash"]) == []
 

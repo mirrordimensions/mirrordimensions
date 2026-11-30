@@ -2323,10 +2323,15 @@ def engine_network(ctx: typer.Context) -> None:
             if f.seen_from == "the engine":
                 said += ", seen from inside the engine"
             said += f", through the proxy {f.via})" if f.via else ")"
+            met = f"{said}: {f.outcome}" + (f", {f.detail}" if f.detail else "")
             if f.outcome == "open":
                 st.out.ok(said)
+            elif f.effect == "works":
+                st.out.ok(f"{met}, which this computer trusts")
+            elif f.effect == "carried":
+                st.out.note(f"{met}. The engine refuses it; this computer fetches these for it")
             else:
-                st.out.fail(f"{said}: {f.outcome}" + (f", {f.detail}" if f.detail else ""))
+                st.out.fail(met)
         st.out.line()
         for text in report.advice:
             st.out.line(text)

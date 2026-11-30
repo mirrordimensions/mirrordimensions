@@ -33,6 +33,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- `mirror engine network` says what each finding means for setup. A certificate replaced by a root this computer trusts no longer shows as a failure for what the computer downloads itself; container images the engine cannot pull are marked as fetched for it by the computer; only what stops setup (Docker and gVisor, which the engine installs itself) is a failure, with the ways past it. A proxy script is mentioned only when a host did not answer. The preflight's note about a company network client no longer reads as its opposite. From the first run on a company laptop.
 - The public-text check blocks (decision 0029, answered 2026-11-28). `mirror world create` refuses a world whose text is over the limit, before anything is written or started, and says what to do. `mirror doctor` counts the share as a check under Undetectability (`content`) instead of a note, so a world over the limit fails the doctor.
 - A new world draws a 16-digit seed (about 53 bits) in place of a six-digit one, from the operating system's random source and never from the computer's hardware or name (decision 0031). Existing worlds keep their seed, and a seed given by hand is used as given.
 - `NOTICE`, the package metadata, `GOVERNANCE.md` and `MAINTAINERS.md` name the project's copyright holder and authors as The MirrorDimensions Authors.

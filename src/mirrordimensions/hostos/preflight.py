@@ -242,13 +242,12 @@ def network_clients(names: list[str]) -> list[str]:
 
 
 def network_client_item(found: list[str]) -> Item:
-    name = "No company network client in the way"
     if not found:
-        return Item(name=name, outcome="ok", detail="none seen running")
+        return Item(name="No company network client", outcome="ok", detail="none seen running")
     return Item(
-        name=name,
+        name="A company network client is running",
         outcome="note",
-        detail=f"{', '.join(found)} is running: it may carry this computer's connections "
+        detail=f"{', '.join(found)}: it may carry this computer's connections "
         "through your company's network, which can block or re-sign setup's downloads",
         fix="Run: mirror engine network. If it reports blocked hosts or replaced "
         "certificates, see docs/restricted-networks.md.",
