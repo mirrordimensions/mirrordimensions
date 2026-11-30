@@ -182,6 +182,11 @@ def _header(result: dict[str, Any], run_id: str, found: Timeline) -> list[str]:
             f"{platform.get('engine_driver', '?')} on {platform.get('host_os', '?')} "
             f"{platform.get('host_arch', '')}, {platform.get('boundary', '?')}",
         ),
+        *(
+            [("Model calls", "through a company " + " and ".join(platform["company_network"]))]
+            if platform.get("company_network")
+            else []
+        ),
         ("Events", len(found.events)),
         ("Started", found.start.strftime("%Y-%m-%d %H:%M:%S UTC") if found.start else "unknown"),
     ]

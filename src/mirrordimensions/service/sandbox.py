@@ -17,6 +17,7 @@ from pathlib import Path
 
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
+from mirrordimensions.engine import outbound
 from mirrordimensions.engine.base import update_note
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.engine.registry import get_engine
@@ -113,17 +114,58 @@ def _resolve_ipv4(host: str, port: int) -> str:
     return str(infos[0][4][0])
 
 
+def _proxy_address(proxy: str, resolve: Resolver) -> str:
+    """The company proxy's one address, looked up on the host, as the firewall holds it."""
+    name, _, port = proxy.rpartition(":")
+    try:
+        address = name if _is_ipv4(name) else resolve(name, int(port))
+    except MirrorError as exc:
+        raise MirrorError(
+            f"Cannot look up the company proxy {name}.",
+            exc.why,
+            f"Check this computer is on the company network, or change the proxy: "
+            f"{outbound.COMMAND} --proxy <host:port>. To call the model directly: "
+            f"{outbound.COMMAND} --off.",
+        ) from exc
+    if not outbound.reachable_from_gateway(address):
+        raise MirrorError(
+            f"The company proxy {proxy} is on this computer, where the gateway cannot go.",
+            "Nothing in the sandbox has a route to this computer: that is part of the seal. "
+            "A proxy that runs on the computer itself (a local agent, or one that only a "
+            "proxy script names) cannot carry the gateway's calls.",
+            "Give the address of the proxy on the network, the one your proxy script or "
+            "your network team names. See docs/restricted-networks.md.",
+        )
+    return f"{address}:{port}"
+
+
 def open_model_routes(
-    plan: sandbox.Plan, environ: Mapping[str, str], resolve: Resolver = _resolve_ipv4
+    plan: sandbox.Plan,
+    environ: Mapping[str, str],
+    resolve: Resolver = _resolve_ipv4,
+    company: outbound.Outbound | None = None,
 ) -> list[tuple[str, str, int]]:
     """Fill each model route's one upstream and real credential, and return the firewall
     entries that let exactly those out. The credential is read from the host's environment;
-    it is given to the gateway only, never to anything the agent can reach."""
+    it is given to the gateway only, never to anything the agent can reach.
+
+    On a company network (decision 0032) the gateway is also given the company's root, and
+    a cloud route leaves through the company's proxy: the firewall then holds the proxy's
+    one address in place of the model's."""
+    company = outbound.load() if company is None else company
+    plan.outbound_root = company.root.pem.encode() if company.root else b""
+    proxy = _proxy_address(company.proxy, resolve) if company.proxy and plan.models else ""
+    plan.proxy_sign_in = outbound.sign_in(environ) if proxy else None
     for model in plan.models:
+        model.via = ""
         if model.upstream:
+            # A server on the company's own network is reached directly, as configured.
             address, _, port = model.upstream.rpartition(":")
             model.port = int(port)
             model.ip = address if _is_ipv4(address) else resolve(address, model.port)
+        elif proxy:
+            # The proxy looks the model's host up; this computer may not be able to.
+            model.port, model.ip, model.via = 443, "", proxy
         else:
             model.port = 443
             model.ip = resolve(model.host, model.port)

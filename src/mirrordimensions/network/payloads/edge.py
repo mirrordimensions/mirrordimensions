@@ -12,6 +12,7 @@ Events go to standard output as JSON lines; bodies go to ~/spool/bodies/.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import sys
@@ -22,7 +23,8 @@ from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from mitmproxy import http, tls, version
+import certifi
+from mitmproxy import ctx, http, tls, version
 from mitmproxy.net import encoding
 from mitmproxy.net.http import status_codes
 from mitmproxy.proxy import server_hooks
@@ -62,6 +64,7 @@ _http2.format_error = _nginx_page
 _http1.make_error_response = _nginx_error_response
 
 ROUTES = Path("/etc/edge/routes.json")
+ROOTS = Path.home() / "outbound-roots.pem"  # the public roots and the company's, together
 BODIES = Path.home() / "spool" / "bodies"
 REDACT_HEADERS = {"authorization", "cookie", "set-cookie", "x-api-key", "proxy-authorization"}
 
@@ -113,6 +116,9 @@ class Edge:
         config = json.loads(ROUTES.read_text())
         self.routes: dict[str, dict] = {k.lower(): v for k, v in config["routes"].items()}
         self.secrets: list[str] = [s for s in config.get("secrets", []) if s]
+        # A company network between here and the model (decision 0032): the root it
+        # re-signs with, and the sign-in its proxy asks for.
+        self.outbound: dict[str, str] = dict(config.get("outbound", {}))
         # Which agent each address belongs to in this run, for rules scoped to one agent.
         self.identities: dict[str, str] = dict(config.get("identities", {}))
         # The ingress names every client "remote": its only traffic is the remote agent's,
@@ -146,6 +152,23 @@ class Edge:
                 upstream = urlsplit(route["upstream"])
                 self.sni_by_addr[(upstream.hostname, upstream.port)] = spec.get("sni", host)
         self.loaded = stamp  # only once all of it loaded: a failed read is tried again
+
+    def running(self) -> None:
+        """Trust the company's root beside the public ones for calls that leave. Who the
+        model's certificate must name does not change."""
+        root = self.outbound.get("root")
+        if not root:
+            return
+        ROOTS.write_text(Path(certifi.where()).read_text() + "\n" + Path(root).read_text())
+        ctx.options.update(ssl_verify_upstream_trusted_ca=str(ROOTS))
+
+    def http_connect_upstream(self, flow: http.HTTPFlow) -> None:
+        # The request that asks the company's proxy to connect onward. Only model routes
+        # leave through it, and only this request carries the proxy's sign-in.
+        sign_in = self.outbound.get("proxy_sign_in")
+        if sign_in:
+            token = base64.b64encode(sign_in.encode()).decode()
+            flow.request.headers["Proxy-Authorization"] = f"Basic {token}"
 
     def _client(self, conn) -> str:
         return self.client_label or conn.peername[0]
@@ -290,6 +313,9 @@ class Edge:
         flow.request.host = upstream.hostname
         flow.request.port = upstream.port
         flow.request.host_header = host
+        if route.get("via"):
+            address, _, port = route["via"].rpartition(":")
+            flow.server_conn.via = ("http", (address, int(port)))
 
     def server_connect(self, data: server_hooks.ServerConnectionHookData) -> None:
         # A model route's upstream is a pinned address; present the provider's name so its

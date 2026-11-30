@@ -1,0 +1,441 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A company network between the gateway and the model (decision 0032): the root is used
+only if this computer trusts it, the proxy stands in for the model's one address, and both
+reach the gateway and nothing else."""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from typer.testing import CliRunner
+
+from mirrordimensions.cli.app import app
+from mirrordimensions.config.manifest import Manifest
+from mirrordimensions.config.result import Platform
+from mirrordimensions.engine import netcheck, outbound
+from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos import trust
+from mirrordimensions.network import sandbox
+from mirrordimensions.network.ca import create_root_ca
+from mirrordimensions.network.certs import ensure_leaves
+from mirrordimensions.service.sandbox import SECRET_KEYS, open_model_routes
+
+NOW = datetime.datetime(2026, 11, 30, tzinfo=datetime.UTC)
+MODEL_HOST = "api.anthropic.com"
+MANIFEST = Manifest.model_validate(
+    {
+        "version": 1,
+        "name": "northfield-ops",
+        "company": {
+            "name": "Northfield Logistics",
+            "domain": "northfield-logistics.com",
+            "seed": 48213,
+        },
+        "apps": [{"id": "code", "product": "gitea", "hostname": "git.northfield-logistics.com"}],
+        "models": [
+            {
+                "name": "primary",
+                "provider": "anthropic",
+                "host": MODEL_HOST,
+                "credential": {"from_env": "ANTHROPIC_API_KEY"},
+            },
+            {
+                "name": "own",
+                "provider": "self-hosted",
+                "host": "llm.northfield-logistics.com",
+                "upstream": "10.20.30.40:8000",
+            },
+        ],
+    }
+)
+ENV = {"ANTHROPIC_API_KEY": "sk-ant-real-0000"}
+
+
+def _certificate(
+    name: str = "Northfield Network Security",
+    authority: bool = True,
+    days: int = 3650,
+    constraints: bool = True,
+) -> str:
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    start = NOW - datetime.timedelta(days=30)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start)
+        .not_valid_after(start + datetime.timedelta(days=days))
+    )
+    if constraints:
+        builder = builder.add_extension(
+            x509.BasicConstraints(ca=authority, path_length=None), critical=True
+        )
+    cert = builder.sign(key, hashes.SHA256())
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def _file(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "root.pem"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _refused(file: Path, trusts: outbound.Trusts) -> MirrorError:
+    with pytest.raises(MirrorError) as caught:
+        outbound.read_root(file, trusts, NOW)
+    return caught.value
+
+
+def test_a_root_this_computer_trusts_is_read_with_what_to_check_it_by(tmp_path: Path) -> None:
+    pem = _certificate()
+    asked: list[str] = []
+
+    def trusts(text: str) -> bool:
+        asked.append(text)
+        return True
+
+    root = outbound.read_root(_file(tmp_path, "notes above\n" + pem), trusts, NOW)
+    assert root.subject == "CN=Northfield Network Security"
+    assert len(root.fingerprint.split(":")) == 32 and root.fingerprint == root.fingerprint.upper()
+    assert root.expires == "2036-10-28"
+    # The computer is asked about the certificate itself, and that same one is kept.
+    assert trust.certificates_in(asked[0]) == trust.certificates_in(pem)
+    assert trust.certificates_in(root.pem) == trust.certificates_in(pem)
+
+
+def test_a_root_this_computer_does_not_trust_is_refused(tmp_path: Path) -> None:
+    said = _refused(_file(tmp_path, _certificate()), lambda _pem: False)
+    assert said.what.startswith("This computer does not trust")
+    assert "do not use it" in said.fix
+    unknown = _refused(_file(tmp_path, _certificate()), lambda _pem: None)
+    assert unknown.what.startswith("Cannot ask this computer")
+
+
+def test_only_one_current_authority_certificate_is_accepted(tmp_path: Path) -> None:
+    def yes(_pem: str) -> bool:
+        return True
+
+    two = _refused(_file(tmp_path, _certificate() + _certificate("Another")), yes)
+    assert "holds 2 certificates" in two.what
+    none = _refused(_file(tmp_path, "not a certificate"), yes)
+    assert "holds 0 certificates" in none.what
+    server = _refused(_file(tmp_path, _certificate("proxy.internal", authority=False)), yes)
+    assert "not a certificate authority's" in server.what
+    old = _refused(_file(tmp_path, _certificate(days=10)), yes)
+    assert "expired on" in old.what
+    with pytest.raises(MirrorError, match="Cannot read"):
+        outbound.read_root(tmp_path / "missing.pem", yes, NOW)
+    # A root from before the extension existed has none; it signs itself.
+    assert outbound.read_root(_file(tmp_path, _certificate(constraints=False)), yes, NOW)
+
+
+def test_a_proxy_is_stored_as_host_and_port_and_never_with_a_sign_in() -> None:
+    assert outbound.read_proxy("proxy.northfield.internal:8080") == "proxy.northfield.internal:8080"
+    assert outbound.read_proxy("http://10.1.2.3:3128/") == "10.1.2.3:3128"
+    with pytest.raises(MirrorError, match="name or password") as caught:
+        outbound.read_proxy("http://dana:pw@proxy.northfield.internal:8080")
+    assert outbound.SIGN_IN_ENV in caught.value.fix
+    for wrong in ("proxy.northfield.internal", "https://proxy.northfield.internal:8443", ":8080"):
+        with pytest.raises(MirrorError):
+            outbound.read_proxy(wrong)
+    assert outbound.sign_in({}) is None
+    assert (
+        outbound.sign_in({outbound.SIGN_IN_ENV: " dana.okafor:pw-9431 "}) == "dana.okafor:pw-9431"
+    )
+    with pytest.raises(MirrorError, match="name:password"):
+        outbound.sign_in({outbound.SIGN_IN_ENV: "dana.okafor"})
+
+
+def test_the_setting_is_kept_for_this_computer_and_can_be_removed(tmp_path: Path) -> None:
+    file = tmp_path / "kept" / outbound.FILE
+    assert outbound.load(file) == outbound.Outbound() and outbound.load(file).summary == []
+    root = outbound.read_root(_file(tmp_path, _certificate()), lambda _pem: True, NOW)
+    outbound.save(outbound.Outbound(root=root, proxy="10.1.2.3:3128"), file)
+    again = outbound.load(file)
+    assert again.root == root and again.proxy == "10.1.2.3:3128"
+    assert again.summary == ["certificate", "proxy"]
+    if sys.platform != "win32":
+        assert file.stat().st_mode & 0o077 == 0
+    assert outbound.clear(file) and not outbound.clear(file)
+    file.write_text("{not json", encoding="utf-8")
+    with pytest.raises(MirrorError, match="cannot be read"):
+        outbound.load(file)
+
+
+def _company(
+    tmp_path: Path, proxy: str | None = "proxy.northfield.internal:8080"
+) -> outbound.Outbound:
+    root = outbound.read_root(_file(tmp_path, _certificate()), lambda _pem: True, NOW)
+    return outbound.Outbound(root=root, proxy=proxy)
+
+
+def _resolver(known: dict[str, str]) -> tuple[Any, list[str]]:
+    asked: list[str] = []
+
+    def resolve(host: str, _port: int) -> str:
+        asked.append(host)
+        if host not in known:
+            raise MirrorError(f"Cannot look up {host}.", "no such name", "Check the name.")
+        return known[host]
+
+    return resolve, asked
+
+
+def test_through_a_proxy_the_firewall_holds_the_proxy_s_one_address(tmp_path: Path) -> None:
+    plan = sandbox.plan_from(MANIFEST)
+    resolve, asked = _resolver({"proxy.northfield.internal": "10.9.8.7"})
+    env = ENV | {outbound.SIGN_IN_ENV: "dana.okafor:pw-9431"}
+    entries = open_model_routes(plan, env, resolve, _company(tmp_path))
+    # The model's host is never looked up here: on such a network this computer often
+    # cannot, and the proxy does it. The company's own model server is reached directly.
+    assert asked == ["proxy.northfield.internal"]
+    assert sorted(entries) == [
+        (plan.addr.gw_uplink, "10.20.30.40", 8000),
+        (plan.addr.gw_uplink, "10.9.8.7", 8080),
+    ]
+    config = json.loads(sandbox.routes_json(plan, []))
+    cloud, own = config["routes"][MODEL_HOST], config["routes"]["llm.northfield-logistics.com"]
+    assert cloud["upstream"] == f"https://{MODEL_HOST}:443" and cloud["via"] == "10.9.8.7:8080"
+    assert own["upstream"] == "http://10.20.30.40:8000" and "via" not in own
+    assert config["outbound"] == {
+        "root": sandbox.OUTBOUND_ROOT_PATH,
+        "proxy_sign_in": "dana.okafor:pw-9431",
+    }
+    # The sign-in is redacted from captures in every form it travels in.
+    sent = base64.b64encode(b"dana.okafor:pw-9431").decode()
+    assert {"dana.okafor:pw-9431", "pw-9431", sent, "sk-ant-real-0000"} <= set(config["secrets"])
+
+
+def test_with_only_a_root_each_route_keeps_its_one_looked_up_address(tmp_path: Path) -> None:
+    plan = sandbox.plan_from(MANIFEST)
+    resolve, asked = _resolver({MODEL_HOST: "203.0.113.20"})
+    env = ENV | {outbound.SIGN_IN_ENV: "dana.okafor:pw-9431"}
+    entries = open_model_routes(plan, env, resolve, _company(tmp_path, proxy=None))
+    assert asked == [MODEL_HOST]
+    assert (plan.addr.gw_uplink, "203.0.113.20", 443) in entries
+    config = json.loads(sandbox.routes_json(plan, []))
+    assert config["routes"][MODEL_HOST]["upstream"] == "https://203.0.113.20:443"
+    # No proxy, so no sign-in is read or handed over.
+    assert config["outbound"] == {"root": sandbox.OUTBOUND_ROOT_PATH}
+
+
+def test_without_a_company_network_nothing_changes(tmp_path: Path) -> None:
+    plan = sandbox.plan_from(MANIFEST)
+    resolve, _asked = _resolver({MODEL_HOST: "203.0.113.20"})
+    open_model_routes(plan, ENV, resolve)  # reads the (empty) setting of this test
+    config = json.loads(sandbox.routes_json(plan, []))
+    assert "outbound" not in config and "via" not in config["routes"][MODEL_HOST]
+    assert plan.outbound_root == b"" and plan.proxy_sign_in is None
+    # Setting one and removing it again leaves a plan as it was.
+    open_model_routes(
+        plan, ENV, _resolver({"proxy.northfield.internal": "10.9.8.7"})[0], _company(tmp_path)
+    )
+    open_model_routes(plan, ENV, resolve, outbound.Outbound())
+    assert json.loads(sandbox.routes_json(plan, [])) == config
+
+
+def test_a_proxy_on_this_computer_is_refused(tmp_path: Path) -> None:
+    # Nothing in the sandbox has a route to the host, so such a proxy could never answer.
+    for address in ("127.0.0.1", "192.168.5.2", "169.254.10.10"):
+        plan = sandbox.plan_from(MANIFEST)
+        with pytest.raises(MirrorError, match="where the gateway cannot go"):
+            open_model_routes(plan, ENV, _resolver({})[0], _company(tmp_path, f"{address}:9000"))
+    plan = sandbox.plan_from(MANIFEST)
+    with pytest.raises(MirrorError, match="Cannot look up the company proxy") as caught:
+        open_model_routes(plan, ENV, _resolver({})[0], _company(tmp_path))
+    assert "--off" in caught.value.fix
+    assert outbound.reachable_from_gateway("10.9.8.7")
+
+
+def test_only_the_gateway_is_given_the_root_and_the_sign_in(tmp_path: Path) -> None:
+    plan = sandbox.plan_from(MANIFEST)
+    company = _company(tmp_path)
+    env = ENV | {outbound.SIGN_IN_ENV: "dana.okafor:pw-9431"}
+    open_model_routes(plan, env, _resolver({"proxy.northfield.internal": "10.9.8.7"})[0], company)
+    create_root_ca(tmp_path / "ca", "Northfield Logistics", 48213)
+    leaves = ensure_leaves(tmp_path / "ca", tmp_path / "certs", plan.tls_names, 48213)
+    assert company.root is not None
+    root = company.root.pem.encode()
+    holders: list[str] = []
+    secrets = {f"{a.id}:{key}": "generated-for-the-twin" for a in plan.apps for key in SECRET_KEYS}
+    for spec in sandbox.specs(plan, leaves, [], secrets):
+        held = b"\n".join(content for content, _mode in spec.files.values())
+        said = " ".join([*(spec.command or []), *spec.env.values()]).encode()
+        if root in held or b"pw-9431" in held + said or b"10.9.8.7" in held + said:
+            holders.append(spec.name)
+    assert holders == [sandbox.GATEWAY_NAME]
+
+
+class _Docker:
+    def __init__(self, routes: bytes | None, log: str = "") -> None:
+        self.routes, self.log = routes, log
+
+    def read_file(self, _name: str, _path: str) -> bytes | None:
+        return self.routes
+
+    def logs(self, _name: str, tail: int | None = None) -> str:
+        return self.log
+
+
+def test_a_result_says_what_stood_between_the_gateway_and_the_model(tmp_path: Path) -> None:
+    plan = sandbox.plan_from(MANIFEST)
+    resolve, _ = _resolver({"proxy.northfield.internal": "10.9.8.7", MODEL_HOST: "203.0.113.20"})
+    open_model_routes(plan, ENV, resolve, _company(tmp_path))
+    both: Any = _Docker(sandbox.routes_json(plan, []))
+    assert sandbox.outbound_in_use(both) == ["certificate", "proxy"]
+    open_model_routes(plan, ENV, resolve, outbound.Outbound())
+    plain: Any = _Docker(sandbox.routes_json(plan, []))
+    assert sandbox.outbound_in_use(plain) == []
+    down: Any = _Docker(None)
+    assert sandbox.outbound_in_use(down) == []
+    platform = Platform(host_os="macos", host_os_version="26", host_arch="arm64")
+    assert platform.company_network == []
+    platform.company_network = ["certificate", "proxy"]
+    assert Platform.model_validate(platform.model_dump()).company_network == [
+        "certificate",
+        "proxy",
+    ]
+
+
+def test_a_failed_model_call_is_explained_to_the_operator(tmp_path: Path) -> None:
+    def event(host: str, error: str | None) -> str:
+        data = {"host": host, "status": None if error else 200, "error": error}
+        return json.dumps({"type": "http.exchange", "data": data})
+
+    log = "\n".join(
+        [
+            event(MODEL_HOST, "Certificate verify failed: unable to get local issuer certificate"),
+            "a line that is not an event",
+            event("git.northfield-logistics.com", None),
+        ]
+    )
+    docker: Any = _Docker(None, log)
+    error = sandbox.last_model_error(docker, MODEL_HOST)
+    assert error.startswith("Certificate verify failed")
+    recovered: Any = _Docker(None, log + "\n" + event(MODEL_HOST, None))
+    assert sandbox.last_model_error(recovered, MODEL_HOST) == ""
+    why, fix = outbound.explain(error, outbound.Outbound())
+    assert "replaces certificates" in why and "--ca-file" in fix
+    why, fix = outbound.explain(error, _company(tmp_path))
+    assert "CN=Northfield Network Security" in why and "mirror engine network" in fix
+    refused = "Upstream proxy 10.9.8.7:8080 refused HTTP CONNECT request: 407 Proxy Authentication Required"
+    why, fix = outbound.explain(refused, _company(tmp_path))
+    assert "sign-in" in why and outbound.SIGN_IN_ENV in fix
+    blocked = "Upstream proxy 10.9.8.7:8080 refused HTTP CONNECT request: 403 Forbidden"
+    assert "403 Forbidden" in outbound.explain(blocked, _company(tmp_path))[0]
+    why, fix = outbound.explain("timed out", _company(tmp_path))
+    assert why == "no answer through the company proxy proxy.northfield.internal:8080"
+    assert "--off" in fix
+    assert "mirror engine network" in outbound.explain("timed out", outbound.Outbound())[1]
+
+
+def test_the_network_check_points_to_the_setting_when_certificates_are_replaced() -> None:
+    finding = netcheck.Finding(
+        host="github.com",
+        what="Lima",
+        where="this computer",
+        outcome="inspected",
+        detail="signed by Northfield Network Security",
+        trusted=True,
+    )
+    said = netcheck.advice([finding], "")
+    assert any("mirror engine company-network --ca-file" in line for line in said)
+
+
+def test_the_command_shows_sets_and_removes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_company_network: Path
+) -> None:
+    run = CliRunner()
+    pem = _file(tmp_path, _certificate())
+    shown = run.invoke(app, ["--no-color", "engine", "company-network"])
+    assert shown.exit_code == 0 and "straight to the provider" in shown.output
+    monkeypatch.setattr(trust, "system_trusts", lambda _pem: False)
+    refused = run.invoke(app, ["--no-color", "engine", "company-network", "--ca-file", str(pem)])
+    assert refused.exit_code != 0 and not no_company_network.exists()
+    monkeypatch.setattr(trust, "system_trusts", lambda _pem: True)
+    declined = run.invoke(
+        app, ["--no-color", "engine", "company-network", "--ca-file", str(pem)], input="n\n"
+    )
+    assert declined.exit_code == 1 and not no_company_network.exists()
+    assert "CN=Northfield Network Security" in declined.output and "SHA-256" in declined.output
+    done = run.invoke(
+        app,
+        [
+            "--no-color",
+            "engine",
+            "company-network",
+            "--ca-file",
+            str(pem),
+            "--proxy",
+            "10.1.2.3:3128",
+        ],
+        input="y\n",
+    )
+    assert done.exit_code == 0 and outbound.load().proxy == "10.1.2.3:3128"
+    assert outbound.SIGN_IN_ENV in done.output
+    document = run.invoke(app, ["--json", "engine", "company-network"])
+    told = json.loads(document.output)
+    assert told["proxy"] == "10.1.2.3:3128" and "pem" not in told["root"]
+    both = run.invoke(app, ["engine", "company-network", "--off", "--proxy", "10.1.2.3:3128"])
+    assert both.exit_code != 0 and outbound.load().proxy == "10.1.2.3:3128"
+    assert run.invoke(app, ["engine", "company-network", "--off"]).exit_code == 0
+    assert outbound.load() == outbound.Outbound()
+
+
+def test_certificates_are_found_in_a_bundle(tmp_path: Path) -> None:
+    ours, theirs = _certificate(), _certificate("Another Root")
+    bundle = tmp_path / "bundle.crt"
+    bundle.write_text("# roots\n" + theirs + "\nbroken\n" + ours, encoding="utf-8")
+    (der,) = trust.certificates_in(ours)
+    assert len(trust.certificates_in(bundle.read_text(encoding="utf-8"))) == 2
+    assert trust.in_bundles(der, [tmp_path / "missing.crt", bundle]) is True
+    (other,) = trust.certificates_in(_certificate("A Third"))
+    assert trust.in_bundles(other, [bundle]) is False
+    assert trust.in_bundles(der, [tmp_path / "missing.crt"]) is None
+    assert trust.system_trusts(ours + theirs) is False  # one certificate at a time
+
+
+def test_this_computer_s_own_store_is_asked() -> None:
+    # A certificate made a moment ago is in no trust store.
+    assert trust.system_trusts(_certificate("Made For This Test")) is False
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="reads a root from the macOS keychain")
+def test_a_root_macos_ships_is_trusted() -> None:
+    done = subprocess.run(
+        [
+            "/usr/bin/security",
+            "find-certificate",
+            "-c",
+            "ISRG Root X1",
+            "-p",
+            "/System/Library/Keychains/SystemRootCertificates.keychain",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert trust.system_trusts(done.stdout) is True
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads the Linux bundle")
+def test_a_root_in_the_linux_bundle_is_trusted() -> None:
+    bundle = next(Path(p) for p in trust.LINUX_BUNDLES if Path(p).is_file())
+    first = trust.certificates_in(bundle.read_text(encoding="utf-8", errors="replace"))[0]
+    body = base64.encodebytes(first).decode()
+    pem = f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n"
+    assert trust.system_trusts(pem) is True

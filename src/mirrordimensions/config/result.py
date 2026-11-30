@@ -40,6 +40,11 @@ class Platform(StrictModel):
     runsc_version: str | None = None
     boundary: Literal["dedicated-vm", "shared-vm", "host", "remote"] | None = None
     emulated: list[str] = Field(default_factory=list[str])
+    company_network: list[Literal["certificate", "proxy"]] = Field(
+        default_factory=list[Literal["certificate", "proxy"]],
+        description="What stood between the gateway and the model: a company root the "
+        "gateway trusted, a company proxy it left through (decision 0032)",
+    )
 
 
 class WorldRef(StrictModel):

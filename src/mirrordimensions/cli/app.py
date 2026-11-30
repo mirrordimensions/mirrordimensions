@@ -2297,6 +2297,83 @@ def engine_network(ctx: typer.Context) -> None:
         raise typer.Exit(1)
 
 
+@engine_app.command("company-network")
+def engine_company_network(
+    ctx: typer.Context,
+    ca_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--ca-file",
+            help="Your company's root certificate (PEM). Used only if this computer already trusts it.",
+        ),
+    ] = None,
+    proxy: Annotated[
+        str | None,
+        typer.Option("--proxy", help="Your company's proxy, as host:port."),
+    ] = None,
+    off: Annotated[
+        bool, typer.Option("--off", help="Go back to calling the model directly.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Let model calls pass a company network: trust its root certificate, leave through its proxy. With no option, show the setting."""
+    from mirrordimensions.engine import outbound
+
+    st = _state(ctx)
+    if off and (ca_file or proxy):
+        raise MirrorError(
+            "--off cannot be combined with --ca-file or --proxy.",
+            "--off removes the whole setting.",
+            "Run one or the other.",
+        )
+    if off:
+        removed = outbound.clear()
+        st.out.ok("Removed." if removed else "Nothing was set.")
+        if removed:
+            st.out.line("A world that is up keeps it until: mirror down, then mirror up.")
+        return
+    setting = outbound.load()
+    if ca_file is None and proxy is None:
+        if st.out.json_mode:
+            st.out.document(setting.model_dump(exclude={"root": {"pem"}}))
+            return
+        if not setting.summary:
+            st.out.line("Model calls go straight to the provider: no company network is set.")
+            st.out.line(f"To set one: {outbound.COMMAND} --ca-file <root.pem> [--proxy host:port]")
+            return
+        if setting.root:
+            st.out.line(f"Certificate  {setting.root.subject}")
+            st.out.line(f"             SHA-256 {setting.root.fingerprint}")
+            st.out.line(f"             expires {setting.root.expires}")
+        if setting.proxy:
+            st.out.line(f"Proxy        {setting.proxy}")
+        st.out.line("Given to the gateway only, when a world comes up. To remove: --off")
+        return
+    if ca_file is not None:
+        root = outbound.read_root(ca_file)
+        st.out.line("This computer trusts this root certificate:")
+        st.out.line(f"  For       {root.subject}")
+        st.out.line(f"  SHA-256   {root.fingerprint}")
+        st.out.line(f"  Expires   {root.expires}")
+        st.out.note(
+            "The gateway will accept the model's certificate when this root signed it. "
+            "Whoever holds its key can then read model calls, including your provider key: "
+            "on a company network, that is the company."
+        )
+        if not yes and not typer.confirm("Is this your company's root?", default=False):
+            raise typer.Exit(1)
+        setting.root = root
+    if proxy is not None:
+        setting.proxy = outbound.read_proxy(proxy)
+    outbound.save(setting)
+    st.out.ok("Saved. It applies the next time a world comes up: mirror up")
+    if setting.proxy:
+        st.out.line(
+            f"If the proxy asks for a sign-in, set {outbound.SIGN_IN_ENV}=name:password in the "
+            "shell that runs mirror up. It is not stored."
+        )
+
+
 @engine_app.command("fetch")
 def engine_fetch(ctx: typer.Context) -> None:
     """Download everything the engine and a first world need, in one go: for doing once on a network that allows it."""
