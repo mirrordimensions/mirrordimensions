@@ -2411,6 +2411,73 @@ def engine_company_network(
         )
 
 
+@engine_app.command("export")
+def engine_export(
+    ctx: typer.Context,
+    file: Annotated[Path, typer.Argument(help="The file to write, for example engine.mdx")],
+) -> None:
+    """Write a cleaned copy of this engine to a file, to import on another of your computers. Worlds, runs and agent images are left out. macOS only for now."""
+    from mirrordimensions.service import engine as svc
+
+    st = _state(ctx)
+    digest, about = svc.export_engine(file, on_step=st.out.line)
+    if st.out.json_mode:
+        st.out.document({"file": str(file), "sha256": digest, **about.model_dump()})
+        return
+    size = file.stat().st_size / 2**30
+    st.out.ok(f"Wrote {file} ({size:.1f} GB): {about.guest}, {len(about.images)} images")
+    st.out.line(f"SHA-256 of the engine's disk: {digest}")
+    st.out.line(f"On the other computer: mirror engine import {file.name} --sha256 {digest}")
+    st.out.note(
+        "The file holds other projects' software under their own licences (Ubuntu, Docker, "
+        "gVisor and the container images). It is for your own computers and your own team."
+    )
+
+
+@engine_app.command("import")
+def engine_import(
+    ctx: typer.Context,
+    file: Annotated[Path, typer.Argument(help="A file written by mirror engine export.")],
+    cpus: Annotated[int | None, typer.Option(help="CPUs for the engine VM.")] = None,
+    memory: Annotated[int | None, typer.Option(help="Memory in GB.")] = None,
+    disk: Annotated[int | None, typer.Option(help="Disk in GB.")] = None,
+    sha256: Annotated[
+        str | None,
+        typer.Option(help="The checksum the export printed. The import stops if it differs."),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Make this computer's engine from an export, downloading nothing. Import only a file you or your own team made."""
+    from mirrordimensions.engine import portable
+    from mirrordimensions.engine.base import Resources
+    from mirrordimensions.engine.lima import default_resources
+    from mirrordimensions.service import engine as svc
+
+    st = _state(ctx)
+    if not file.is_file():
+        raise MirrorError(f"There is no file at {file}.", "Nothing to import.", "Check the path.")
+    about = portable.read_about(file)
+    st.out.line(f"An engine exported on {about.made} by mirror {about.mirror}:")
+    st.out.line(f"  {about.guest} for {about.host_os} on {about.arch}, Lima {about.lima}")
+    st.out.line(f"  {len(about.images)} container images, a {about.disk_gb} GB disk")
+    st.out.note(
+        "Everything in a world runs inside the engine, so an engine made by someone else "
+        "could read your model provider's key. Import only a file you or your own team "
+        "made, and give --sha256 with the checksum the export printed: the import then "
+        "stops if the file is not that one."
+    )
+    if not yes and not typer.confirm("Make this computer's engine from this file?", default=False):
+        raise typer.Exit(1)
+    base = default_resources()
+    resources = Resources(
+        cpus=cpus or base.cpus, memory_gb=memory or base.memory_gb, disk_gb=disk or base.disk_gb
+    )
+    status = svc.import_engine(file, resources, on_step=st.out.line, sha256=sha256)
+    _show_engine(st, status)
+    if not st.out.json_mode:
+        st.out.next_step("Next: mirror engine check")
+
+
 @engine_app.command("fetch")
 def engine_fetch(ctx: typer.Context) -> None:
     """Download everything the engine and a first world need, in one go: for doing once on a network that allows it."""

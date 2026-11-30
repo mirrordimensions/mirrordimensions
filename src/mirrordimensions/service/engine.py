@@ -6,11 +6,12 @@ from __future__ import annotations
 import hashlib
 import shutil
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
-from mirrordimensions.engine import carry
+from mirrordimensions.engine import carry, portable, prepared
 from mirrordimensions.engine.base import EngineStatus, Resources, UpdateOutcome
 from mirrordimensions.engine.checks import CheckResult, run_checks
 from mirrordimensions.engine.lima import LimaEngine, default_resources
@@ -259,6 +260,43 @@ def fetch_engine(on_step: StepFn = None) -> FetchReport:
         if any(item.outcome == "failed" for item in items) and isinstance(engine, LimaEngine):
             advice = engine_advice(from_engine(engine.python))
     return FetchReport(items=items, advice=advice, still_needed=STILL_NEEDED)
+
+
+def export_engine(dest: Path, on_step: StepFn = None) -> tuple[str, portable.About]:
+    """Write a cleaned copy of this computer's engine to a file (decision 0033)."""
+    from mirrordimensions.agents.browser import BASE_TAG
+
+    if dest.exists():
+        raise MirrorError(
+            f"{dest} already exists.",
+            "An export never overwrites a file.",
+            "Give another name, or remove that file first.",
+        )
+    keep = [image for image, _platform in world_images()] + [BASE_TAG]
+    with keep_awake("Exporting the engine"):
+        digest = prepared.export(get_engine(), dest, list(dict.fromkeys(keep)), on_step)
+    return digest, portable.read_about(dest)
+
+
+def import_engine(
+    src: Path,
+    resources: Resources | None = None,
+    on_step: StepFn = None,
+    sha256: str | None = None,
+) -> EngineStatus:
+    """Make this computer's engine from an export (decision 0033)."""
+    if not src.is_file():
+        raise MirrorError(
+            f"There is no file at {src}.",
+            "An import reads the file mirror engine export wrote.",
+            "Check the path.",
+        )
+    engine = get_engine("lima")
+    _preflight_or_stop(resources, "lima", on_step)
+    with keep_awake("Importing the engine"):
+        status = prepared.import_(engine, src, resources or default_resources(), on_step, sha256)
+    remember("lima")
+    return status
 
 
 CARRIED = "downloaded by this computer and loaded into the engine"

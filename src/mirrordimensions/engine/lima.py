@@ -105,9 +105,12 @@ def render_config(
     vm_type: str,
     nested: bool = False,
     image: Path | None = None,
+    prepared: Path | None = None,
 ) -> str:
     """The Lima configuration for the engine VM. With `image`, the guest image is that
-    file on this computer (still checked against its digest) and Lima downloads nothing."""
+    file on this computer (still checked against its digest) and Lima downloads nothing.
+    With `prepared`, the VM starts from an engine's own disk, unpacked from an export and
+    checked there (engine/portable.py)."""
     template = files("mirrordimensions.engine.provision").joinpath("lima.yaml").read_text("utf-8")
     script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
     # Lima expands Go templates in provisioning scripts; {{.User}} is the guest user.
@@ -120,6 +123,8 @@ def render_config(
     # Written as JSON, which YAML reads: a path with backslashes or quotes stays one value.
     where = json.dumps(location)
     images = f'  - location: {where}\n    arch: "{guest_arch}"\n    digest: "{digest}"'
+    if prepared is not None:
+        images = f'  - location: {json.dumps(str(prepared))}\n    arch: "{guest_arch}"'
     provision = "\n".join(f"      {line}" if line else "" for line in script.splitlines())
     values = {
         "@@VM_TYPE@@": vm_type,
@@ -218,6 +223,9 @@ class LimaEngine:
         self.lima_dir = self.root / "lima" / pins.LIMA_VERSION
         self.config_path = self.root / "engine.lima.yaml"
         self.microvm = False
+        # The engine's own VM. A second, short-lived one is made only to prepare an export
+        # (engine/prepared.py).
+        self.instance = INSTANCE
 
     # -- paths -----------------------------------------------------------------
 
@@ -227,7 +235,7 @@ class LimaEngine:
 
     @property
     def instance_dir(self) -> Path:
-        return self.lima_home / INSTANCE
+        return self.lima_home / self.instance
 
     @property
     def socket_path(self) -> Path:
@@ -293,7 +301,7 @@ class LimaEngine:
             if not line.strip():
                 continue
             data: dict[str, Any] = json.loads(line)
-            if data.get("name") == INSTANCE:
+            if data.get("name") == self.instance:
                 return data
         return None
 
@@ -340,9 +348,9 @@ class LimaEngine:
         inst = self._instance()
         if inst is not None and microvm and not inst.get("config", {}).get("nestedVirtualization"):
             _note(on_step, "Turning on nested virtualization (the engine restarts)")
-            self._limactl("stop", INSTANCE, timeout=300)
+            self._limactl("stop", self.instance, timeout=300)
             done = self._limactl(
-                "edit", INSTANCE, "--set", ".nestedVirtualization = true", "--tty=false"
+                "edit", self.instance, "--set", ".nestedVirtualization = true", "--tty=false"
             )
             if done.returncode != 0:
                 raise _start_error(done)
@@ -351,7 +359,7 @@ class LimaEngine:
             _note(on_step, "Creating the engine VM (first run downloads Ubuntu and packages)")
             done = self._limactl(
                 "start",
-                f"--name={INSTANCE}",
+                f"--name={self.instance}",
                 "--tty=false",
                 "--timeout=30m",
                 str(self.config_path),
@@ -371,7 +379,9 @@ class LimaEngine:
             )
         if inst.get("status") != "Running":
             _note(on_step, "Starting the engine")
-            done = self._limactl("start", INSTANCE, "--tty=false", "--timeout=15m", timeout=1200)
+            done = self._limactl(
+                "start", self.instance, "--tty=false", "--timeout=15m", timeout=1200
+            )
             if done.returncode != 0:
                 raise self._provision_error(_tail(done))
         self._restrict_socket()
@@ -408,7 +418,17 @@ class LimaEngine:
             return
         _note(on_step, "Updating the engine's configuration")
         done = subprocess.run(
-            [str(self.limactl), "shell", "--workdir", "/", INSTANCE, "--", "sudo", "bash", "-s"],
+            [
+                str(self.limactl),
+                "shell",
+                "--workdir",
+                "/",
+                self.instance,
+                "--",
+                "sudo",
+                "bash",
+                "-s",
+            ],
             input=script,
             env=self._env(),
             capture_output=True,
@@ -422,11 +442,11 @@ class LimaEngine:
 
     def stop(self) -> None:
         if self._instance() is not None:
-            self._limactl("stop", INSTANCE, timeout=300)
+            self._limactl("stop", self.instance, timeout=300)
 
     def destroy(self) -> None:
         if self._instance() is not None:
-            self._limactl("delete", "--force", INSTANCE, timeout=300)
+            self._limactl("delete", "--force", self.instance, timeout=300)
         for path in (self.lima_home, self.root / "lima", self.root / "downloads"):
             shutil.rmtree(path, ignore_errors=True)
         if self.lima_home == engine_vm_dir():
@@ -443,7 +463,9 @@ class LimaEngine:
 
     def shell(self, *command: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
         """Run a command in the guest, for the host admin and the engine's own checks."""
-        return self._limactl("shell", "--workdir", "/", INSTANCE, "--", *command, timeout=timeout)
+        return self._limactl(
+            "shell", "--workdir", "/", self.instance, "--", *command, timeout=timeout
+        )
 
     def python(self, script: str, args: list[str], timeout: float = 180) -> str:
         """Run a Python script in the engine, sent on standard input; what it printed."""
@@ -454,7 +476,7 @@ class LimaEngine:
                     "shell",
                     "--workdir",
                     "/",
-                    INSTANCE,
+                    self.instance,
                     "--",
                     "python3",
                     "-",
