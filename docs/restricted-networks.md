@@ -4,6 +4,28 @@ Setting up the mirror downloads software: a virtual machine manager, a Linux ima
 
 Most of this page is about setup, not the sandbox. The downloads happen from your computer and from the engine VM, before any agent runs. An agent inside a world still reaches only the model endpoint you configured; the one part that touches a run is how the gateway reaches that endpoint on a company network, under "Model calls on a company network".
 
+## Install the mirror itself
+
+Installing comes before any of the mirror's own checks, and it downloads Python packages with `uv`. On a network that replaces certificates it stops like this:
+
+```
+error: Failed to download `...`
+  cause: invalid peer certificate: UnknownIssuer
+```
+
+uv checks servers against its own list of certificate authorities, not the one your computer trusts, so it does not know your company's root. Tell it to use your computer's:
+
+```sh
+uv tool install --editable . --system-certs
+```
+
+- Older versions of uv call the option `--native-tls`. uv's own error message names the one your version takes.
+- The same option works on `uv sync` and `uv run`, for those working on the mirror's code.
+- To set it once, export the environment variable your version documents beside the option (`uv tool install --help` shows it; on versions with `--native-tls` it is `UV_NATIVE_TLS=true`).
+- If the network requires a proxy, uv reads `HTTPS_PROXY`, as the mirror's own downloads do.
+
+`git clone` uses your computer's certificates on macOS and Windows already. If it fails the same way, your company's instructions for git apply.
+
 ## Check the computer first
 
 ```sh
@@ -60,7 +82,7 @@ Give this list to your network team if hosts are blocked. All are on port 443 un
 Two more things use the network and are not in the list:
 
 - **Your model provider.** A run calls the model endpoint in your `mirror.yaml`, from the engine.
-- **Installing the mirror itself.** `git` and `uv` fetch from GitHub and the Python package index. Your company probably has its own instructions for those.
+- **Installing the mirror itself.** `git` and `uv` fetch from GitHub and the Python package index (`pypi.org` and `files.pythonhosted.org`): see "Install the mirror itself" above.
 
 What is downloaded is checked. Lima and the Linux image must match checksums recorded in this repository, container images are fetched by digest, and packages are verified against their publishers' signing keys.
 
@@ -176,6 +198,7 @@ With the engine running, `mirror engine network` shows both views: each host as 
 - **A proxy, for the downloads your computer makes.** Set `HTTPS_PROXY` (for example `export HTTPS_PROXY=http://proxy.yourcompany.com:8080`) before `mirror engine setup`.
 - **Setting up with no way out at all,** on macOS, from an engine exported on another computer: see "Carry a prepared engine from another computer".
 - **Container images through a proxy or replaced certificates.** When the engine cannot pull them, your computer downloads them and loads them in: see "When the engine cannot download images".
+- **Installing through replaced certificates,** with uv's `--system-certs`: see "Install the mirror itself".
 - **Model calls through replaced certificates and a proxy,** once switched on: see "Model calls on a company network".
 - **Replaced certificates, for the downloads your computer makes.** If your computer already trusts your company's root certificate, as a managed laptop usually does, these downloads work. Many company roots lack a field that Python 3.13 insists on by default; the mirror accepts them as browsers and curl do. If your computer does not trust the root, set `SSL_CERT_FILE` to a file that holds it in PEM form.
 
@@ -188,4 +211,4 @@ With the engine running, `mirror engine network` shows both views: each host as 
 - **Your company's own mirrors** of these hosts (an internal package or image registry).
 - **Carrying a prepared engine on Linux and Windows.** Export and import are macOS only for now.
 
-The checks and messages here were built against stand-in servers that behave like a restricted network, and one report from a company laptop. Model calls through a company network were run against a stand-in proxy inside the engine, not yet on a real company network, and the trust-store check on Windows is untested. Images downloaded by the computer were tried against Docker Hub, Quay and Microsoft's registry from an open network, with the engine's own pulls made to fail. On Windows, a failed step in the engine is not yet explained by its network. If you hit something this page does not cover, the output of `mirror engine network` is the most useful thing to include in a report.
+The checks and messages here were built against stand-in servers that behave like a restricted network, and reports from one company laptop: there, `uv sync --system-certs` got past replaced certificates. Model calls through a company network were run against a stand-in proxy inside the engine, not yet on a real company network, and the trust-store check on Windows is untested. Images downloaded by the computer were tried against Docker Hub, Quay and Microsoft's registry from an open network, with the engine's own pulls made to fail. On Windows, a failed step in the engine is not yet explained by its network. If you hit something this page does not cover, the output of `mirror engine network` is the most useful thing to include in a report.

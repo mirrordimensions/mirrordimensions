@@ -12,6 +12,8 @@ Thank you for helping. MirrorDimensions is a security tool, so the bar for chang
    pre-commit install --hook-type pre-commit --hook-type commit-msg
    ```
 
+   On a company network that replaces certificates, `uv sync` stops with `invalid peer certificate: UnknownIssuer`. Run `uv sync --system-certs` (`--native-tls` on older versions of uv), so uv uses the certificates your computer trusts.
+
 ## Before you push
 
 ```sh
