@@ -28,7 +28,7 @@ import time
 from importlib.resources import files
 from pathlib import Path
 
-from mirrordimensions.engine import docker_tls, pins
+from mirrordimensions.engine import docker_tls, outbound, pins
 from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
@@ -75,7 +75,7 @@ generateHosts = false
 def provision_script() -> str:
     script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
     # No forwarded socket in WSL: Docker listens on loopback with mutual TLS (decision 0003).
-    return script.replace("__ENGINE_USER__", "")
+    return outbound.for_engine(script.replace("__ENGINE_USER__", ""))
 
 
 def docker_tls_dropin(port: int = DOCKER_PORT) -> str:

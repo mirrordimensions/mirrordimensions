@@ -2372,7 +2372,10 @@ def engine_company_network(
         removed = outbound.clear()
         st.out.ok("Removed." if removed else "Nothing was set.")
         if removed:
-            st.out.line("A world that is up keeps it until: mirror down, then mirror up.")
+            st.out.line(
+                "A world that is up keeps it until: mirror down, then mirror up. The engine "
+                "drops it the next time it is started or used."
+            )
         return
     setting = outbound.load()
     if ca_file is None and proxy is None:
@@ -2389,7 +2392,11 @@ def engine_company_network(
             st.out.line(f"             expires {setting.root.expires}")
         if setting.proxy:
             st.out.line(f"Proxy        {setting.proxy}")
-        st.out.line("Given to the gateway only, when a world comes up. To remove: --off")
+        st.out.line(
+            "The certificate goes to the engine's own trust store and to the gateway; the "
+            "proxy to the gateway only. No container an agent can reach holds either. "
+            "To remove: --off"
+        )
         return
     if ca_file is not None:
         root = outbound.read_root(ca_file)
@@ -2398,9 +2405,9 @@ def engine_company_network(
         st.out.line(f"  SHA-256   {root.fingerprint}")
         st.out.line(f"  Expires   {root.expires}")
         st.out.note(
-            "The gateway will accept the model's certificate when this root signed it. "
-            "Whoever holds its key can then read model calls, including your provider key: "
-            "on a company network, that is the company."
+            "The engine will accept downloads, and the gateway the model's certificate, when "
+            "this root signed them. Whoever holds its key can then read model calls, "
+            "including your provider key: on a company network, that is the company."
         )
         if not yes and not typer.confirm("Is this your company's root?", default=False):
             raise typer.Exit(1)
@@ -2408,7 +2415,10 @@ def engine_company_network(
     if proxy is not None:
         setting.proxy = outbound.read_proxy(proxy)
     outbound.save(setting)
-    st.out.ok("Saved. It applies the next time a world comes up: mirror up")
+    st.out.ok(
+        "Saved. The engine takes it the next time it is set up or started (mirror engine "
+        "setup), and the gateway the next time a world comes up (mirror up)."
+    )
     if setting.proxy:
         st.out.line(
             f"If the proxy asks for a sign-in, set {outbound.SIGN_IN_ENV}=name:password in the "
