@@ -14,6 +14,25 @@ rm -f "$FAILED"
 STAGE=start
 trap 'echo "$STAGE" > "$FAILED"' ERR
 
+# A company's root certificate, when this computer is set up for one (decision 0032): on a
+# network that re-signs TLS, the downloads below are refused without it. It goes into the
+# engine's own trust store, which no container shares. Empty means none: one set before is
+# removed. Filled in by the driver, base64 of the PEM.
+COMPANY_ROOT_B64="__COMPANY_ROOT_B64__"
+COMPANY_ROOT=/usr/local/share/ca-certificates/company-root.crt
+ROOT_CHANGED=no
+root_before="$(sha256sum "$COMPANY_ROOT" 2>/dev/null || true)"
+if [ -n "$COMPANY_ROOT_B64" ]; then
+  mkdir -p "$(dirname "$COMPANY_ROOT")"
+  printf '%s' "$COMPANY_ROOT_B64" | base64 -d > "$COMPANY_ROOT"
+else
+  rm -f "$COMPANY_ROOT"
+fi
+if [ "$root_before" != "$(sha256sum "$COMPANY_ROOT" 2>/dev/null || true)" ]; then
+  update-ca-certificates --fresh >/dev/null
+  ROOT_CHANGED=yes
+fi
+
 if [ ! -f "$STATE/packages" ]; then
   STAGE=packages
   apt-get update -q
@@ -64,7 +83,8 @@ if [ -n "$ENGINE_USER" ] && id -u "$ENGINE_USER" >/dev/null 2>&1; then
 fi
 systemctl enable --now docker.socket docker
 after="$({ cat /etc/docker/daemon.json /etc/systemd/system/docker.socket.d/override.conf 2>/dev/null || true; } | sha256sum)"
-if [ "$before" != "$after" ] || [ ! -f "$STATE/provisioned" ]; then
+# Docker reads the trust store when it starts, so a changed root needs a restart too.
+if [ "$before" != "$after" ] || [ "$ROOT_CHANGED" = yes ] || [ ! -f "$STATE/provisioned" ]; then
   systemctl restart docker.socket docker
 fi
 

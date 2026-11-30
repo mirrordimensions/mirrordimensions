@@ -25,6 +25,7 @@ from cryptography import x509
 from cryptography.x509.oid import NameOID
 from pydantic import BaseModel
 
+from mirrordimensions.engine import outbound
 from mirrordimensions.hostos.info import Arch, HostOS, host_arch, host_os
 from mirrordimensions.hostos.tls import outbound_context, strict_context
 
@@ -55,6 +56,9 @@ class Finding(BaseModel):
     via: str = ""  # the proxy used, without any sign-in it carries
     trusted: bool = True  # for "inspected": this computer trusts whoever signed instead
     seen_from: Where = "this computer"
+    # This computer is set to give the engine its company's root (decision 0032), so what
+    # this computer trusts, the engine will too.
+    engine_trusts: bool = False
 
     @property
     def effect(self) -> Effect:
@@ -67,6 +71,8 @@ class Finding(BaseModel):
         if not resigned:
             return "blocked"
         if self.where == "this computer":
+            return "works"
+        if self.engine_trusts and self.trusted and self.seen_from == "this computer":
             return "works"
         return "carried" if self.what == IMAGES else "blocked"
 
@@ -403,8 +409,7 @@ def engine_advice(findings: list[Finding]) -> list[str]:
             + (f" ({'; '.join(who)})" if who else "")
             + " for: "
             + ", ".join(f.host for f in inspected)
-            + ". The engine is given nothing from this computer, so it does not have your "
-            "company's certificate and refuses them."
+            + ". The engine does not have your company's certificate, so it refuses them."
         )
     if stopped:
         said.append(
@@ -412,12 +417,38 @@ def engine_advice(findings: list[Finding]) -> list[str]:
             + ", ".join(f"{f.host} ({f.outcome})" for f in stopped)
             + "."
         )
-    said.append(OPEN_NETWORK)
-    said.append(
+    return said + ways_past(findings)
+
+
+GIVE_ROOT = (
+    "Give the engine your company's root certificate, the one this computer already trusts: "
+    "mirror engine company-network --ca-file <root.pem>, then mirror engine setup again. "
+    "docs/restricted-networks.md shows how to export it."
+)
+
+
+def ways_past(findings: list[Finding]) -> list[str]:
+    """The ways past what the engine could not reach, the one that needs least first."""
+    bad = [f for f in findings if f.seen_from == "the engine" and f.outcome != "open"]
+    if not bad:
+        return []
+    ways: list[str] = []
+    if any(f.outcome == "inspected" for f in bad):
+        root = outbound.load().root
+        if root is None:
+            ways.append(GIVE_ROOT)
+        else:
+            ways.append(
+                f"The engine was given the root you set ({root.subject}), and what it met is "
+                "not signed by it. Run mirror engine network to see who signs here, and set "
+                "that root: mirror engine company-network --ca-file <root.pem>."
+            )
+    ways.append(OPEN_NETWORK)
+    ways.append(
         "Or ask your network team to allow the hosts in docs/restricted-networks.md "
         "without replacing their certificates."
     )
-    return said
+    return ways
 
 
 def advice(findings: list[Finding], script: str) -> list[str]:
@@ -469,15 +500,21 @@ def advice(findings: list[Finding], script: str) -> list[str]:
     asked_engine = any(f.seen_from == "the engine" for f in findings)
     said += engine_advice(findings)
     held_up = sorted({f.what for f in here if f.where == "the engine" and f.effect == "blocked"})
-    if held_up and not asked_engine and not stopped:
+    if held_up and not asked_engine and not stopped and all(f.trusted for f in inspected):
         said.append(
-            f"The engine installs {' and '.join(held_up)} itself, and it is given neither "
-            "this computer's proxy nor your company's certificate. On this network that step "
-            "of mirror engine setup is likely to stop. Three ways past it: run setup once on "
-            "a network without these limits (home Wi-Fi or a hotspot, VPN off); or import an "
-            "engine exported on another Mac (mirror engine export there, mirror engine import "
-            "here); or ask your network team to allow those hosts without replacing their "
-            "certificates. See docs/restricted-networks.md."
+            f"The engine installs {' and '.join(held_up)} itself and does not have your "
+            "company's certificate, so that step of mirror engine setup stops on this "
+            "network. Give it the certificate this computer already trusts: mirror engine "
+            "company-network --ca-file <root.pem>, then mirror engine setup. The other ways: "
+            "run setup once on a network without these limits, or import an engine exported "
+            "on another Mac (mirror engine import). See docs/restricted-networks.md."
+        )
+    elif held_up and not asked_engine and not stopped:
+        said.append(
+            f"The engine installs {' and '.join(held_up)} itself and will refuse these "
+            "certificates too. Run setup once on a network without these limits, or import "
+            "an engine exported on another Mac (mirror engine import). See "
+            "docs/restricted-networks.md."
         )
     elif proxied and not asked_engine and not stopped:
         said.append(
@@ -486,10 +523,16 @@ def advice(findings: list[Finding], script: str) -> list[str]:
             "this network; this computer fetches container images for it. Run mirror engine "
             "setup to find out, and see docs/restricted-networks.md if it stops."
         )
-    if inspected and all(f.trusted for f in inspected):
+    given = any(f.engine_trusts for f in here)
+    if inspected and all(f.trusted for f in inspected) and given:
         said.append(
-            "For model calls from a world on this network, give the gateway your company's "
-            "root: mirror engine company-network --ca-file <root.pem>."
+            "This computer is set to give your company's root to the engine and the gateway "
+            "(mirror engine company-network), so setup and model calls can pass this network."
+        )
+    elif inspected and all(f.trusted for f in inspected) and not held_up:
+        said.append(
+            "For model calls from a world on this network, set your company's root: mirror "
+            "engine company-network --ca-file <root.pem>."
         )
     if not said:
         said.append(
@@ -508,6 +551,8 @@ def check(
     """Greet every host from this computer and, given a running engine, from inside it."""
     script = proxy_script()
     findings = [probe(need, proxy_for(need.host), timeout) for need in needs(system, arch)]
+    if outbound.load().root is not None:
+        findings = [f.model_copy(update={"engine_trusts": True}) for f in findings]
     if engine is not None:
         findings += from_engine(engine, system, arch)
     return NetworkReport(findings=findings, proxy_script=script, advice=advice(findings, script))

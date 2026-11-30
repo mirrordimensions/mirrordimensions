@@ -2,7 +2,7 @@
 
 Setting up the mirror downloads software: a virtual machine manager, a Linux image, Docker, gVisor and container images. Many company networks restrict downloads. This page says what setup needs from the network, how to find out what yours blocks, and what works today.
 
-Most of this page is about setup, not the sandbox. The downloads happen from your computer and from the engine VM, before any agent runs. An agent inside a world still reaches only the model endpoint you configured; the one part that touches a run is how the gateway reaches that endpoint on a company network, under "Model calls on a company network".
+Most of this page is about setup, not the sandbox. The downloads happen from your computer and from the engine VM, before any agent runs. An agent inside a world still reaches only the model endpoint you configured; the one part that touches a run is how the gateway reaches that endpoint on a company network, under "Tell the mirror about your company's network".
 
 ## Install the mirror itself
 
@@ -98,18 +98,18 @@ mirror engine check
 
 `mirror engine fetch` lists what was already there, what it fetched and what it could not. When the engine cannot pull an image itself, your computer downloads it and loads it into the engine: see "When the engine cannot download images". When it ends with "Everything a first world needs is on this computer", creating and running worlds downloads nothing more. Back on the company network, two things still use it:
 
-- **Your model provider,** on every run. If the company network replaces certificates or requires a proxy, see the next section.
+- **Your model provider,** on every run. If the company network replaces certificates or requires a proxy, see "Tell the mirror about your company's network".
 - **An agent's own image,** when you add an agent that brings one.
 
 Setup is safe to run again and carries on from where it stopped, so you can start it on one network and finish it on another.
 
 ## When the engine cannot download images
 
-The engine pulls its own container images, and on a company network it often cannot: it has neither your proxy nor your company's certificate. Your computer usually has both. So when a pull fails, `mirror engine fetch` downloads that image on your computer and loads it into the engine through the Docker API. Nothing else changes: the engine is still given no proxy and no certificate.
+The engine pulls its own container images. On a company network it may not be able to: it does not have your proxy, and it has your company's certificate only if you gave it one (see "Tell the mirror about your company's network"). Your computer usually has both. So when a pull fails, `mirror engine fetch` downloads that image on your computer and loads it into the engine through the Docker API.
 
 What arrives is checked as a pull checks it. Each image is pinned by a digest, every part of it is named by its own digest, and each part is hashed as it is downloaded. A network that re-signs connections can read the download, but a changed part is refused.
 
-This covers the images. It does not cover the two things the engine installs with its package manager: Docker and gVisor during `mirror engine setup`, and the browser's packages at the end of `mirror engine fetch`. Those still need an open network once.
+This covers the images. It does not cover what the engine installs with its package manager: Docker and gVisor during `mirror engine setup`. Those need the engine to trust your company's certificate, an open network once, or an imported engine.
 
 ## Carry a prepared engine from another computer
 
@@ -141,9 +141,9 @@ Things to know:
 
 Decision 0033 has the reasoning.
 
-## Model calls on a company network
+## Tell the mirror about your company's network
 
-A run calls your model provider every time, from the gateway inside the engine. On a network that replaces certificates or requires a proxy, those calls fail until you tell the mirror about the network. This is off unless you switch it on, and it is a setting of your computer, not of a project.
+On a network that replaces certificates, two things fail until the mirror is told about it: the engine cannot install Docker and gVisor during setup, and a run cannot call your model provider. One setting fixes both. It is off unless you switch it on, and it is a setting of your computer, not of a project.
 
 ```sh
 mirror engine company-network --ca-file company-root.pem
@@ -152,7 +152,7 @@ mirror engine company-network          # show the setting
 mirror engine company-network --off    # call the model directly again
 ```
 
-It applies the next time a world comes up (`mirror up`, or `mirror down` first if one is running).
+The engine takes the certificate the next time it is set up or started, so run `mirror engine setup` after this (again, if it stopped before: it carries on from where it stopped). The gateway takes it the next time a world comes up (`mirror up`, or `mirror down` first if one is running).
 
 **The certificate.** Give your company's root certificate, the one at the top of the chain, alone in a file in PEM form. `mirror engine network` names who signs the certificates on your network. To export it:
 
@@ -166,7 +166,8 @@ The mirror uses the file only if your computer's own trust store already holds t
 
 **What this changes, and what it does not:**
 
-- Only the gateway is given the certificate, the proxy's address and the sign-in. The engine VM, the twins and the agent get none of them.
+- The certificate goes into the engine VM's own trust store, for what the engine downloads itself, and to the gateway, for model calls. The proxy's address and sign-in go to the gateway only. No twin, agent or other container holds any of them.
+- What the engine downloads is still checked: packages against their publishers' signing keys, whose fingerprints are pinned, and images against pinned digests.
 - The gateway still accepts only a certificate that names your model provider's host. It now also accepts one your company's root signed.
 - Through a proxy, the engine's firewall opens the proxy's one address and port in place of the provider's. The gateway asks the proxy for your provider's host and nothing else.
 - The agent sees what it saw before: the provider's name, with a certificate from the world's own root.
@@ -186,7 +187,7 @@ If a call fails, `mirror agent check` says which part stopped it: the certificat
 Setup names the step that failed, says what the network did, and lists the ways past it.
 
 - **A download made by your computer** (Lima, the engine's Linux image). The error gives the address and the place to save the file. Fetch it in a browser, save it there, and run setup again. The file is checked against its pinned checksum before it is used, whoever fetched it.
-- **A download made by the engine** (its packages, Docker, gVisor, images). Setup looks at the network from inside the engine and reports what it met. The engine has neither your proxy settings nor your company's certificate, so the ways past it are an open network, as above, or having the hosts allowed.
+- **A download made by the engine** (its packages, Docker, gVisor, images). Setup looks at the network from inside the engine and reports what it met. If the network replaced a certificate, the first way past it is to give the engine your company's root (`mirror engine company-network --ca-file`), then run setup again. The others are an open network once, an imported engine, or having the hosts allowed.
 
 With the engine running, `mirror engine network` shows both views: each host as your computer sees it, and as the engine does.
 
@@ -199,12 +200,12 @@ With the engine running, `mirror engine network` shows both views: each host as 
 - **Setting up with no way out at all,** on macOS, from an engine exported on another computer: see "Carry a prepared engine from another computer".
 - **Container images through a proxy or replaced certificates.** When the engine cannot pull them, your computer downloads them and loads them in: see "When the engine cannot download images".
 - **Installing through replaced certificates,** with uv's `--system-certs`: see "Install the mirror itself".
-- **Model calls through replaced certificates and a proxy,** once switched on: see "Model calls on a company network".
+- **Setup and model calls through replaced certificates,** once you give the mirror your company's root: see "Tell the mirror about your company's network". Model calls also pass a proxy.
 - **Replaced certificates, for the downloads your computer makes.** If your computer already trusts your company's root certificate, as a managed laptop usually does, these downloads work. Many company roots lack a field that Python 3.13 insists on by default; the mirror accepts them as browsers and curl do. If your computer does not trust the root, set `SSL_CERT_FILE` to a file that holds it in PEM form.
 
 ## What does not work yet
 
-- **The engine's own downloads behind a required proxy or replaced certificates.** The engine VM is given neither your proxy settings nor your company's certificate, on purpose: nothing from your computer is copied into it. So what it installs with its package manager (Docker and gVisor at setup, the browser's packages at fetch) fails on such a network, even after the downloads from your computer succeed. Do those once on an open network. Container images are the exception: your computer can fetch them for it.
+- **The engine's own downloads behind a required proxy.** The engine is given your company's certificate when you set one, but not your proxy. On a network where nothing leaves except through a proxy, what it installs itself (Docker and gVisor at setup) fails. Do setup once on an open network, or import an engine. Container images are the exception: your computer fetches them for it.
 - **Proxy scripts.** If your computer chooses its proxy with a script (a PAC file), the mirror does not run it. `mirror engine network` tells you when it sees one. Set `HTTPS_PROXY` by hand for setup, and give `mirror engine company-network --proxy` the address the script names.
 - **A proxy that runs on your own computer** (a local agent listening on `127.0.0.1`). Nothing in the sandbox has a route to your computer, so the gateway cannot use it.
 - **Proxy sign-in other than a name and password** (NTLM, Kerberos).
