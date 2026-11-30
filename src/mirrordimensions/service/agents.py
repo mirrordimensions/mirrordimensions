@@ -591,6 +591,12 @@ def _model_checks(add: Any, docker: Docker, plan: sandbox.Plan, agent: Agent) ->
                 f"no answer from {route.host}",
                 "Run: mirror up, then check the upstream is running.",
             )
+        elif status == "502" and (error := sandbox.last_model_error(docker, route.host)):
+            # The gateway's own answer when the call did not reach the provider.
+            from mirrordimensions.engine import outbound
+
+            why, fix = outbound.explain(error, outbound.load())
+            add(f"{name}: {route.name}", False, f"{route.host}: {why}", fix)
         elif status in ("401", "403"):
             add(
                 f"{name}: {route.name}",
