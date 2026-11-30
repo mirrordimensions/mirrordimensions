@@ -42,7 +42,7 @@ Each file records one architecture or design decision: the context, what was dec
 | [0030](0030-seed-folder.md) | A seed folder the user chooses shapes and fills the world | Accepted (owner) |
 | [0031](0031-world-seed.md) | A world's seed is a wide random number, never taken from the computer | Accepted (owner) |
 | [0032](0032-company-network.md) | On a company network, the gateway trusts the company's root and leaves through its proxy | Accepted (owner) |
-| [0033](0033-prepared-engine.md) | A person can carry a prepared engine between their own computers | Proposed |
+| [0033](0033-prepared-engine.md) | A person can carry a prepared engine between their own computers | Accepted (owner) |
 | [0019](0019-engine-updates.md) | The engine installs updates only when asked (`mirror engine update`); doctor notes when they are over 14 days old | Accepted (owner) |
 
 Template:

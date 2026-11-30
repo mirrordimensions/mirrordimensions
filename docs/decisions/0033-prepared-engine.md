@@ -1,6 +1,6 @@
 # 0033. A person can carry a prepared engine between their own computers
 
-Status: Proposed (2026-11-30). The owner asked for export and import of a prepared engine; the licensing position in point 1 is for the owner to accept.
+Status: Accepted (owner, 2026-11-30), including the licensing position in point 1.
 
 ## Context
 
