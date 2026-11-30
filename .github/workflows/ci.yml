@@ -137,7 +137,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/check_dco.py "$BASE" "$HEAD"
+          # Who opened the pull request, as GitHub records it: not something a commit can claim.
+          OPENED_BY: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "$OPENED_BY" = "dependabot[bot]" ]; then
+            python3 scripts/check_dco.py --exempt-author "49699333+dependabot[bot]@users.noreply.github.com" "$BASE" "$HEAD"
+          else
+            python3 scripts/check_dco.py "$BASE" "$HEAD"
+          fi
 
   engine-linux:
     name: Engine and sealed network (Linux, lima with KVM)
