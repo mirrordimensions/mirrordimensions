@@ -148,6 +148,12 @@ class Docker:
     def pull(self, image: str, platform: str | None = None) -> None:
         self._client.images.pull(image, platform=platform)
 
+    def load(self, archive: Path) -> None:
+        """Load an image archive made on this computer (engine/carry.py). It crosses as
+        every file does: through the Docker API."""
+        with archive.open("rb") as data:
+            self._client.images.load(data)
+
     def create_network(self, name: str, *, internal: bool = False) -> dict[str, Any]:
         net: Any = self._client.networks.create(name, driver="bridge", internal=internal)
         net.reload()
