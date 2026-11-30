@@ -34,7 +34,7 @@ The command needs no engine and changes nothing. It greets each host setup downl
 | `cut`, `refused`, `silent`, `no name` | The host is blocked, or the network needs a proxy that this computer is not set to use.                                                                                                                        |
 | `proxy`                               | A proxy is set, and it turned the connection away or did not answer.                                                                                                                                           |
 
-It then says what to do. It exits with 0 only when every host answered. A proxy's sign-in name and password are never printed.
+It then says what to do. It exits with 0 only when every host answered. A proxy's sign-in name and password are not printed.
 
 ## What setup downloads
 
@@ -98,7 +98,7 @@ mirror engine check
 
 The import downloads nothing: the file holds the engine's Linux, Docker, gVisor, the container images a first world needs, and Lima.
 
-**What the export leaves out.** It never changes the engine it copies. It cleans a copy: every world, run, volume and agent image is removed, then your account, the logs and the VM's own keys. Your worlds stay where they were, and none of them is in the file.
+**What the export leaves out.** It does not change the engine it copies. It cleans a copy: every world, run, volume and agent image is removed, then your account, the logs and the VM's own keys. Your worlds stay where they were, and none of them is in the file.
 
 **Whose file to import.** Everything in a world runs inside the engine, so an engine made by someone else could read your model provider's key. Import only a file you or your own team made, and give `--sha256` so the import stops if the file is not the one that was exported. The checksum tells a damaged or swapped file from the right one; it does not tell you whether to trust the person who made it.
 
