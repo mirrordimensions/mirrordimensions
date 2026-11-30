@@ -421,6 +421,7 @@ class _Run:
         p.runsc_version = status.versions.get("runsc")
         p.guest_kernel = status.versions.get("kernel")
         p.engine_updated = status.versions.get("updated") or None
+        p.company_network = sandbox.outbound_in_use(self.docker)  # pyright: ignore[reportAttributeAccessIssue]
         if boundary == "remote":
             # The agent keeps its own platform and internet: leaks can be detected, not
             # blocked (build spec, remote agents).
