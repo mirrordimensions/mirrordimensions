@@ -269,7 +269,7 @@ def export_engine(dest: Path, on_step: StepFn = None) -> tuple[str, portable.Abo
     if dest.exists():
         raise MirrorError(
             f"{dest} already exists.",
-            "An export never overwrites a file.",
+            "An export does not overwrite a file.",
             "Give another name, or remove that file first.",
         )
     keep = [image for image, _platform in world_images()] + [BASE_TAG]
