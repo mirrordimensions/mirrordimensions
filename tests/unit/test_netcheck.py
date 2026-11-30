@@ -314,19 +314,56 @@ def test_the_advice_follows_what_was_found() -> None:
     seen = _finding("inspected", detail="signed by Northfield")
     inspected = netcheck.advice([seen], "")
     assert "trusts them" in inspected[0] and "signed by Northfield" in inspected[0]
-    assert "SSL_CERT_FILE" not in inspected[0] and "does not yet" in inspected[1]
+    assert "SSL_CERT_FILE" not in inspected[0] and "fetch container images" in inspected[0]
+    # What the engine installs itself is what stops, and the ways past it are named.
+    assert inspected[1].startswith("The engine installs packages itself")
+    assert "mirror engine import" in inspected[1] and "VPN off" in inspected[1]
+    assert "mirror engine company-network --ca-file" in inspected[2]
     unknown = netcheck.advice([seen.model_copy(update={"trusted": False})], "")
-    assert "SSL_CERT_FILE" in unknown[0] and "does not yet" in unknown[1]
+    assert "SSL_CERT_FILE" in unknown[0] and len(unknown) == 2
     script = netcheck.advice([_finding("silent")], "http://wpad.northfield-freight.com/proxy.pac")
     assert "HTTPS_PROXY" in script[0]
+    # A proxy script is not worth a word when everything answered without it.
+    quiet = netcheck.advice([seen], "http://wpad.northfield-freight.com/proxy.pac")
+    assert all("script" not in line for line in quiet)
     proxied = netcheck.advice([_finding("open", via="10.1.2.3:8080")], "http://x/proxy.pac")
-    assert all("script" not in line for line in proxied) and "does not yet" in proxied[0]
+    assert all("script" not in line for line in proxied) and "is not given" in proxied[0]
 
 
-def test_a_report_is_clear_only_when_everything_is_open() -> None:
+def test_a_report_is_clear_when_nothing_stops_setup() -> None:
     assert netcheck.NetworkReport(findings=[_finding("open")]).clear
     assert not netcheck.NetworkReport(findings=[_finding("open"), _finding("cut")]).clear
-    assert not netcheck.NetworkReport(findings=[_finding("open")], proxy_script="http://x").clear
+    # A proxy script alone stops nothing.
+    assert netcheck.NetworkReport(findings=[_finding("open")], proxy_script="http://x").clear
+
+
+def test_a_replaced_certificate_stops_only_what_the_engine_installs_itself() -> None:
+    def seen(what: str, where: netcheck.Where, **more: object) -> Finding:
+        made = Finding(
+            host=HOST, what=what, where=where, outcome="inspected", detail="signed by Northfield"
+        )
+        return made.model_copy(update=more)
+
+    # This computer trusts its company's root, so its own downloads work.
+    assert seen("Lima", "this computer").effect == "works"
+    # The engine does not have that root. Images can be fetched for it; packages cannot.
+    assert seen(netcheck.IMAGES, "the engine").effect == "carried"
+    assert seen("Docker", "the engine").effect == "blocked"
+    assert (
+        seen(netcheck.IMAGES, "the engine", seen_from="the engine", trusted=False).effect
+        == "carried"
+    )
+    # A root this computer does not trust stops its own downloads too.
+    assert seen("Lima", "this computer", trusted=False).effect == "blocked"
+    assert seen(netcheck.IMAGES, "the engine", trusted=False).effect == "blocked"
+    assert _finding("cut").effect == "blocked" and _finding("open").effect == "works"
+    carried = netcheck.NetworkReport(
+        findings=[seen("Lima", "this computer"), seen(netcheck.IMAGES, "the engine")]
+    )
+    assert carried.clear
+    assert not netcheck.NetworkReport(
+        findings=[*carried.findings, seen("Docker", "the engine")]
+    ).clear
 
 
 def test_a_failed_download_says_what_to_do(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
