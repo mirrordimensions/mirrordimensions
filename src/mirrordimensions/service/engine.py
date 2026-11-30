@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import shutil
 from collections.abc import Callable
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
+from mirrordimensions.engine import carry
 from mirrordimensions.engine.base import EngineStatus, Resources, UpdateOutcome
 from mirrordimensions.engine.checks import CheckResult, run_checks
 from mirrordimensions.engine.lima import LimaEngine, default_resources
@@ -16,9 +19,54 @@ from mirrordimensions.engine.netcheck import check as check_hosts
 from mirrordimensions.engine.registry import DriverName, get_engine, remember
 from mirrordimensions.engine.wsl import WslEngine
 from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos import preflight as host
 from mirrordimensions.hostos.awake import keep_awake
+from mirrordimensions.hostos.dirs import data_dir, engine_vm_dir
+
+if TYPE_CHECKING:
+    from mirrordimensions.engine.docker_api import Docker
 
 StepFn = Callable[[str], None] | None
+
+
+class PreflightReport(BaseModel):
+    items: list[host.Item]
+
+    @property
+    def clear(self) -> bool:
+        return all(item.outcome != "fail" for item in self.items)
+
+
+def preflight(
+    resources: Resources | None = None, driver: DriverName | None = None
+) -> PreflightReport:
+    """Whether this computer can hold an engine: asked before setup downloads anything, so
+    a locked-down computer says so at the start and not half-way through."""
+    wanted = resources or default_resources()
+    name = get_engine(driver).name
+    found = [
+        host.virtualization(name),
+        host.rosetta(),
+        host.disk(engine_vm_dir(), wanted.disk_gb),
+        host.memory_item(host.total_memory_gb(), wanted.memory_gb),
+        host.network_client_item(host.network_clients(host.process_names())),
+    ]
+    return PreflightReport(items=[item for item in found if item is not None])
+
+
+def _preflight_or_stop(resources: Resources | None, driver: DriverName | None, say: StepFn) -> None:
+    """Before a first setup: stop on what cannot work, and say what may get in the way."""
+    report = preflight(resources, driver)
+    stopped = [item for item in report.items if item.outcome == "fail"]
+    if stopped:
+        raise MirrorError(
+            "This computer cannot hold an engine yet.",
+            " ".join(f"{item.name}: {item.detail}." for item in stopped),
+            " ".join(item.fix for item in stopped) + " To see every check: mirror engine preflight",
+        )
+    for item in report.items:
+        if item.outcome in ("warn", "note") and say:
+            say(f"{item.outcome}  {item.name}: {item.detail}. {item.fix}")
 
 
 def setup_engine(
@@ -29,6 +77,8 @@ def setup_engine(
     microvm: bool = False,
 ) -> EngineStatus:
     engine = get_engine(driver)
+    if engine.status().state == "absent":
+        _preflight_or_stop(resources, driver, on_step)
     with keep_awake("Setting up the engine"):
         if isinstance(engine, WslEngine):
             status = engine.setup(
@@ -163,17 +213,36 @@ def fetch_engine(on_step: StepFn = None) -> FetchReport:
             )
             return FetchReport(items=items, still_needed=STILL_NEEDED)
         docker = Docker(engine.docker_endpoint())
+        engine_arch = "amd64" if engine.status().arch == "x64" else "arm64"
         for image, platform in world_images():
             name = _short(image) + (f" ({platform})" if platform else "")
-            if "@" in image and platform is None and docker.image_arch(image) is not None:
+            held = docker.image_arch(image) if "@" in image else None
+            if held is not None and platform in (None, f"linux/{held}"):
                 items.append(Fetched(name=name, outcome="here"))
                 continue
             say(f"Fetching {name}")
             try:
                 docker.pull(image, platform=platform)
                 items.append(Fetched(name=name, outcome="fetched"))
+                continue
             except (DockerException, OSError) as error:
-                items.append(Fetched(name=name, outcome="failed", detail=str(error)[:160]))
+                refused = str(error)[:160]
+            # The engine could not. This computer may be able to: it has the proxy and
+            # the certificates the engine is not given.
+            say(f"The engine could not; downloading {name} on this computer")
+            arch = (platform or f"linux/{engine_arch}").split("/")[1]
+            try:
+                _carry(docker, image, arch, on_step)
+                items.append(Fetched(name=name, outcome="fetched", detail=CARRIED))
+            except (MirrorError, DockerException, OSError) as error:
+                why = error.why if isinstance(error, MirrorError) else str(error)
+                items.append(
+                    Fetched(
+                        name=name,
+                        outcome="failed",
+                        detail=f"the engine: {refused}; this computer: {why[:160]}",
+                    )
+                )
         if all(item.outcome != "failed" for item in items):
             say("Preparing the browser image")
             try:
@@ -190,6 +259,18 @@ def fetch_engine(on_step: StepFn = None) -> FetchReport:
         if any(item.outcome == "failed" for item in items) and isinstance(engine, LimaEngine):
             advice = engine_advice(from_engine(engine.python))
     return FetchReport(items=items, advice=advice, still_needed=STILL_NEEDED)
+
+
+CARRIED = "downloaded by this computer and loaded into the engine"
+
+
+def _carry(docker: Docker, image: str, arch: str, on_step: StepFn) -> None:
+    """Download an image on this computer and load it into the engine. The download is
+    removed once loaded; after a failure its whole parts stay, so the next try resumes."""
+    name = hashlib.sha256(f"{image} {arch}".encode()).hexdigest()[:16]
+    folder = data_dir() / "downloads" / "images" / name
+    docker.load(carry.fetch(image, arch, folder, on_step))
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def _quiet(_text: str) -> None:
