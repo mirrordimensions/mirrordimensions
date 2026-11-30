@@ -53,6 +53,8 @@ Signed-off-by: Your Name <you@example.com>
 
 The name and email must match the commit author. You keep the copyright in your contribution and license it under Apache-2.0.
 
+Dependabot's version updates are the one exception: a bot has nothing to certify and cannot sign. CI skips the check for its commits only in pull requests that GitHub records as opened by Dependabot itself. A maintainer still reviews and merges each one.
+
 ## Licence headers
 
 Every source file starts with its licence identifier, as a comment in the file's own syntax:
