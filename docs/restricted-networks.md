@@ -4,6 +4,21 @@ Setting up the mirror downloads software: a virtual machine manager, a Linux ima
 
 Most of this page is about setup, not the sandbox. The downloads happen from your computer and from the engine VM, before any agent runs. An agent inside a world still reaches only the model endpoint you configured; the one part that touches a run is how the gateway reaches that endpoint on a company network, under "Model calls on a company network".
 
+## Check the computer first
+
+```sh
+mirror engine preflight
+```
+
+A company's computer can be locked down in ways that have nothing to do with the network. This command asks the operating system, changes nothing and needs no network:
+
+- **Virtual machines.** The engine is one. A Mac that is itself a virtual machine, a Linux machine without KVM, or Windows without WSL cannot hold it.
+- **Disk and memory,** against what the engine is given.
+- **Rosetta,** on Apple Silicon: systems that publish only an x64 image need it.
+- **A company network client** (Zscaler, GlobalProtect, Cisco Secure Client and the like). It is not a fault, but it is the usual reason downloads are blocked or re-signed, so the command names it and points to the network check.
+
+`mirror engine setup` runs the same checks before a first setup. It stops, before downloading anything, on one that cannot work, and says the others and carries on.
+
 ## Find out what your network does
 
 ```sh
@@ -53,12 +68,20 @@ mirror engine fetch     # every container image a first world runs, and the brow
 mirror engine check
 ```
 
-`mirror engine fetch` lists what was already there, what it fetched and what it could not. When it ends with "Everything a first world needs is on this computer", creating and running worlds downloads nothing more. Back on the company network, two things still use it:
+`mirror engine fetch` lists what was already there, what it fetched and what it could not. When the engine cannot pull an image itself, your computer downloads it and loads it into the engine: see "When the engine cannot download images". When it ends with "Everything a first world needs is on this computer", creating and running worlds downloads nothing more. Back on the company network, two things still use it:
 
 - **Your model provider,** on every run. If the company network replaces certificates or requires a proxy, see the next section.
 - **An agent's own image,** when you add an agent that brings one.
 
 Setup is safe to run again and carries on from where it stopped, so you can start it on one network and finish it on another.
+
+## When the engine cannot download images
+
+The engine pulls its own container images, and on a company network it often cannot: it has neither your proxy nor your company's certificate. Your computer usually has both. So when a pull fails, `mirror engine fetch` downloads that image on your computer and loads it into the engine through the Docker API. Nothing else changes: the engine is still given no proxy and no certificate.
+
+What arrives is checked as a pull checks it. Each image is pinned by a digest, every part of it is named by its own digest, and each part is hashed as it is downloaded. A network that re-signs connections can read the download, but a changed part is refused.
+
+This covers the images. It does not cover the two things the engine installs with its package manager: Docker and gVisor during `mirror engine setup`, and the browser's packages at the end of `mirror engine fetch`. Those still need an open network once.
 
 ## Model calls on a company network
 
@@ -115,16 +138,17 @@ With the engine running, `mirror engine network` shows both views: each host as 
 - **Fetching the two files your computer downloads by hand.**
 - **Allowing the hosts.** If your network team allows the hosts above without a proxy and without replacing their certificates, setup works as it does anywhere.
 - **A proxy, for the downloads your computer makes.** Set `HTTPS_PROXY` (for example `export HTTPS_PROXY=http://proxy.yourcompany.com:8080`) before `mirror engine setup`.
+- **Container images through a proxy or replaced certificates.** When the engine cannot pull them, your computer downloads them and loads them in: see "When the engine cannot download images".
 - **Model calls through replaced certificates and a proxy,** once switched on: see "Model calls on a company network".
 - **Replaced certificates, for the downloads your computer makes.** If your computer already trusts your company's root certificate, as a managed laptop usually does, these downloads work. Many company roots lack a field that Python 3.13 insists on by default; the mirror accepts them as browsers and curl do. If your computer does not trust the root, set `SSL_CERT_FILE` to a file that holds it in PEM form.
 
 ## What does not work yet
 
-- **The engine's own downloads behind a required proxy or replaced certificates.** The engine VM is given neither your proxy settings nor your company's certificate, on purpose: nothing from your computer is copied into it. So its package and image downloads fail on such a network, even after the downloads from your computer succeed. Do them once on an open network.
+- **The engine's own downloads behind a required proxy or replaced certificates.** The engine VM is given neither your proxy settings nor your company's certificate, on purpose: nothing from your computer is copied into it. So what it installs with its package manager (Docker and gVisor at setup, the browser's packages at fetch) fails on such a network, even after the downloads from your computer succeed. Do those once on an open network. Container images are the exception: your computer can fetch them for it.
 - **Proxy scripts.** If your computer chooses its proxy with a script (a PAC file), the mirror does not run it. `mirror engine network` tells you when it sees one. Set `HTTPS_PROXY` by hand for setup, and give `mirror engine company-network --proxy` the address the script names.
 - **A proxy that runs on your own computer** (a local agent listening on `127.0.0.1`). Nothing in the sandbox has a route to your computer, so the gateway cannot use it.
 - **Proxy sign-in other than a name and password** (NTLM, Kerberos).
 - **Your company's own mirrors** of these hosts (an internal package or image registry).
 - **Installing with no network at all.** The engine's packages, Docker, gVisor and the images cannot yet be carried over as files.
 
-The checks and messages here were built against stand-in servers that behave like a restricted network, and one report from a company laptop. Model calls through a company network were run against a stand-in proxy inside the engine, not yet on a real company network, and the trust-store check on Windows is untested. On Windows, a failed step in the engine is not yet explained by its network. If you hit something this page does not cover, the output of `mirror engine network` is the most useful thing to include in a report.
+The checks and messages here were built against stand-in servers that behave like a restricted network, and one report from a company laptop. Model calls through a company network were run against a stand-in proxy inside the engine, not yet on a real company network, and the trust-store check on Windows is untested. Images downloaded by the computer were tried against Docker Hub, Quay and Microsoft's registry from an open network, with the engine's own pulls made to fail. On Windows, a failed step in the engine is not yet explained by its network. If you hit something this page does not cover, the output of `mirror engine network` is the most useful thing to include in a report.

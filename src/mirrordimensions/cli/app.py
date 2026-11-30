@@ -2208,6 +2208,43 @@ def engine_setup(
         )
 
 
+@engine_app.command("preflight")
+def engine_preflight(
+    ctx: typer.Context,
+    driver: Annotated[str | None, typer.Option(help="lima, wsl or host (Linux only).")] = None,
+) -> None:
+    """Check that this computer can hold an engine: virtual machines, disk, memory, Rosetta, a company network client. Changes nothing."""
+    from mirrordimensions.service import engine as svc
+
+    st = _state(ctx)
+    if driver not in (None, "lima", "wsl", "host"):
+        raise MirrorError(
+            f"Unknown driver {driver!r}.", "Drivers: lima, wsl, host.", "Omit --driver."
+        )
+    report = svc.preflight(driver=driver)  # type: ignore[arg-type]
+    if st.out.json_mode:
+        st.out.document(report)
+    else:
+        for item in report.items:
+            said = item.name + (f": {item.detail}" if item.detail else "")
+            if item.outcome == "ok":
+                st.out.ok(said)
+            elif item.outcome == "fail":
+                st.out.fail(said)
+            else:
+                st.out.note(said)
+            if item.fix:
+                st.out.line(f"      {item.fix}")
+        st.out.line()
+        if report.clear:
+            st.out.line("This computer can hold an engine. The network is checked apart:")
+            st.out.next_step("Next: mirror engine network, then mirror engine setup")
+        else:
+            st.out.line("Setup would stop on the failed checks above.")
+    if not report.clear:
+        raise typer.Exit(1)
+
+
 @engine_app.command("status")
 def engine_status_cmd(ctx: typer.Context) -> None:
     """Driver, state, architecture, boundary, versions, resources and clock offset."""
