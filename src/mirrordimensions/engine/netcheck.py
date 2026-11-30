@@ -31,6 +31,10 @@ from mirrordimensions.hostos.tls import outbound_context, strict_context
 Where = Literal["this computer", "the engine"]
 Outcome = Literal["open", "inspected", "cut", "refused", "silent", "no name", "proxy"]
 TIMEOUT = 10.0
+IMAGES = "container images"
+# What a finding means for setup: it works, this computer can fetch it for the engine
+# (engine/carry.py), or it stops setup.
+Effect = Literal["works", "carried", "blocked"]
 
 
 class Need(BaseModel):
@@ -52,6 +56,20 @@ class Finding(BaseModel):
     trusted: bool = True  # for "inspected": this computer trusts whoever signed instead
     seen_from: Where = "this computer"
 
+    @property
+    def effect(self) -> Effect:
+        """A certificate replaced by one this computer trusts stops nothing this computer
+        downloads. The engine is not given that certificate: it refuses, but this computer
+        can fetch container images for it. What the engine installs itself is stopped."""
+        if self.outcome == "open":
+            return "works"
+        resigned = self.outcome == "inspected" and (self.trusted or self.seen_from == "the engine")
+        if not resigned:
+            return "blocked"
+        if self.where == "this computer":
+            return "works"
+        return "carried" if self.what == IMAGES else "blocked"
+
 
 class NetworkReport(BaseModel):
     findings: list[Finding]
@@ -60,7 +78,8 @@ class NetworkReport(BaseModel):
 
     @property
     def clear(self) -> bool:
-        return all(f.outcome == "open" for f in self.findings) and not self.proxy_script
+        """Nothing stops setup. Images this computer must fetch for the engine do not."""
+        return all(f.effect != "blocked" for f in self.findings)
 
 
 def needs(system: HostOS | None = None, arch: Arch | None = None) -> list[Need]:
@@ -86,7 +105,7 @@ def needs(system: HostOS | None = None, arch: Arch | None = None) -> list[Need]:
             Need(host="archive.ubuntu.com", what=packages, where="the engine", port=80),
             Need(host="security.ubuntu.com", what=packages, where="the engine", port=80),
         ]
-    images = "container images"
+    images = IMAGES
     found += [
         Need(host="download.docker.com", what="Docker", where="the engine"),
         Need(host="gvisor.dev", what="gVisor", where="the engine"),
@@ -409,7 +428,9 @@ def advice(findings: list[Finding], script: str) -> list[str]:
     inspected = [f for f in here if f.outcome == "inspected"]
     proxied = sorted({f.via for f in here if f.via})
     refused = [f for f in here if f.outcome == "proxy"]
-    if script and not proxied:
+    if script and not proxied and (stopped or refused):
+        # Only worth saying when something did not answer: many networks set a script and
+        # still let direct connections through.
         said.append(
             f"This computer picks its proxy with a script ({script}). Setup does not run such "
             "scripts and connects directly. Set HTTPS_PROXY to your company's proxy, "
@@ -435,9 +456,9 @@ def advice(findings: list[Finding], script: str) -> list[str]:
         text += f" ({'; '.join(who)})." if who else "."
         if all(f.trusted for f in inspected):
             text += (
-                " This computer trusts them, so the downloads it makes itself work. For model "
-                "calls from a world, give the gateway that root: mirror engine company-network "
-                "--ca-file <root.pem>."
+                " This computer trusts them, so what it downloads itself works, and it can "
+                "fetch container images for the engine (mirror engine fetch does that when "
+                "the engine cannot)."
             )
         else:
             text += (
@@ -447,11 +468,28 @@ def advice(findings: list[Finding], script: str) -> list[str]:
         said.append(text)
     asked_engine = any(f.seen_from == "the engine" for f in findings)
     said += engine_advice(findings)
-    if (proxied or inspected) and not asked_engine:
+    held_up = sorted({f.what for f in here if f.where == "the engine" and f.effect == "blocked"})
+    if held_up and not asked_engine and not stopped:
         said.append(
-            "The engine downloads its packages and container images itself, and does not yet "
-            "use this computer's proxy or added certificates. On this network that part of "
-            "setup is likely to fail: see docs/restricted-networks.md."
+            f"The engine installs {' and '.join(held_up)} itself, and it is given neither "
+            "this computer's proxy nor your company's certificate. On this network that step "
+            "of mirror engine setup is likely to stop. Three ways past it: run setup once on "
+            "a network without these limits (home Wi-Fi or a hotspot, VPN off); or import an "
+            "engine exported on another Mac (mirror engine export there, mirror engine import "
+            "here); or ask your network team to allow those hosts without replacing their "
+            "certificates. See docs/restricted-networks.md."
+        )
+    elif proxied and not asked_engine and not stopped:
+        said.append(
+            "This computer reaches these hosts through a proxy, which the engine is not "
+            "given. What the engine installs itself (Docker and gVisor) may not download on "
+            "this network; this computer fetches container images for it. Run mirror engine "
+            "setup to find out, and see docs/restricted-networks.md if it stops."
+        )
+    if inspected and all(f.trusted for f in inspected):
+        said.append(
+            "For model calls from a world on this network, give the gateway your company's "
+            "root: mirror engine company-network --ca-file <root.pem>."
         )
     if not said:
         said.append(

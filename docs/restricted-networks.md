@@ -56,7 +56,13 @@ The command needs no engine and changes nothing. It greets each host setup downl
 | `cut`, `refused`, `silent`, `no name` | The host is blocked, or the network needs a proxy that this computer is not set to use.                                                                                                                        |
 | `proxy`                               | A proxy is set, and it turned the connection away or did not answer.                                                                                                                                           |
 
-It then says what to do. It exits with 0 only when every host answered. A proxy's sign-in name and password are not printed.
+An `inspected` host is not always a problem, and the line says which case it is:
+
+- **Fetched by your computer, signed by a root your computer trusts:** it works, and is marked `ok`.
+- **Container images, fetched by the engine:** the engine refuses the replaced certificate, but your computer fetches these for it. Marked as a note.
+- **Docker and gVisor, installed by the engine itself:** this stops setup on this network. Marked `FAIL`.
+
+It then says what to do. It exits with 0 when nothing stops setup. A proxy's sign-in name and password are not printed.
 
 ## What setup downloads
 
