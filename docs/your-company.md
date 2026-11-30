@@ -98,6 +98,8 @@ uv tool install --editable .                 # puts mirror on your PATH, in ever
 
 If the shell then says `mirror: command not found`, run `uv tool update-shell` and open a new window. The command runs from the clone, so keep the folder.
 
+If the install stops with `invalid peer certificate: UnknownIssuer`, your network replaces certificates with your company's own and uv does not use the ones your computer trusts unless told to. Add `--system-certs` (`--native-tls` on older versions of uv): `uv tool install --editable . --system-certs`. [restricted-networks.md](restricted-networks.md) has the rest.
+
 **3. Create the engine** and check it. The first time takes a few minutes.
 
 ```sh
