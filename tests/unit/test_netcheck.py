@@ -317,10 +317,14 @@ def test_the_advice_follows_what_was_found() -> None:
     assert "SSL_CERT_FILE" not in inspected[0] and "fetch container images" in inspected[0]
     # What the engine installs itself is what stops, and the ways past it are named.
     assert inspected[1].startswith("The engine installs packages itself")
-    assert "mirror engine import" in inspected[1] and "VPN off" in inspected[1]
-    assert "mirror engine company-network --ca-file" in inspected[2]
+    assert "mirror engine company-network --ca-file" in inspected[1]
+    assert "mirror engine import" in inspected[1] and len(inspected) == 2
+    # Once the root is set, the engine will trust what this computer does: nothing stops.
+    given = netcheck.advice([seen.model_copy(update={"engine_trusts": True})], "")
+    assert len(given) == 2 and "setup and model calls can pass" in given[1]
     unknown = netcheck.advice([seen.model_copy(update={"trusted": False})], "")
     assert "SSL_CERT_FILE" in unknown[0] and len(unknown) == 2
+    assert "company-network" not in unknown[1] and "mirror engine import" in unknown[1]
     script = netcheck.advice([_finding("silent")], "http://wpad.northfield-freight.com/proxy.pac")
     assert "HTTPS_PROXY" in script[0]
     # A proxy script is not worth a word when everything answered without it.
@@ -357,6 +361,10 @@ def test_a_replaced_certificate_stops_only_what_the_engine_installs_itself() -> 
     assert seen("Lima", "this computer", trusted=False).effect == "blocked"
     assert seen(netcheck.IMAGES, "the engine", trusted=False).effect == "blocked"
     assert _finding("cut").effect == "blocked" and _finding("open").effect == "works"
+    # With the company's root given to the engine, it trusts what this computer trusts.
+    assert seen("Docker", "the engine", engine_trusts=True).effect == "works"
+    assert seen(netcheck.IMAGES, "the engine", engine_trusts=True).effect == "works"
+    assert seen("Docker", "the engine", engine_trusts=True, trusted=False).effect == "blocked"
     carried = netcheck.NetworkReport(
         findings=[seen("Lima", "this computer"), seen(netcheck.IMAGES, "the engine")]
     )
@@ -432,8 +440,13 @@ def test_what_the_engine_printed_becomes_findings() -> None:
     assert "(signed by Northfield Network Security)" in said[0]
     assert said[0].partition(" for: ")[2].split(". ")[0] == "download.docker.com"
     assert "gvisor.dev (silent)" in said[1]
-    assert "hotspot" in said[2] and "mirror engine fetch" in said[2]
-    assert netcheck.engine_advice(found[1:2]) == []
+    # The way that needs least comes first: the root this computer already trusts.
+    assert said[2] == netcheck.GIVE_ROOT and "company-network --ca-file" in said[2]
+    assert "hotspot" in said[3] and "mirror engine fetch" in said[3]
+    assert netcheck.ways_past(found) == said[2:]
+    assert netcheck.engine_advice(found[1:2]) == [] and netcheck.ways_past(found[1:2]) == []
+    # Blocked outright, with no certificate replaced: a root would not help, so it is not offered.
+    assert netcheck.GIVE_ROOT not in netcheck.ways_past(found[2:])
     # Once the engine has been asked, the report says what it met, not what is likely.
     whole = netcheck.advice([_finding("inspected", detail="signed by Northfield"), *found], "")
     assert not any("is likely to fail" in line for line in whole)

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mirrordimensions.engine import netcheck, pins
+from mirrordimensions.engine import netcheck, outbound, pins
 from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
@@ -114,7 +114,7 @@ def render_config(
     template = files("mirrordimensions.engine.provision").joinpath("lima.yaml").read_text("utf-8")
     script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
     # Lima expands Go templates in provisioning scripts; {{.User}} is the guest user.
-    script = script.replace("__ENGINE_USER__", "{{.User}}")
+    script = outbound.for_engine(script.replace("__ENGINE_USER__", "{{.User}}"))
     if nested:
         script += "\n" + microvm_script()
     location, digest = pins.GUEST_IMAGES[guest_arch]
@@ -382,18 +382,31 @@ class LimaEngine:
             done = self._limactl(
                 "start", self.instance, "--tty=false", "--timeout=15m", timeout=1200
             )
-            if done.returncode != 0:
+            if done.returncode != 0 and not self._is_up():
                 raise self._provision_error(_tail(done))
+            # The VM is up but the provisioning saved when it was created failed again.
+            # This version's is applied next: it may succeed where that one could not (a
+            # company root set since).
         self._restrict_socket()
         self._reprovision_if_changed(on_step)
         return self.status()
+
+    def _is_up(self) -> bool:
+        """The VM runs and answers, whatever its provisioning did."""
+        inst = self._instance()
+        if inst is None or inst.get("status") != "Running":
+            return False
+        try:
+            return self.shell("true", timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     def provision_script(self) -> str:
         script = (
             files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
         )
         user = self.shell("id", "-un").stdout.strip()
-        script = script.replace("__ENGINE_USER__", user)
+        script = outbound.for_engine(script.replace("__ENGINE_USER__", user))
         if self.microvm or self.has_microvm():
             script += "\n" + microvm_script()
         return script
@@ -502,6 +515,7 @@ class LimaEngine:
             stage = ""
         findings = netcheck.from_engine(self.python) if stage in STAGES else []
         advice = netcheck.engine_advice(findings)
+        ways = netcheck.ways_past(findings)
         if not advice:
             return MirrorError(
                 "The engine did not finish setting itself up."
@@ -514,8 +528,8 @@ class LimaEngine:
             )
         return MirrorError(
             f"The engine could not download {STAGES[stage]}.",
-            "\n".join(advice[:-2]),
-            "Either of these gets past it:\n  - " + "\n  - ".join(advice[-2:]),
+            "\n".join(advice[: len(advice) - len(ways)]),
+            "Any of these gets past it:\n  - " + "\n  - ".join(ways),
         )
 
     def update(self) -> UpdateOutcome:

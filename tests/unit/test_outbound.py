@@ -8,8 +8,10 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+import shutil
 import subprocess
 import sys
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +25,8 @@ from typer.testing import CliRunner
 from mirrordimensions.cli.app import app
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.config.result import Platform
-from mirrordimensions.engine import netcheck, outbound
+from mirrordimensions.engine import lima, netcheck, outbound, wsl
+from mirrordimensions.engine.base import Resources
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos import trust
 from mirrordimensions.network import sandbox
@@ -439,3 +442,126 @@ def test_a_root_in_the_linux_bundle_is_trusted() -> None:
     body = base64.encodebytes(first).decode()
     pem = f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n"
     assert trust.system_trusts(pem) is True
+
+
+# -- the engine's own trust store (decision 0032, as amended) ---------------------------
+
+
+def test_the_engine_s_provisioning_carries_the_root_and_no_sign_in(
+    tmp_path: Path, no_company_network: Path
+) -> None:
+    script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
+    assert script.count(outbound.ROOT_SLOT) == 1
+    # Before any download, so the first one already finds the root.
+    assert script.index(outbound.ROOT_SLOT) < script.index("apt-get update")
+    company = _company(tmp_path)
+    assert company.root is not None
+    filled = outbound.for_engine(script, company)
+    held = base64.b64encode(company.root.pem.encode()).decode()
+    assert f'COMPANY_ROOT_B64="{held}"' in filled and outbound.ROOT_SLOT not in filled
+    # The proxy and its sign-in stay with the gateway.
+    assert "proxy.northfield.internal" not in filled and "PROXY" not in filled
+    assert 'COMPANY_ROOT_B64=""' in outbound.for_engine(script, outbound.Outbound())
+    # With none set on this computer, the engine is told there is none: one set before goes.
+    assert 'COMPANY_ROOT_B64=""' in outbound.for_engine(script)
+    outbound.save(company)
+    assert held in outbound.for_engine(script)
+    assert held in lima.render_config(Resources(cpus=2, memory_gb=4, disk_gb=20), "aarch64", "vz")
+    assert held in wsl.provision_script()
+
+
+def test_the_root_goes_into_the_engine_s_trust_store_and_out_again(tmp_path: Path) -> None:
+    # The part of the script that handles the root, run here against a folder.
+    script = files("mirrordimensions.engine.provision").joinpath("provision.sh").read_text("utf-8")
+    start = script.index("COMPANY_ROOT_B64=")
+    part = script[start : script.index("if [ ! -f", start)]
+    if shutil.which("bash") is None or sys.platform == "win32":
+        pytest.skip("needs bash")
+    company = _company(tmp_path)
+    assert company.root is not None
+    store = tmp_path / "store" / "company-root.crt"
+    calls = tmp_path / "calls"
+
+    def run(setting: outbound.Outbound) -> str:
+        body = outbound.for_engine(part, setting).replace(
+            "/usr/local/share/ca-certificates/company-root.crt", str(store)
+        )
+        prelude = f'set -eu\nupdate-ca-certificates() {{ echo run >> "{calls}"; }}\n'
+        done = subprocess.run(
+            ["bash", "-c", prelude + body + '\necho "changed=$ROOT_CHANGED"'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    assert run(outbound.Outbound()) == "changed=no" and not store.exists()
+    assert run(company) == "changed=yes"
+    assert trust.certificates_in(store.read_text()) == trust.certificates_in(company.root.pem)
+    # Unchanged the next time: the trust store is not rebuilt, and Docker is not restarted.
+    assert run(company) == "changed=no"
+    assert run(outbound.Outbound()) == "changed=yes" and not store.exists()
+    assert calls.read_text().count("run") == 2
+
+
+def test_a_root_that_does_not_match_is_said_to_be_the_wrong_one(tmp_path: Path) -> None:
+    refused = netcheck.Finding(
+        host="download.docker.com",
+        what="Docker",
+        where="the engine",
+        outcome="inspected",
+        detail="signed by Another Authority",
+        trusted=False,
+        seen_from="the engine",
+    )
+    assert netcheck.ways_past([refused])[0] == netcheck.GIVE_ROOT
+    outbound.save(_company(tmp_path))
+    ways = netcheck.ways_past([refused])
+    assert "CN=Northfield Network Security" in ways[0] and "not signed by it" in ways[0]
+    assert netcheck.GIVE_ROOT not in ways and len(ways) == 3
+
+
+class _Recovering(lima.LimaEngine):
+    """An engine whose saved provisioning fails at boot, as on a network it could not pass."""
+
+    def __init__(self, root: Path, answers: bool) -> None:
+        super().__init__(root)
+        self.answers, self.status_now, self.applied = answers, "Stopped", 0
+
+    def _instance(self) -> dict[str, Any] | None:
+        return {"name": self.instance, "status": self.status_now}
+
+    def _limactl(self, *args: str, timeout: float | None = None) -> Any:
+        if args[0] == "start":
+            self.status_now = "Running"
+            return subprocess.CompletedProcess(args, 1, "", "did not receive the running status")
+        return subprocess.CompletedProcess(args, 0 if self.answers else 255, "", "")
+
+    def shell(self, *command: str, timeout: float = 120) -> Any:
+        return self._limactl("shell", *command)
+
+    def python(self, script: str, args: list[str], timeout: float = 180) -> str:
+        return ""
+
+    def _restrict_socket(self) -> None:
+        return None
+
+    def _reprovision_if_changed(self, on_step: Any = None) -> None:
+        self.applied += 1
+
+    def status(self) -> Any:
+        return "status"
+
+
+def test_a_start_whose_saved_provisioning_fails_still_applies_this_version_s(
+    tmp_path: Path,
+) -> None:
+    # Setup stopped on a company network; the root was set; setup is run again. The VM
+    # boots, its saved provisioning fails as before, and this version's is applied next.
+    engine = _Recovering(tmp_path, answers=True)
+    assert engine.start() == "status" and engine.applied == 1
+    # A VM that does not answer at all is still an error.
+    dead = _Recovering(tmp_path, answers=False)
+    with pytest.raises(MirrorError):
+        dead.start()
+    assert dead.applied == 0
