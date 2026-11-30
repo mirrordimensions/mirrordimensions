@@ -100,6 +100,23 @@ def test_dco(tmp_path: Path) -> None:
     assert len(problems) == 2
     assert any("no 'Signed-off-by:'" in p for p in problems)
     assert any("but the author is dana@" in p for p in problems)
+    # A dependency bot's commits can be exempted by author; everyone else's still count.
+    bot = "49699333+dependabot[bot]@users.noreply.github.com"
+    git(
+        "-c",
+        "user.name=dependabot[bot]",
+        "-c",
+        f"user.email={bot}",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "bump",
+    )
+    assert len(mod.check_range(base, "HEAD", cwd=tmp_path)) == 3
+    exempted = mod.check_range(base, "HEAD", cwd=tmp_path, exempt=frozenset({bot}))
+    assert len(exempted) == 2 and not any("dependabot" in p for p in exempted)
+    assert mod.main(["--exempt-author", bot]) == 2  # still needs a range
 
 
 def test_spdx_header_check() -> None:
