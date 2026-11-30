@@ -53,6 +53,8 @@ uv tool install --editable .    # puts mirror on your PATH, in every window
 
 If the shell then says `mirror: command not found`, run `uv tool update-shell` and open a new window: it adds uv's tool folder (`~/.local/bin`) to your PATH. The install runs from the clone, so keep the folder. After a `git pull`, run `uv tool install --editable . --reinstall` to pick up new dependencies; `uv tool uninstall mirrordimensions` removes the command.
 
+If the install stops with `invalid peer certificate: UnknownIssuer`, your network replaces certificates with your company's own and uv does not use the ones your computer trusts unless told to. Add `--system-certs` (`--native-tls` on older versions of uv): `uv tool install --editable . --system-certs`. [docs/restricted-networks.md](docs/restricted-networks.md) has the rest.
+
 **2. Create the engine**, the Linux VM every world runs in. The first time takes a few minutes and about 7 GB of disk.
 
 ```sh

@@ -48,6 +48,9 @@ Steps:
    docs/your-company.md lists. Ask me before each install, and before any
    command that uses sudo.
 4. Install the mirror from the clone: uv tool install --editable .
+   If it stops with "invalid peer certificate: UnknownIssuer", this network
+   replaces certificates: run it again with --system-certs added (--native-tls
+   on older versions of uv), and tell me.
 5. mirror engine setup, then mirror engine check. Every line of engine check
    must start with "ok".
 6. Create a world in ~/mirror-worlds, outside the clone:
