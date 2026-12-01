@@ -30,6 +30,7 @@ from mirrordimensions.network.certs import ensure_leaves
 from mirrordimensions.network.egress_check import Check, DoctorReport, run_doctor
 from mirrordimensions.network.events import Collector
 from mirrordimensions.project import Project
+from mirrordimensions.service.engine_use import engine_in_use
 from mirrordimensions.twins.base import get_twin
 from mirrordimensions.twins.relay import Relay
 from mirrordimensions.world import publictext
@@ -211,7 +212,11 @@ def up(project: Project, on_step: StepFn = None) -> list[str]:
     manifest = _manifest(project)
     plan = world_plan(project, manifest)
     docker, *_ = _docker()
-    with ProjectLock(project.state_dir, "up"), keep_awake("Starting the sandbox"):
+    with (
+        ProjectLock(project.state_dir, "up"),
+        engine_in_use(project, "up"),
+        keep_awake("Starting the sandbox"),
+    ):
         leaves = ensure_leaves(
             project.state_dir / "ca", project.state_dir / "certs", plan.tls_names, plan.seed
         )
@@ -235,7 +240,7 @@ def up(project: Project, on_step: StepFn = None) -> list[str]:
 def down(project: Project, purge: bool = False) -> None:
     plan = world_plan(project)
     docker, *_ = _docker()
-    with ProjectLock(project.state_dir, "down"):
+    with ProjectLock(project.state_dir, "down"), engine_in_use(project, "down"):
         sandbox.down(docker, plan, purge=purge)
         get_engine().set_egress_allow([])  # with the world down, nothing may leave
 

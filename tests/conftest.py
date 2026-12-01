@@ -26,3 +26,14 @@ def no_company_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     file = tmp_path / "config" / outbound.FILE
     monkeypatch.setattr(outbound, "path", lambda: file)
     return file
+
+
+@pytest.fixture(autouse=True)
+def own_engine_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Tests never take this computer's own engine lock: a world being built here while the
+    tests run is not in their way, nor they in its."""
+    from mirrordimensions.service import engine_use
+
+    folder = tmp_path / "engine-use"
+    monkeypatch.setattr(engine_use, "lock_dir", lambda: folder)
+    return folder

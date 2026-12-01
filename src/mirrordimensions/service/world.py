@@ -22,6 +22,7 @@ from mirrordimensions.network import sandbox
 from mirrordimensions.network.certs import ensure_leaves
 from mirrordimensions.project import Project
 from mirrordimensions.service import seed as seed_svc
+from mirrordimensions.service.engine_use import engine_in_use
 from mirrordimensions.service.sandbox import _docker, _manifest, app_secrets  # pyright: ignore[reportPrivateUsage]
 from mirrordimensions.service.sandbox import world_plan as project_plan
 from mirrordimensions.snapshot import volumes as snap
@@ -266,7 +267,11 @@ class _Run:
 
 
 def build(project: Project, force: bool = False, on_step: StepFn = None) -> BuildResult:
-    with ProjectLock(project.state_dir, "build"), keep_awake("Building the world"):
+    with (
+        ProjectLock(project.state_dir, "build"),
+        engine_in_use(project, "build"),
+        keep_awake("Building the world"),
+    ):
         run = _Run(project, force, on_step)
         for stage in run.stages():
             stage()
@@ -283,7 +288,11 @@ def reset(project: Project, name: str = "base", on_step: StepFn = None) -> Reset
     docker, *_ = _docker()
     secrets = app_secrets(project, manifest)
     dump_path = project.state_dir / "snapshots" / f"{name}.dump.json"
-    with ProjectLock(project.state_dir, "reset"), keep_awake("Resetting the world"):
+    with (
+        ProjectLock(project.state_dir, "reset"),
+        engine_in_use(project, "reset"),
+        keep_awake("Resetting the world"),
+    ):
         containers, _ = _containers_and_volumes(plan, secrets)
         started = time.time()
         snap.restore(docker, name, project.state_dir / "snapshots" / "index.json", containers)
@@ -332,7 +341,7 @@ def save_snapshot(project: Project, name: str) -> snap.SnapshotInfo:
     plan = project_plan(project, manifest)
     docker, *_ = _docker()
     secrets = app_secrets(project, manifest)
-    with ProjectLock(project.state_dir, "snapshot"):
+    with ProjectLock(project.state_dir, "snapshot"), engine_in_use(project, "snapshot"):
         before = _dumps(docker, plan, secrets)
         containers, vols = _containers_and_volumes(plan, secrets)
         info = snap.save(
@@ -415,7 +424,11 @@ def create_world(
                 + ". Run: mirror doctor",
             )
 
-    with ProjectLock(project.state_dir, "build"), keep_awake("Creating the world"):
+    with (
+        ProjectLock(project.state_dir, "build"),
+        engine_in_use(project, "build"),
+        keep_awake("Creating the world"),
+    ):
         # From stage 2 the systems start over: setting up a system that is already seeded
         # leaves traces (Mattermost writes audit entries) that seeding would have removed.
         run = _Run(project, force=start <= 2 and bool(record), on_step=None)
