@@ -203,11 +203,16 @@ def _issuer(der: bytes | None) -> str:
     if not der:
         return "an unnamed issuer"
     name = x509.load_der_x509_certificate(der).issuer
-    for oid in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME):
-        found = name.get_attributes_for_oid(oid)
-        if found:
-            return str(found[0].value)
-    return name.rfc4514_string() or "an unnamed issuer"
+    said = [
+        str(found[0].value)
+        for oid in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME)
+        if (found := name.get_attributes_for_oid(oid))
+    ]
+    if len(said) == 2 and said[0] != said[1]:
+        # The organization says whose it is; the certificate's own name is what a person
+        # finds in their trust store.
+        return f"{said[0]} (certificate: {said[1]})"
+    return said[0] if said else name.rfc4514_string() or "an unnamed issuer"
 
 
 Dial = Callable[[str, int, float], socket.socket]
@@ -422,8 +427,8 @@ def engine_advice(findings: list[Finding]) -> list[str]:
 
 GIVE_ROOT = (
     "Give the engine your company's root certificate, the one this computer already trusts: "
-    "mirror engine company-network --ca-file <root.pem>, then mirror engine setup again. "
-    "docs/restricted-networks.md shows how to export it."
+    "mirror engine company-network --detect, then mirror engine setup again. It finds the "
+    "root in this computer's trust store and asks before using it."
 )
 
 
@@ -440,8 +445,8 @@ def ways_past(findings: list[Finding]) -> list[str]:
         else:
             ways.append(
                 f"The engine was given the root you set ({root.subject}), and what it met is "
-                "not signed by it. Run mirror engine network to see who signs here, and set "
-                "that root: mirror engine company-network --ca-file <root.pem>."
+                "not signed by it. Find the one this network uses: mirror engine "
+                "company-network --detect."
             )
     ways.append(OPEN_NETWORK)
     ways.append(
@@ -505,7 +510,7 @@ def advice(findings: list[Finding], script: str) -> list[str]:
             f"The engine installs {' and '.join(held_up)} itself and does not have your "
             "company's certificate, so that step of mirror engine setup stops on this "
             "network. Give it the certificate this computer already trusts: mirror engine "
-            "company-network --ca-file <root.pem>, then mirror engine setup. The other ways: "
+            "company-network --detect, then mirror engine setup. The other ways: "
             "run setup once on a network without these limits, or import an engine exported "
             "on another Mac (mirror engine import). See docs/restricted-networks.md."
         )
@@ -532,7 +537,7 @@ def advice(findings: list[Finding], script: str) -> list[str]:
     elif inspected and all(f.trusted for f in inspected) and not held_up:
         said.append(
             "For model calls from a world on this network, set your company's root: mirror "
-            "engine company-network --ca-file <root.pem>."
+            "engine company-network --detect."
         )
     if not said:
         said.append(
