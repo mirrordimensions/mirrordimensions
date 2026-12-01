@@ -2353,21 +2353,48 @@ def engine_company_network(
         str | None,
         typer.Option("--proxy", help="Your company's proxy, as host:port."),
     ] = None,
+    detect: Annotated[
+        bool,
+        typer.Option(
+            "--detect",
+            help="Find your company's root in this computer's trust store, from how this network signs.",
+        ),
+    ] = False,
     off: Annotated[
         bool, typer.Option("--off", help="Go back to calling the model directly.")
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
 ) -> None:
-    """Let model calls pass a company network: trust its root certificate, leave through its proxy. With no option, show the setting."""
-    from mirrordimensions.engine import outbound
+    """Let setup and model calls pass a company network: trust its root certificate, leave through its proxy. With no option, show the setting."""
+    import tempfile
+
+    from mirrordimensions.engine import findroot, outbound
 
     st = _state(ctx)
-    if off and (ca_file or proxy):
+    if off and (ca_file or proxy or detect):
         raise MirrorError(
-            "--off cannot be combined with --ca-file or --proxy.",
+            "--off cannot be combined with --ca-file, --detect or --proxy.",
             "--off removes the whole setting.",
             "Run one or the other.",
         )
+    if detect and ca_file:
+        raise MirrorError(
+            "--detect cannot be combined with --ca-file.",
+            "One finds the root; the other is told which it is.",
+            "Give one of them.",
+        )
+    found = None
+    if detect:
+        found = findroot.find()
+        st.out.line(f"{findroot.HOST} showed a chain that ends at:")
+        st.out.line(f"  {found.subject}")
+        if not found.added:
+            st.out.ok(
+                "That root came with this computer's operating system: this network is not "
+                "replacing certificates here, so there is nothing to set."
+            )
+            if proxy is None:
+                return
     if off:
         removed = outbound.clear()
         st.out.ok("Removed." if removed else "Nothing was set.")
@@ -2378,13 +2405,13 @@ def engine_company_network(
             )
         return
     setting = outbound.load()
-    if ca_file is None and proxy is None:
+    if ca_file is None and proxy is None and not detect:
         if st.out.json_mode:
             st.out.document(setting.model_dump(exclude={"root": {"pem"}}))
             return
         if not setting.summary:
             st.out.line("Model calls go straight to the provider: no company network is set.")
-            st.out.line(f"To set one: {outbound.COMMAND} --ca-file <root.pem> [--proxy host:port]")
+            st.out.line(f"To set one: {outbound.COMMAND} --detect [--proxy host:port]")
             return
         if setting.root:
             st.out.line(f"Certificate  {setting.root.subject}")
@@ -2398,8 +2425,16 @@ def engine_company_network(
             "To remove: --off"
         )
         return
-    if ca_file is not None:
+    if found is not None and found.added:
+        with tempfile.TemporaryDirectory() as folder:
+            ca_file = Path(folder) / "found-in-the-trust-store.pem"
+            ca_file.write_text(found.pem, encoding="utf-8")
+            root = outbound.read_root(ca_file)
+    elif ca_file is not None:
         root = outbound.read_root(ca_file)
+    else:
+        root = None
+    if root is not None:
         st.out.line("This computer trusts this root certificate:")
         st.out.line(f"  For       {root.subject}")
         st.out.line(f"  SHA-256   {root.fingerprint}")
