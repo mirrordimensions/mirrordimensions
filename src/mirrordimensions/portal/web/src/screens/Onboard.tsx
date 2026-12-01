@@ -9,6 +9,7 @@ import { PortalError, get, send, useApi } from "../api";
 import type {
   AgentDraft,
   Company,
+  McpSetup,
   PreflightCheck,
   RoleDefaults,
   RunHandle,
@@ -17,6 +18,117 @@ import type {
 import { ErrorBox, PageHead, Steps, capitalize } from "../ui";
 
 const STEPS = ["Connect", "Model", "Identity", "Access", "Work", "Check"];
+
+// Values a field might hold, to show its form: pressing one fills the field.
+function Examples({
+  of,
+  values,
+  onPick,
+}: {
+  of: string;
+  values: string[];
+  onPick: (value: string) => void;
+}) {
+  if (!values.length) return null;
+  return (
+    <div
+      className="examples"
+      role="group"
+      aria-label={`Example values (${of})`}
+    >
+      <span className="muted">For example</span>
+      {values.slice(0, 5).map((value) => (
+        <button
+          key={value}
+          type="button"
+          className="chip"
+          onClick={() => onPick(value)}
+        >
+          {value}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// A form the catalog gives with the customer's own names left open
+// (bedrock-runtime.<region>.amazonaws.com), filled in five ways.
+const FILL: Record<string, string[]> = {
+  "<region>": [
+    "us-east-1",
+    "us-west-2",
+    "eu-west-1",
+    "eu-central-1",
+    "ap-southeast-2",
+  ],
+  "<your resource>": [
+    "northfield-ai",
+    "ml-platform-east",
+    "support-llm",
+    "eng-openai-prod",
+    "research-eu",
+  ],
+  "<your workspace>": [
+    "dbc-4f2a91c7-8e3b",
+    "northfield-prod",
+    "ml-platform",
+    "analytics-eu",
+    "adb-7391045528",
+  ],
+  "<account identifier>": [
+    "nfl-prod",
+    "xy12345.us-east-1",
+    "northfield-analytics",
+    "ab98765.eu-west-1",
+    "nfl-dev",
+  ],
+  "<account id>": [
+    "8f14e45fceea167a5a36dedd4bea2543",
+    "c9f0f895fb98ab9159f51fd0297e236d",
+    "45c48cce2e2d7fbdea1afc51c7c6ad26",
+    "d3d9446802a44259755d38e6d163e820",
+    "6512bd43d9caa6e02c990b0a82652dca",
+  ],
+  "<deployment>": [
+    "gpt-4o",
+    "gpt-4o-mini",
+    "gpt-4-1-prod",
+    "o4-mini",
+    "support-chat",
+  ],
+  "<project>": [
+    "northfield-ai",
+    "ml-platform-prod",
+    "support-agents",
+    "eng-sandbox",
+    "research-441207",
+  ],
+  "<location>": [
+    "global",
+    "us-central1",
+    "us-east5",
+    "europe-west4",
+    "asia-northeast1",
+  ],
+};
+const GATEWAY_HOSTS = [
+  "llm.yourcompany.com",
+  "models.yourcompany.com",
+  "ai-gateway.yourcompany.com",
+  "litellm.internal.yourcompany.com",
+  "llm-proxy.stg.yourcompany.com",
+];
+
+export function filled(form: string): string[] {
+  const open = form.match(/<[^>]+>/g) ?? [];
+  if (!open.length) return [];
+  return [0, 1, 2, 3, 4].map((n) =>
+    open.reduce(
+      (text, slot) => text.replace(slot, FILL[slot]?.[n] ?? slot),
+      form,
+    ),
+  );
+}
 type Grants = RoleDefaults["grants"];
 
 export function Onboard() {
@@ -92,6 +204,17 @@ export function Onboard() {
                 placeholder="ops-assistant"
               />
             </label>
+            <Examples
+              of="name"
+              values={[
+                "support-triage",
+                "code-reviewer",
+                "release-helper",
+                "ops-assistant",
+                "docs-writer",
+              ]}
+              onPick={setName}
+            />
             <button type="submit" className="primary" disabled={!name.trim()}>
               Start
             </button>
@@ -225,10 +348,12 @@ function Connect({
   const [accepted, setAccepted] = useState(
     draft.fields.reduced_guarantees === "accepted",
   );
-  const notice = useApi<{ notice: string }>(
+  const notice = useApi<McpSetup>(
     mode === "remote" ? "/onboarding/remote-notice" : null,
   );
   const remote = mode === "remote";
+  // A remote agent comes in through an MCP server: without one there is nothing to go on to.
+  const needsServer = remote && notice.data?.servers.length === 0;
   return (
     <>
       <h2 id="step-title">How does the agent connect?</h2>
@@ -239,19 +364,22 @@ function Connect({
               "hosted",
               "Hosted container",
               "Its own image runs inside the sandbox. Strongest containment, fullest record. Recommended.",
+              "Claude Code, Codex CLI, Gemini CLI, Aider or OpenHands run headless; or your own agent built with LangGraph, CrewAI or an agent SDK.",
             ],
             [
               "browser",
               "Managed browser",
               "The mirror supplies the browser and the agent drives it. For agents that work through web pages.",
+              "An agent built on Browser Use, Stagehand or Playwright, or a computer-use model driving a browser.",
             ],
             [
               "remote",
               "Remote gateway",
-              "The agent stays on its vendor's platform and comes in through an MCP server exposed to it. Reduced protections.",
+              "The agent stays on its vendor's platform and comes in through an MCP server exposed to it. Reduced protections. This is not where a model gateway goes: that is step 2.",
+              "An agent in ChatGPT, Claude, Microsoft Copilot Studio, Salesforce Agentforce or Gemini Enterprise that calls your MCP server.",
             ],
           ] as const
-        ).map(([value, title, meta]) => (
+        ).map(([value, title, meta, such]) => (
           <label key={value} className="option">
             <input
               type="radio"
@@ -262,10 +390,42 @@ function Connect({
             <span>
               <b>{title}</b>
               <span className="meta">{meta}</span>
+              <span className="meta such">For example: {such}</span>
             </span>
           </label>
         ))}
       </div>
+      {needsServer && notice.data ? (
+        <section className="card setup" aria-label="Add an MCP server first">
+          <h3>This world needs an MCP server first</h3>
+          <p>
+            A remote agent reaches the world only through an MCP server, and
+            this world has none. The world builds one from the tool list of the
+            MCP server your agent uses today: its tool names, descriptions and
+            input schemas, exported to a file. Nothing is fetched from the real
+            server.
+          </p>
+          <ol className="commands">
+            {notice.data.steps.map((step) => (
+              <li key={step.command}>
+                <code>{step.command}</code>
+                <span className="muted">{step.why}</span>
+              </li>
+            ))}
+          </ol>
+          <p>
+            Run these in a terminal, in this world's folder. Or do the first
+            three here: <Link to="/worlds/import">Import a description</Link>.
+            Then come back to this step. Only tools that map onto the world's
+            systems are served; the rest are listed and left out.{" "}
+            <Link to="/commands#remote">All the steps for a remote agent</Link>
+          </p>
+          <p className="muted">
+            If your agent can run as a container, choose Hosted container: it
+            needs no MCP server.
+          </p>
+        </section>
+      ) : null}
       {remote ? (
         <div className="notice" role="note" aria-label="Reduced protections">
           <p>{notice.data?.notice ?? "…"}</p>
@@ -292,6 +452,17 @@ function Connect({
               placeholder="ops-assistant:1.0"
             />
           </label>
+          <Examples
+            of="container image"
+            values={[
+              "eng-assist:2.1",
+              "triage-bot:1.4",
+              "desk-helper:0.9",
+              "ghcr.io/yourteam/support-agent:1.3",
+              "registry.yourcompany.com/agents/release-helper:4.2",
+            ]}
+            onPick={setImage}
+          />
           <label className="field">
             Build it from a folder on this computer (blank if the image exists)
             <input
@@ -301,6 +472,17 @@ function Connect({
               placeholder="~/agents/ops-assistant"
             />
           </label>
+          <Examples
+            of="build folder"
+            values={[
+              "~/agents/ops-assistant",
+              "~/code/support-agent",
+              "~/work/agents/code-reviewer",
+              "/opt/agents/release-helper",
+              "~/mirrordimensions/examples/agents/coding-agent",
+            ]}
+            onPick={setBuild}
+          />
         </>
       )}
       {mode === "browser" && (
@@ -321,7 +503,7 @@ function Connect({
                 },
           )
         }
-        disabled={remote ? !accepted : !image.trim()}
+        disabled={remote ? !accepted || needsServer : !image.trim()}
       />
     </>
   );
@@ -464,29 +646,47 @@ function Model({
               ))}
             </select>
           </label>
-          <label className="field">
-            {chosen && !chosen.host
-              ? "Your gateway's host name"
-              : "Model host (blank for the provider's own)"}
-            <input
-              type="text"
-              value={host}
-              onChange={(e) => setHost(e.target.value)}
-              placeholder={
-                chosen?.host || chosen?.host_form || "models.yourcompany.com"
-              }
-            />
-          </label>
-          {chosen?.path_form && (
+          <div className="field-col">
             <label className="field">
-              The API's path, with your own names
+              {chosen && !chosen.host
+                ? "Your gateway's host name"
+                : "Model host (blank for the provider's own)"}
               <input
                 type="text"
-                value={basePath}
-                onChange={(e) => setBasePath(e.target.value)}
-                placeholder={chosen.path_form}
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder={
+                  chosen?.host || chosen?.host_form || "models.yourcompany.com"
+                }
               />
             </label>
+            {chosen && !chosen.host && (
+              <Examples
+                of="host name"
+                values={
+                  chosen.host_form ? filled(chosen.host_form) : GATEWAY_HOSTS
+                }
+                onPick={setHost}
+              />
+            )}
+          </div>
+          {chosen?.path_form && (
+            <div className="field-col">
+              <label className="field">
+                The API's path, with your own names
+                <input
+                  type="text"
+                  value={basePath}
+                  onChange={(e) => setBasePath(e.target.value)}
+                  placeholder={chosen.path_form}
+                />
+              </label>
+              <Examples
+                of="path"
+                values={filled(chosen.path_form)}
+                onPick={setBasePath}
+              />
+            </div>
           )}
         </div>
       )}
@@ -500,24 +700,50 @@ function Model({
       )}
       {where === "self-hosted" && (
         <div className="field-row">
-          <label className="field">
-            Hostname the agent uses
-            <input
-              type="text"
-              value={host}
-              onChange={(e) => setHost(e.target.value)}
-              placeholder="llm.internal.example"
+          <div className="field-col">
+            <label className="field">
+              Hostname the agent uses
+              <input
+                type="text"
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder="llm.internal.example"
+              />
+            </label>
+            <Examples
+              of="hostname the agent uses"
+              values={[
+                "llm.internal.yourcompany.com",
+                "vllm.ml.yourcompany.com",
+                "ollama.dev.yourcompany.com",
+                "inference.platform.yourcompany.com",
+                "models.lab.yourcompany.com",
+              ]}
+              onPick={setHost}
             />
-          </label>
-          <label className="field">
-            Address and port to forward to
-            <input
-              type="text"
-              value={upstream}
-              onChange={(e) => setUpstream(e.target.value)}
-              placeholder="10.0.0.5:8000"
+          </div>
+          <div className="field-col">
+            <label className="field">
+              Address and port to forward to
+              <input
+                type="text"
+                value={upstream}
+                onChange={(e) => setUpstream(e.target.value)}
+                placeholder="10.0.0.5:8000"
+              />
+            </label>
+            <Examples
+              of="address and port"
+              values={[
+                "10.0.0.5:8000",
+                "10.20.4.17:8080",
+                "192.168.1.40:11434",
+                "172.16.8.3:8000",
+                "10.1.2.3:443",
+              ]}
+              onPick={setUpstream}
             />
-          </label>
+          </div>
         </div>
       )}
       {where !== "none" && (
@@ -534,6 +760,20 @@ function Model({
               }
             />
           </label>
+          <Examples
+            of="credential variable"
+            values={[
+              ...new Set([
+                ...(where === "cloud" && chosen ? [chosen.key_env] : []),
+                "ANTHROPIC_API_KEY",
+                "OPENAI_API_KEY",
+                "LITELLM_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "AZURE_OPENAI_API_KEY",
+              ]),
+            ]}
+            onPick={setEnv}
+          />
           <label className="field">
             Tools that run on the provider's servers
             <select value={tools} onChange={(e) => setTools(e.target.value)}>
@@ -863,15 +1103,28 @@ function Work({
         </label>
       </fieldset>
       {how === "command" && (
-        <label className="field">
-          Command to run
-          <input
-            type="text"
-            value={command}
-            onChange={(e) => setCommand(e.target.value)}
-            placeholder="python /opt/agent/run.py"
+        <>
+          <label className="field">
+            Command to run
+            <input
+              type="text"
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              placeholder="python /opt/agent/run.py"
+            />
+          </label>
+          <Examples
+            of="command"
+            values={[
+              "/opt/assist/work.sh",
+              "python /opt/agent/run.py",
+              "node /app/dist/agent.js",
+              "python -m support_agent.main",
+              "/usr/local/bin/agent --once",
+            ]}
+            onPick={setCommand}
           />
-        </label>
+        </>
       )}
       <Next
         label="Check and finish"

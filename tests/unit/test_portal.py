@@ -367,3 +367,15 @@ def test_the_model_step_offers_the_catalog_and_writes_a_route_from_it(
     step = {"step": 2, "model": {"where": "cloud", "service": "litellm"}}
     refused = client.patch("/api/v1/agents/drafts/ops-agent", headers=WRITE, json=step)
     assert refused.status_code >= 400 and "--host" in refused.text
+
+
+def test_the_portal_lists_the_commands_and_the_way_to_an_mcp_server(client: TestClient) -> None:
+    told = client.get("/api/v1/commands", headers=AUTH).json()
+    assert {j["id"] for j in told["jobs"]} >= {"computer", "company-network", "remote", "run"}
+    assert any(c["name"] == "world import" for c in told["commands"])
+    # A remote agent needs an MCP server: the portal says whether the world has one, and
+    # the steps to add one.
+    setup = client.get("/api/v1/onboarding/remote-notice", headers=AUTH).json()
+    assert setup["notice"] and isinstance(setup["servers"], list)
+    assert setup["steps"][0]["command"].startswith("mirror world import ")
+    assert client.get("/api/v1/commands").status_code == 401

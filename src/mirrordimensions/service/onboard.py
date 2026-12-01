@@ -149,6 +149,14 @@ def update_draft(project: Project, name: str, step: int, fields: dict[str, Any])
     return AgentDraft(name=name, step=reached, fields=data, path=str(_path(project, name)))
 
 
+def mcp_servers(project: Project) -> list[str]:
+    """The world's MCP servers: what a remote agent can come in through."""
+    try:
+        return [a.id for a in _manifest(project).apps if a.kind == "mcp-server"]
+    except MirrorError:
+        return []
+
+
 def _check_step(project: Project, step: int, data: dict[str, Any]) -> dict[str, Any]:
     """The step's fields, checked against the world."""
     name = STEPS[step - 1]
@@ -165,7 +173,9 @@ def _check_step(project: Project, step: int, data: dict[str, Any]) -> dict[str, 
                 raise MirrorError(
                     "This world has no MCP server for a remote agent to come in through.",
                     "A remote agent reaches the world only through an exposed MCP server.",
-                    "Add one (kind: mcp-server) to mirror.yaml, or choose hosted or browser.",
+                    "Add one from the tool list of the MCP server the agent uses: mirror world "
+                    "import <tools.json>, then mirror world import apply and mirror world "
+                    "create. Or choose hosted or browser.",
                 )
             # No image: it runs on its vendor's platform.
             return {

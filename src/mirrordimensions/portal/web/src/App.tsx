@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useApi } from "./api";
 import { Agents } from "./screens/Agents";
+import { Commands } from "./screens/Commands";
 import { CompanyScreen } from "./screens/Company";
 import { Environment } from "./screens/Environment";
 import { HealthScreen } from "./screens/Health";
@@ -25,6 +26,7 @@ export const SECTIONS: [string, string][] = [
   ["/scenarios", "Scenarios"],
   ["/runs", "Runs"],
   ["/health", "Health"],
+  ["/commands", "Commands"],
 ];
 
 function Title() {
@@ -84,6 +86,7 @@ export function App() {
           <Route path="/runs/:runId" element={<RunDetail />} />
           <Route path="/runs/:runId/live" element={<Live />} />
           <Route path="/health" element={<HealthScreen />} />
+          <Route path="/commands" element={<Commands />} />
           <Route path="*" element={<Navigate to="/environment" replace />} />
         </Routes>
       </main>

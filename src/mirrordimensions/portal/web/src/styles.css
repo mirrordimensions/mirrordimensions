@@ -256,3 +256,33 @@ ol.feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* Commands: jobs as short lists of commands, then the whole reference. */
+ol.commands { margin: 8px 0; padding: 0 0 0 22px; display: flex; flex-direction: column; gap: 8px; }
+ol.commands li code { display: block; background: var(--term); color: var(--term-text); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; user-select: all; }
+ol.commands li .muted { display: block; margin-top: 2px; font-size: 13px; }
+.card.setup { border-color: var(--warn-border); margin: 12px 0; }
+.jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; margin-bottom: 8px; }
+.card.job { scroll-margin-top: 16px; }
+.card.job:target { border-color: var(--accent); }
+.reference { margin-bottom: 16px; }
+.reference ul { list-style: none; margin: 0; padding: 0; }
+.reference li { border-top: 1px solid var(--border); padding: 0 20px; }
+.reference li:first-child { border-top: 0; }
+.reference summary { cursor: pointer; padding: 10px 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.reference summary code { font-weight: 600; overflow-wrap: anywhere; }
+.reference details[open] { padding-bottom: 12px; }
+dl.flags { margin: 8px 0 0; display: grid; grid-template-columns: minmax(140px, max-content) 1fr; gap: 6px 16px; }
+dl.flags > div { display: contents; }
+dl.flags dt code { overflow-wrap: anywhere; }
+dl.flags dd { margin: 0; color: var(--text-2); }
+@media (max-width: 640px) { dl.flags { grid-template-columns: 1fr; } .jobs { grid-template-columns: 1fr; } }
+
+/* Example values under a field: pressing one fills it. */
+.examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -8px 0 14px; font-size: 13px; }
+.examples .chip { min-height: 28px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2); font: 12px/18px var(--mono); overflow-wrap: anywhere; text-align: left; cursor: pointer; }
+.examples .chip:hover { border-color: var(--accent); color: var(--accent-text); }
+.field-row .field-col { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; }
+.field-row .field-col .field { flex: 0 0 auto; }
+.option .meta.such { margin-top: 6px; font-style: italic; }
+.field-col .examples { margin-top: 6px; }

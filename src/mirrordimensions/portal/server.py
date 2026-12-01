@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from mirrordimensions.errors import LockHeldError, MirrorError
 from mirrordimensions.hostos.files import write_text
+from mirrordimensions.portal import guide
 from mirrordimensions.project import MANIFEST, Project
 from mirrordimensions.seed.content import SeedReview
 from mirrordimensions.service import agents as agents_svc
@@ -581,8 +582,14 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         ]
 
     @app.get(f"{api}/onboarding/remote-notice")
-    def get_remote_notice() -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
-        return {"notice": onboard_svc.REMOTE_NOTICE}
+    def get_remote_notice() -> guide.McpSetup:  # pyright: ignore[reportUnusedFunction]
+        # With the notice: the MCP servers a remote agent could come in through, and the
+        # steps to add one where the world has none.
+        return guide.mcp_setup(onboard_svc.REMOTE_NOTICE, onboard_svc.mcp_servers(holder.project))
+
+    @app.get(f"{api}/commands")
+    def get_commands() -> guide.Guide:  # pyright: ignore[reportUnusedFunction]
+        return guide.guide()
 
     @app.post(f"{api}/agents/{{name}}/check")
     def post_agent_check(name: str) -> list[agents_svc.PreflightCheck]:  # pyright: ignore[reportUnusedFunction]
