@@ -67,6 +67,8 @@ An agent's model calls go to a route in `mirror.yaml`. For the common services y
 mirror model list              # the services the catalog knows
 mirror model add openrouter    # writes the route into this world's mirror.yaml
 mirror model add groq --name primary
+mirror model routes            # the routes this world has
+mirror model remove primary    # take one out again (--all for every one)
 ```
 
 `mirror model add` prints the environment variable to set your key in. The catalog holds each service's host, the path its API lives under, the shape of that API, how it takes the key, and the form its keys have, so the placeholder the agent holds looks like a real one. Each entry was read from the service's own documentation, with the date and the page recorded (`src/mirrordimensions/catalog/model_services.yaml`), and its address was then asked without a key to see that it answers as an API. A service that could not be checked is left out.

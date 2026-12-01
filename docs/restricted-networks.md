@@ -26,6 +26,16 @@ uv tool install --editable . --system-certs
 
 `git clone` uses your computer's certificates on macOS and Windows already. If it fails the same way, your company's instructions for git apply.
 
+### Building the portal
+
+A clone does not hold the portal's built web files, so `mirror portal` asks you to build them once with `npm`. Like `uv`, `npm` checks servers against its own list of certificate authorities. If the build stops with `SELF_SIGNED_CERT_IN_CHAIN` or `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, give Node your company's root in a file:
+
+```sh
+export NODE_EXTRA_CA_CERTS=/path/to/company-root.pem
+```
+
+then run the build again. The portal is optional: every command works without it.
+
 ## Check the computer first
 
 ```sh

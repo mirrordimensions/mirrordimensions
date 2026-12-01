@@ -597,7 +597,8 @@ def world_new(
         st.out.line(f"  {line}")
     for note in shown["notes"]:
         st.out.note(note)
-    st.out.next_step("Next: mirror world create")
+    # The world has a folder of its own, and the commands that follow are run from it.
+    st.out.next_step(f"Next: cd {root}, then mirror world create")
 
 
 def _interactive() -> bool:
@@ -1600,7 +1601,68 @@ def model_add(
     st.out.line(f"Set your key before the world comes up: export {variable}=<your key>")
     if entry.notes:
         st.out.note(entry.notes)
-    st.out.next_step("Next: mirror up (or mirror down first, if the world is running)")
+    st.out.next_step(
+        "Next: mirror up (or mirror down first, if the world is running). "
+        "To undo: mirror model remove " + str(route["name"])
+    )
+
+
+@model_app.command("routes")
+def model_routes(ctx: typer.Context) -> None:
+    """The model routes this world has."""
+    from mirrordimensions.catalog import models as model_services
+    from mirrordimensions.service import onboard
+
+    st = _state(ctx)
+    routes = onboard.model_routes(service.load_project(st.start()))
+    if st.out.json_mode:
+        st.out.document([r.model_dump(exclude_none=True) for r in routes])
+        return
+    if not routes:
+        st.out.line("This world has no model routes.")
+        st.out.next_step("Next: mirror model list, then mirror model add <service>")
+        return
+    for r in routes:
+        known = model_services.by_host(r.host)
+        where = r.host + (r.base_path if r.base_path is not None else "")
+        key = r.credential.from_env if r.credential else "no key"
+        st.out.line(
+            f"{r.name}  {r.provider} API at {where}, key in {key}"
+            + (f"  ({known.name})" if known else "")
+        )
+    st.out.next_step("To remove one: mirror model remove <name>")
+
+
+@model_app.command("remove")
+def model_remove(
+    ctx: typer.Context,
+    name: Annotated[str | None, typer.Argument(help="The route's name.")] = None,
+    every: Annotated[
+        bool, typer.Option("--all", help="Remove every model route this world has.")
+    ] = False,
+) -> None:
+    """Remove a model route from this world's mirror.yaml."""
+    from mirrordimensions.service import onboard
+
+    st = _state(ctx)
+    if (name is None) == (not every):
+        raise MirrorError(
+            "Say which route to remove.",
+            "Give a route's name, or --all for every one, and not both.",
+            "Run: mirror model routes, to see their names.",
+        )
+    gone = onboard.remove_model_route(service.load_project(st.start()), name)
+    if st.out.json_mode:
+        st.out.document({"removed": gone})
+        return
+    if not gone:
+        st.out.ok("This world had no model routes.")
+        return
+    st.out.ok("Removed: " + ", ".join(gone))
+    st.out.line(
+        "A world that is up keeps the route until: mirror down, then mirror up. An agent "
+        "whose file names the route (model: <name>) needs one of that name again."
+    )
 
 
 system_app = typer.Typer(help="Systems: surfaces, settings, data and rules.", no_args_is_help=True)

@@ -27,7 +27,8 @@ class NotAProjectError(MirrorError):
         super().__init__(
             "No project here.",
             f"No mirror.yaml was found in {start} or any folder above it.",
-            "Run: mirror init <dir>, or pass --project <path>.",
+            "Change to a world's folder (cd <folder>) or pass --project <path>. To make a "
+            "new world: mirror world new <name>.",
         )
 
 
