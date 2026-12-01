@@ -234,10 +234,28 @@ class NewAgent(BaseModel):
 class ModelChoice(BaseModel):
     where: str = Field(description="cloud, self-hosted, in-sandbox or none")
     provider: str | None = None
+    service: str | None = Field(None, description="a service from the model catalog")
+    scheme: str | None = None
+    base_path: str | None = None
     host: str | None = None
     upstream: str | None = None
     credential_env: str | None = None
     hosted_tools: str = "block"
+
+
+class ModelService(BaseModel):
+    """A model service the Model step offers (catalog/models.py)."""
+
+    id: str
+    name: str
+    api: str
+    host: str
+    base_path: str
+    scheme: str
+    key_env: str
+    host_form: str = ""
+    path_form: str = ""
+    notes: str = ""
 
 
 class AgentStep(BaseModel):
@@ -529,6 +547,9 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
                     upstream=m.upstream,
                     credential_env=m.credential_env,
                     hosted_tools=m.hosted_tools,
+                    service=m.service,
+                    scheme=m.scheme,
+                    base_path=m.base_path,
                 )
             )
         return onboard_svc.update_draft(holder.project, name, body.step, fields)
@@ -546,6 +567,15 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
             lines=onboard_svc.describe_grants(grants),
             options=_grant_choices(holder.project),
         )
+
+    @app.get(f"{api}/models/services")
+    def get_model_services() -> list[ModelService]:  # pyright: ignore[reportUnusedFunction]
+        from mirrordimensions.catalog import models as model_services
+
+        return [
+            ModelService(**s.model_dump(include=set(ModelService.model_fields)))
+            for s in model_services.services()
+        ]
 
     @app.get(f"{api}/onboarding/remote-notice")
     def get_remote_notice() -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]

@@ -624,6 +624,8 @@ def _model_checks(add: Any, docker: Docker, plan: sandbox.Plan, agent: Agent) ->
     for route in routes:
         base = "/v1" if route.base_path is None else route.base_path
         path = base + ("/messages" if route.provider == "anthropic" else "/chat/completions")
+        if route.provider == "gemini":
+            path = base + "/models/gemini-probe:generateContent"
         probe = docker.run(
             sandbox.IMAGES["probe"],
             [

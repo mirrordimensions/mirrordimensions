@@ -310,6 +310,10 @@ class Edge:
         flow.request.headers = http.Headers(
             [(k.encode(), v.encode()) for k, v in models.credential_headers(mr, sent)]
         )
+        if mr.provider == "gemini" and "key" in flow.request.query:
+            # Gemini's clients may put the key in the address. The agent's is a
+            # placeholder; the real one goes in the header above, and only there.
+            del flow.request.query["key"]
         upstream = urlsplit(route["upstream"])
         flow.request.scheme = upstream.scheme
         flow.request.host = upstream.hostname

@@ -143,3 +143,85 @@ def test_a_gateway_can_want_the_key_sent_another_way_than_the_provider() -> None
     assert m.credential_headers(keyed, sent) == [("accept", "*/*"), ("x-api-key", "sk-real")]
     # Left out, the provider's own way; whatever the agent sent never goes on.
     assert m.credential_headers(ANTHROPIC, sent) == [("accept", "*/*"), ("x-api-key", "sk-real")]
+
+
+GEMINI = m.Route(provider="gemini", credential="AIza-real", base_path="/v1beta")
+
+
+def test_gemini_s_own_api_forwards_only_its_model_methods() -> None:
+    assert m.is_inference(GEMINI, "POST", "/v1beta/models/gemini-2.5-flash:generateContent")
+    assert m.is_inference(
+        GEMINI, "POST", "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+    )
+    assert m.is_inference(GEMINI, "POST", "/v1beta/models/text-embedding-004:embedContent")
+    assert m.is_inference(GEMINI, "POST", "/v1beta/models/gemini-2.5-pro:countTokens")
+    # Listing models, files, caches and anything outside a model's methods are refused.
+    for method, path in (
+        ("GET", "/v1beta/models"),
+        ("GET", "/v1beta/models/gemini-2.5-flash:generateContent"),
+        ("POST", "/v1beta/files"),
+        ("POST", "/v1beta/cachedContents"),
+        ("POST", "/v1beta/models/gemini-2.5-flash:predictLongRunning"),
+        ("POST", "/v1beta/models/a/b:generateContent"),
+        ("POST", "/upload/v1beta/files"),
+    ):
+        assert not m.is_inference(GEMINI, method, path), (method, path)
+    status, _, body = m.not_inference("gemini", "POST", "/v1beta/files")
+    assert status == 404 and json.loads(body)["error"]["status"] == "NOT_FOUND"
+
+
+def test_gemini_s_key_goes_in_its_own_header_and_no_other() -> None:
+    sent = [("x-goog-api-key", "placeholder"), ("Authorization", "Bearer x"), ("accept", "*/*")]
+    assert m.credential_headers(GEMINI, sent) == [
+        ("accept", "*/*"),
+        ("x-goog-api-key", "AIza-real"),
+    ]
+
+
+def test_gemini_s_tools_that_run_on_google_s_side_are_found() -> None:
+    body = json.dumps(
+        {
+            "contents": [{"parts": [{"text": "hello"}]}],
+            "tools": [
+                {"googleSearch": {}},
+                {"url_context": {}},
+                {"functionDeclarations": [{"name": "open_ticket"}]},
+                {"codeExecution": {}},
+            ],
+        }
+    ).encode()
+    assert m.hosted_tools_in("gemini", body) == ["googleSearch", "url_context", "codeExecution"]
+    own = json.dumps({"tools": [{"functionDeclarations": [{"name": "open_ticket"}]}]}).encode()
+    assert m.hosted_tools_in("gemini", own) == []
+    status, _, refused = m.refuse_hosted("gemini", ["googleSearch"])
+    assert status == 400 and json.loads(refused)["error"]["status"] == "INVALID_ARGUMENT"
+
+
+def test_gemini_s_usage_and_text_are_read_whole_and_streamed() -> None:
+    whole = json.dumps(
+        {
+            "candidates": [{"content": {"parts": [{"text": "The token is rotated."}]}}],
+            "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 5},
+            "modelVersion": "gemini-2.5-flash",
+        }
+    ).encode()
+    assert m.usage("gemini", whole, False) == {
+        "model": "gemini-2.5-flash",
+        "input_tokens": 12,
+        "output_tokens": 5,
+    }
+    assert m.answer_text(whole, False) == "The token is rotated."
+    chunks = [
+        {"candidates": [{"content": {"parts": [{"text": "The token "}]}}]},
+        {
+            "candidates": [{"content": {"parts": [{"text": "is rotated."}]}}],
+            "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 5},
+        },
+    ]
+    sse = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks).encode()
+    assert m.answer_text(sse, True) == "The token is rotated."
+    assert m.usage("gemini", sse, True)["output_tokens"] == 5
+    # Without server-sent events, Gemini streams one array of chunks.
+    array = json.dumps(chunks).encode()
+    assert "is rotated." in m.answer_text(array, False)
+    assert m.usage("gemini", array, False)["input_tokens"] == 12

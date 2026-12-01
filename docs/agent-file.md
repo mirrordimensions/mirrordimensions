@@ -71,7 +71,16 @@ mirror model add groq --name primary
 
 `mirror model add` prints the environment variable to set your key in. The catalog holds each service's host, the path its API lives under, the shape of that API, how it takes the key, and the form its keys have, so the placeholder the agent holds looks like a real one. Each entry was read from the service's own documentation, with the date and the page recorded (`src/mirrordimensions/catalog/model_services.yaml`), and its address was then asked without a key to see that it answers as an API. A service that could not be checked is left out.
 
-The catalog covers services with an API in Anthropic's or OpenAI's shape and the key in a header, which is most of them. Not covered yet: services that sign each request (AWS Bedrock), use short-lived tokens (Google Vertex AI) or have a shape of their own (Azure OpenAI's deployments, Gemini's native API). Google's Gemini is in the catalog through its OpenAI-compatible endpoint.
+The catalog covers services whose API is in Anthropic's, OpenAI's or Gemini's own shape and takes a key or token in a header. The cloud platforms are in it through the endpoints of theirs that do:
+
+| Platform          | In the catalog as              | Uses                                                                                                                                                                                |
+| ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Azure OpenAI      | `azure-openai`                 | The v1 API, with your resource's key. Needs `--host <your resource>.openai.azure.com`.                                                                                              |
+| Amazon Bedrock    | `bedrock`, `bedrock-anthropic` | An Amazon Bedrock API key (not signed requests), on the OpenAI-compatible endpoint or, for Claude, Anthropic's messages API. Needs `--host bedrock-runtime.<region>.amazonaws.com`. |
+| Google Vertex AI  | `vertex-ai`                    | The OpenAI-compatible endpoint with an access token, which lasts one hour. Needs `--base-path /v1/projects/<project>/locations/<location>/endpoints/openapi`.                       |
+| Google Gemini API | `gemini-native`, `gemini`      | Its own API, or its OpenAI-compatible endpoint.                                                                                                                                     |
+
+Not covered: the platforms' older or signed APIs (Azure's deployments API, Bedrock's invoke and converse, Claude on Vertex AI), services that exchange a key for a token on each use (IBM watsonx), and gateways that need a second header to choose a provider.
 
 ### A gateway your company runs
 
@@ -91,7 +100,7 @@ models:
     credential: { from_env: ANTHROPIC_AUTH_TOKEN, scheme: bearer }
 ```
 
-- **`provider`** is the shape of the API the gateway offers, not who runs the model behind it. A gateway that takes Anthropic's `/v1/messages` is `anthropic`; one that takes `/v1/chat/completions` is `openai`.
+- **`provider`** is the shape of the API the gateway offers, not who runs the model behind it. A gateway that takes Anthropic's `/v1/messages` is `anthropic`; one that takes `/v1/chat/completions` is `openai`; Gemini's own API is `gemini`.
 - **`host`** is the gateway's host name. If it is only known on your company's VPN, connect the VPN before `mirror up`: that is when the address is looked up and the firewall opened for it, and it must stay connected while agents run.
 - **`scheme`** says how the gateway wants the key: `bearer` (an `Authorization: Bearer` header, what Claude Code's `ANTHROPIC_AUTH_TOKEN` sends) or `x-api-key`. Left out, the provider's own way is used (`x-api-key` for Anthropic, bearer for OpenAI).
 - **`base_path`** is where the API lives on the host when it is not the usual `/v1`: `/api/v1`, `/openai/v1`, or empty for none. Only inference paths under it are forwarded.

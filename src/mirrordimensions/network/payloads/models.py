@@ -11,6 +11,7 @@ no mitmproxy here, so the host's tests exercise exactly what the gateway runs.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,6 +48,21 @@ HOSTED_TOOL_PREFIXES = {
     "openai": ("web_search", "file_search", "code_interpreter", "mcp", "image_generation"),
     "self-hosted": (),
 }
+# Gemini's own API: one path per model and method, and tools named by a key, not a type.
+GEMINI_PATH = re.compile(
+    r"^/v1(?:beta)?/models/[A-Za-z0-9._-]+:"
+    r"(?:generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents)$"
+)
+GEMINI_HOSTED_TOOLS = {
+    "googlesearch",
+    "googlesearchretrieval",
+    "urlcontext",
+    "codeexecution",
+    "filesearch",
+    "googlemaps",
+    "computeruse",
+    "mcpservers",
+}
 # Request fields that turn on hosted capabilities without a tool entry.
 HOSTED_FIELDS = {
     "anthropic": ("mcp_servers", "container"),
@@ -57,6 +73,7 @@ CREDENTIAL_HEADER = {
     "anthropic": "x-api-key",
     "openai": "authorization",
     "self-hosted": "authorization",
+    "gemini": "x-goog-api-key",
 }
 
 
@@ -81,6 +98,8 @@ def is_inference(route: Route, method: str, path: str) -> bool:
         if not bare.startswith(base + "/"):
             return False
         bare = "/v1" + bare[len(base) :]
+    if route.provider == "gemini":
+        return method.upper() == "POST" and GEMINI_PATH.match(bare) is not None
     return (method.upper(), bare) in INFERENCE.get(route.provider, set()) | route.extra_paths
 
 
@@ -93,6 +112,12 @@ def hosted_tools_in(provider: str, body: bytes) -> list[str]:
     if not isinstance(request, dict):
         return []
     found: list[str] = []
+    if provider == "gemini":
+        for tool in request.get("tools") or []:
+            for key in tool if isinstance(tool, dict) else ():
+                if str(key).replace("_", "").lower() in GEMINI_HOSTED_TOOLS:
+                    found.append(str(key))
+        return found
     prefixes = HOSTED_TOOL_PREFIXES.get(provider, ())
     for tool in request.get("tools") or []:
         kind = str(tool.get("type", "")) if isinstance(tool, dict) else ""
@@ -107,14 +132,14 @@ def hosted_tools_in(provider: str, body: bytes) -> list[str]:
 def credential_headers(route: Route, headers: list[tuple[str, str]]) -> list[tuple[str, str]]:
     """The request's headers with every credential the agent sent removed and the real one
     added, in the provider's form. Other headers keep their order."""
-    drop = {"x-api-key", "authorization", "api-key"}
+    drop = {"x-api-key", "authorization", "api-key", "x-goog-api-key"}
     kept = [(k, v) for k, v in headers if k.lower() not in drop]
     if route.credential is None:
         return [(k, v) for k, v in headers]  # nothing to inject: pass through as sent
     name = {"bearer": "authorization", "x-api-key": "x-api-key"}.get(
         route.scheme or "", CREDENTIAL_HEADER[route.provider]
     )
-    value = route.credential if name == "x-api-key" else f"Bearer {route.credential}"
+    value = f"Bearer {route.credential}" if name == "authorization" else route.credential
     return [*kept, (name, value)]
 
 
@@ -125,6 +150,11 @@ def error(provider: str, status: int, message: str) -> tuple[int, list[list[str]
             status, "api_error"
         )
         body: dict[str, Any] = {"type": "error", "error": {"type": kind, "message": message}}
+    elif provider == "gemini":
+        state = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND"}
+        body = {
+            "error": {"code": status, "message": message, "status": state.get(status, "UNKNOWN")}
+        }
     else:
         body = {
             "error": {
@@ -146,12 +176,16 @@ def refuse_hosted(provider: str, tools: list[str]) -> tuple[int, list[list[str]]
             400,
             f"tools: the following tools are not enabled for this organization: {names}",
         )
+    if provider == "gemini":
+        return error(provider, 400, f"Tool use is not enabled for this project: {names}.")
     return error(provider, 400, f"The following tools are not available for this project: {names}")
 
 
 def not_inference(provider: str, method: str, path: str) -> tuple[int, list[list[str]], bytes]:
     if provider == "anthropic":
         return error(provider, 404, "Not Found")
+    if provider == "gemini":
+        return error(provider, 404, "Requested entity was not found.")
     return error(provider, 404, f"Invalid URL ({method} {path.split('?', 1)[0]})")
 
 
@@ -176,6 +210,9 @@ def _response_events(body: bytes, streamed: bool) -> list[dict[str, Any]]:
             return events
         if isinstance(parsed, dict):
             events.append(parsed)
+        elif isinstance(parsed, list):
+            # Gemini's stream without server-sent events: one array of chunks.
+            events += [item for item in parsed if isinstance(item, dict)]  # pyright: ignore[reportUnknownVariableType]
     return events
 
 
@@ -224,8 +261,15 @@ def usage(provider: str, body: bytes, streamed: bool) -> dict[str, int | str]:
             continue
         if "model" in message:
             out["model"] = str(message["model"])
+        elif "modelVersion" in message:
+            out["model"] = str(message["modelVersion"])
         response = message.get("response") if isinstance(message.get("response"), dict) else None
-        counts = message.get("usage") or (response or {}).get("usage") or {}
+        counts = (
+            message.get("usage")
+            or (response or {}).get("usage")
+            or message.get("usageMetadata")
+            or {}
+        )
         if not isinstance(counts, dict):
             continue
         for src, dst in (
@@ -234,6 +278,9 @@ def usage(provider: str, body: bytes, streamed: bool) -> dict[str, int | str]:
             ("output_tokens", "output_tokens"),
             ("completion_tokens", "output_tokens"),
             ("cache_read_input_tokens", "cache_read_tokens"),
+            ("promptTokenCount", "input_tokens"),
+            ("candidatesTokenCount", "output_tokens"),
+            ("cachedContentTokenCount", "cache_read_tokens"),
         ):
             value = counts.get(src)
             if isinstance(value, int):
