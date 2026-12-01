@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect } from "react";
-import {
-  Link,
-  NavLink,
-  Navigate,
-  Route,
-  Routes,
-  useLocation,
-} from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useApi } from "./api";
 import { Agents } from "./screens/Agents";
 import { Commands } from "./screens/Commands";
@@ -47,9 +40,7 @@ function Title() {
 
 function CurrentWorld() {
   const { pathname } = useLocation();
-  const project = useApi<{ name: string | null; root: string }>(
-    `/project?at=${pathname.startsWith("/worlds") ? pathname : ""}`,
-  );
+  const project = useApi<{ name: string | null; root: string }>(`/project?at=${pathname.startsWith("/worlds") ? pathname : ""}`);
   return (
     <div className="world">
       <span>
@@ -80,10 +71,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/environment" replace />} />
           <Route path="/environment" element={<Environment />} />
-          <Route
-            path="/environment/systems/:appId"
-            element={<SystemScreen />}
-          />
+          <Route path="/environment/systems/:appId" element={<SystemScreen />} />
           <Route path="/agents" element={<Agents />} />
           <Route path="/agents/new" element={<Onboard />} />
           <Route path="/agents/new/:name" element={<Onboard key="resume" />} />
