@@ -143,6 +143,7 @@ class Docker:
         platform: str | None = None,
         network: str | None = None,
         cap_add: list[str] | None = None,
+        entrypoint: list[str] | None = None,
     ) -> RunOutput:
         """Run a short-lived container and return its exit code and combined output."""
         container: Any = self._client.containers.run(
@@ -152,6 +153,7 @@ class Docker:
             platform=platform,
             network=network,
             cap_add=cap_add,
+            entrypoint=entrypoint,
             detach=True,
         )
         try:
@@ -352,10 +354,17 @@ class Docker:
             ]
             raise MirrorError(
                 f"Building the image {tag} failed.",
-                " / ".join(x for x in lines if x)[-400:],
-                "Fix its Dockerfile, then try again.",
+                " / ".join(x for x in lines if x)[-600:],
+                "If the last lines name a certificate (self-signed, unable to get issuer, "
+                "UnknownIssuer), the build is downloading through a network that replaces "
+                'certificates: see "Building on a company network" in docs/agent-file.md. '
+                "Otherwise fix its Dockerfile, then try again.",
             ) from exc
         return str(image.id)
+
+    def remove_image(self, image: str) -> None:
+        with contextlib.suppress(DockerException):
+            self._client.images.remove(image, force=True)
 
     def image_arch(self, image: str) -> str | None:
         """The architecture of a local image (amd64, arm64), or None if it is not present."""

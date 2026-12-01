@@ -126,3 +126,144 @@ def test_model_keys_are_placeholders_in_the_providers_form() -> None:
     assert key == hosted.placeholder_key("anthropic", 7, "primary")  # stable for the world
     assert key != hosted.placeholder_key("anthropic", 8, "primary")
     assert findings(key) == []
+
+
+def test_an_agent_behind_a_company_gateway_is_told_its_address() -> None:
+    # A company that reaches its models through a gateway of its own deploys its agents
+    # with the provider's address variable set. Straight to the provider, there is none.
+    from mirrordimensions.network.sandbox import ModelPlan
+
+    def deployed(provider: str, host: str, env: str) -> dict[str, str]:
+        plan = Plan(world="northfield", seed=7, company="Northfield", apps=[], model_hosts=[host])
+        plan.models = [
+            ModelPlan(
+                name="primary",
+                provider=provider,
+                host=host,
+                hosted_tools="block",
+                credential_env=env,
+            )
+        ]
+        return hosted.model_placeholders(plan)
+
+    direct = deployed("anthropic", "api.anthropic.com", "ANTHROPIC_API_KEY")
+    assert set(direct) == {"ANTHROPIC_API_KEY"}
+    gateway = deployed("anthropic", "models.northfield-logistics.com", "ANTHROPIC_AUTH_TOKEN")
+    assert gateway["ANTHROPIC_BASE_URL"] == "https://models.northfield-logistics.com"
+    assert gateway["ANTHROPIC_AUTH_TOKEN"].startswith("sk-ant-api03-")
+    other = deployed("openai", "models.northfield-logistics.com", "OPENAI_API_KEY")
+    assert other["OPENAI_BASE_URL"] == "https://models.northfield-logistics.com/v1"
+    assert set(deployed("openai", "api.openai.com", "OPENAI_API_KEY")) == {"OPENAI_API_KEY"}
+
+
+def test_a_dockerfile_s_base_images_are_named_without_its_own_stages() -> None:
+    from mirrordimensions.service.agents import base_images
+
+    text = (
+        "# a comment\n"
+        "FROM node:22-slim@sha256:be97 AS download\n"
+        "RUN npm install -g something\n"
+        "FROM --platform=linux/amd64 python:3.13-alpine as tools\n"
+        "FROM download AS again\n"
+        "from scratch\n"
+        "FROM node:22-slim@sha256:be97\n"
+        "COPY --from=download /opt/tools /opt/tools\n"
+    )
+    assert base_images(text) == ["node:22-slim@sha256:be97", "python:3.13-alpine"]
+    assert base_images("") == []
+
+
+class _BuildDocker:
+    """An engine that records a build and answers what a look inside the image finds."""
+
+    def __init__(self, found: str = "", has: tuple[str, ...] = ()) -> None:
+        self.found, self.has = found, has
+        self.context: dict[str, bytes] = {}
+        self.pulled: list[str] = []
+        self.removed: list[str] = []
+        self.looked: list[list[str]] = []
+
+    def image_arch(self, image: str) -> str | None:
+        return "arm64" if image in self.has or image.startswith("eng-assist") else None
+
+    def info(self) -> dict[str, str]:
+        return {"Architecture": "aarch64"}
+
+    def pull(self, image: str, platform: str | None = None) -> None:
+        self.pulled.append(image)
+
+    def build(self, context: dict[str, bytes], tag: str) -> str:
+        self.context = context
+        return "sha256:built"
+
+    def run(self, image: str, command: list[str], **_kwargs: object) -> object:
+        from mirrordimensions.engine.docker_api import RunOutput
+
+        self.looked.append(command)
+        return RunOutput(exit_code=0, output=self.found)
+
+    def remove_image(self, image: str) -> None:
+        self.removed.append(image)
+
+
+def _build_folder(tmp_path: Path) -> Agent:
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    (folder / "Dockerfile").write_text(
+        "FROM node:22-slim@sha256:be97 AS download\nFROM alpine:3.22\n", encoding="utf-8"
+    )
+    (folder / "work.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    return Agent.model_validate(
+        {
+            "name": "coder",
+            "mode": "hosted",
+            "image": "eng-assist:2.1",
+            "build": str(folder),
+            "status": "draft",
+        }
+    )
+
+
+def test_every_build_is_handed_the_build_root_file_empty_without_a_company_network(
+    tmp_path: Path,
+) -> None:
+    from mirrordimensions.service import agents
+
+    docker = _BuildDocker(has=("alpine:3.22",))
+    assert agents.ensure_image(docker, _build_folder(tmp_path)) == "arm64"  # type: ignore[arg-type]
+    # The file is always there, so one Dockerfile serves with and without a company root.
+    assert docker.context[agents.BUILD_ROOT] == b""
+    assert set(docker.context) == {"Dockerfile", "work.sh", agents.BUILD_ROOT}
+    # The base image the engine lacks is fetched before the build; the one it has is not.
+    assert docker.pulled == ["node:22-slim@sha256:be97"]
+    assert docker.looked == [] and docker.removed == []
+
+
+def test_a_build_gets_the_company_root_and_an_image_that_keeps_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    from test_outbound import _company  # pyright: ignore[reportMissingImports, reportUnknownVariableType, reportPrivateUsage]
+
+    from mirrordimensions.engine import outbound
+    from mirrordimensions.service import agents
+
+    company = _company(tmp_path, proxy=None)  # pyright: ignore[reportUnknownVariableType]
+    outbound.save(company)  # pyright: ignore[reportUnknownArgumentType]
+    pem: str = company.root.pem  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    clean = _BuildDocker(has=("alpine:3.22", "node:22-slim@sha256:be97"))
+    agents.ensure_image(clean, _build_folder(tmp_path))  # type: ignore[arg-type]
+    assert clean.context[agents.BUILD_ROOT] == pem.encode()  # pyright: ignore[reportUnknownMemberType]
+    # The finished image is looked into, with no network, for the certificate itself.
+    assert pem.strip().splitlines()[1] in clean.looked[0][0]  # pyright: ignore[reportUnknownMemberType]
+    assert clean.removed == []
+    leaky = _BuildDocker(
+        found="/usr/local/share/ca-certificates/company.crt\n",
+        has=("alpine:3.22", "node:22-slim@sha256:be97"),
+    )
+    (tmp_path / "agent" / "Dockerfile").unlink()
+    (tmp_path / "agent" / "work.sh").unlink()
+    (tmp_path / "agent").rmdir()
+    with pytest.raises(MirrorError, match="holds your company's root certificate") as caught:
+        agents.ensure_image(leaky, _build_folder(tmp_path))  # type: ignore[arg-type]
+    assert "company.crt" in caught.value.why and agents.BUILD_ROOT in caught.value.fix
+    assert leaky.removed == ["eng-assist:2.1"]

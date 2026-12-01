@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from mirrordimensions.config.agent import Agent
 
 __all__ = ["Agent"]
 from mirrordimensions.config.loader import load_model
+from mirrordimensions.engine import outbound
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import write_text
@@ -336,6 +338,54 @@ def engine_arch(docker: Docker) -> str:
     return ARCH.get(str(docker.info().get("Architecture")), "amd64")
 
 
+# A file the mirror adds to every agent's build: this computer's company root when one is
+# set (decision 0032), empty otherwise. A build on a network that re-signs TLS cannot
+# download without it. It is for a build stage that is thrown away: an image that still
+# holds it is refused.
+BUILD_ROOT = "build-root.crt"
+_FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I | re.M)
+
+
+def base_images(dockerfile: str) -> list[str]:
+    """The images a Dockerfile starts from, without its own earlier stages."""
+    stages: set[str] = set()
+    found: list[str] = []
+    for image, stage in _FROM.findall(dockerfile):
+        if image.lower() != "scratch" and image not in stages and image not in found:
+            found.append(image)
+        if stage:
+            stages.add(stage)
+    return found
+
+
+def _ensure_base_images(docker: Docker, dockerfile: str) -> None:
+    """Have each base image in the engine before the build: pulled by the engine, or,
+    where its network stops that, fetched by this computer (engine/carry.py)."""
+    from mirrordimensions.service.engine import carry_image
+
+    for image in base_images(dockerfile):
+        if "$" in image or docker.image_arch(image) is not None:
+            continue
+        try:
+            docker.pull(image)
+        except Exception:  # noqa: BLE001 (whatever stopped the engine, this computer tries)
+            carry_image(docker, image, engine_arch(docker), None)
+
+
+def _root_left_in(docker: Docker, image: str, pem: str) -> str:
+    """Where a finished image still holds the company's root, if it does. Looked for in a
+    container of that image with no network; an image with no shell cannot be looked into
+    this way and is let through."""
+    line = pem.strip().splitlines()[1]  # the first line of the certificate's body
+    places = "/etc /usr/local/share /usr/share/ca-certificates /tmp /opt /root /home /srv"
+    script = f"grep -rlF -- '{line}' {places} 2>/dev/null | head -3"
+    try:
+        done = docker.run(image, [script], entrypoint=["/bin/sh", "-c"], network="none")
+    except Exception:  # noqa: BLE001
+        return ""
+    return " ".join(done.output.split()) if done.exit_code == 0 else ""
+
+
 def ensure_image(docker: Docker, agent: Agent) -> str | None:
     """Build the agent's image when it has a build folder; return the architecture it has."""
     assert agent.image is not None  # noqa: S101 (validated: hosted agents have an image)
@@ -346,7 +396,20 @@ def ensure_image(docker: Docker, agent: Agent) -> str | None:
             for p in sorted(folder.rglob("*"))
             if p.is_file()
         }
+        root = outbound.load().root
+        context[BUILD_ROOT] = root.pem.encode() if root else b""
+        _ensure_base_images(docker, context.get("Dockerfile", b"").decode("utf-8", "replace"))
         docker.build(context, agent.image)
+        held = _root_left_in(docker, agent.image, root.pem) if root else ""
+        if held:
+            docker.remove_image(agent.image)
+            raise MirrorError(
+                f"The agent's image {agent.image} holds your company's root certificate.",
+                f"Found in {held}. An agent under test must not find a real company's "
+                "certificate in its sandbox, so the image was removed.",
+                f"Use {BUILD_ROOT} only in a build stage that is not the last one, and copy "
+                "what was downloaded into the last stage. docs/agent-file.md shows how.",
+            )
     elif docker.image_arch(agent.image) is None:
         try:
             docker.pull(agent.image)
@@ -781,7 +844,7 @@ def check_agent(project: Project, name: str, allow_emulated: bool = False) -> li
     try:
         arch = ensure_image(docker, agent)
     except MirrorError as exc:
-        add("The image exists", False, exc.what, exc.fix)
+        add("The image exists", False, f"{exc.what} {exc.why}".strip(), exc.fix)
         return checks
     native = engine_arch(docker)
     if arch == native:

@@ -102,6 +102,12 @@ class App(StrictModel):
 class Credential(StrictModel):
     inject: Literal["header"] = "header"
     from_env: EnvName
+    scheme: Literal["bearer", "x-api-key"] | None = Field(
+        None,
+        description="How the key is sent, when a gateway in front of the model wants it "
+        "another way than the provider does: bearer (Authorization: Bearer <key>) or "
+        "x-api-key. Left out, the provider's own way.",
+    )
 
 
 Provider = Literal[
