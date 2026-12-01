@@ -397,6 +397,45 @@ def add_service_route(
     return route
 
 
+def model_routes(project: Project) -> list[ModelRoute]:
+    """The model routes this world has."""
+    return list(_manifest(project).models)
+
+
+def remove_model_route(project: Project, name: str | None) -> list[str]:
+    """Remove one model route from mirror.yaml by name, or every one with `name` None.
+    Returns the names removed."""
+    from mirrordimensions.service.systems import edit_manifest  # pyright: ignore[reportPrivateUsage]
+
+    have = [m.name for m in _manifest(project).models]
+    if name is not None and name not in have:
+        raise MirrorError(
+            f"This world has no model route called {name!r}.",
+            ("It has: " + ", ".join(have) + ".") if have else "It has no model routes.",
+            "Run: mirror model routes",
+        )
+    gone = have if name is None else [name]
+
+    def edit(data: Any) -> None:
+        # Taken out of the list the file already has: a new list in its place loses the
+        # layout the file was read with.
+        routes: Any = data.get("models") or []
+        for index in reversed(range(len(routes))):
+            if routes[index].get("name") in gone:
+                del routes[index]
+        if not routes:
+            # An empty list is written on the key's own line, where a comment kept from
+            # the template would otherwise push it onto the next and break the file.
+            comments = getattr(data, "ca", None)
+            if comments is not None:
+                comments.items.pop("models", None)
+            data["models"] = []
+
+    if gone:
+        edit_manifest(project, edit)
+    return gone
+
+
 # -- identity and access ------------------------------------------------------------------
 
 
