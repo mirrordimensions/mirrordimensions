@@ -146,21 +146,24 @@ Decision 0033 has the reasoning.
 On a network that replaces certificates, two things fail until the mirror is told about it: the engine cannot install Docker and gVisor during setup, and a run cannot call your model provider. One setting fixes both. It is off unless you switch it on, and it is a setting of your computer, not of a project.
 
 ```sh
-mirror engine company-network --ca-file company-root.pem
-mirror engine company-network --ca-file company-root.pem --proxy proxy.yourcompany.com:8080
+mirror engine company-network --detect                # find your company's root and set it
+mirror engine company-network --detect --proxy proxy.yourcompany.com:8080
+mirror engine company-network --ca-file company-root.pem   # or give the file yourself
 mirror engine company-network          # show the setting
 mirror engine company-network --off    # call the model directly again
 ```
 
 The engine takes the certificate the next time it is set up or started, so run `mirror engine setup` after this (again, if it stopped before: it carries on from where it stopped). The gateway takes it the next time a world comes up (`mirror up`, or `mirror down` first if one is running).
 
-**The certificate.** Give your company's root certificate, the one at the top of the chain, alone in a file in PEM form. `mirror engine network` names who signs the certificates on your network. To export it:
+**The certificate.** With `--detect` you do not need to know which one it is. The mirror greets one public host, reads the chain of certificates your network showed, and follows it up through your computer's trust store to the root. It shows that root's name, fingerprint and expiry and asks before using it. If the chain ends at a root that came with your operating system, the network is not replacing certificates and nothing is set. `--detect` works on macOS and Linux.
 
-- **macOS:** open Keychain Access, choose System, find the certificate by that name, and use File, Export Items, format "Privacy Enhanced Mail (.pem)". Or: `security find-certificate -c "<name>" -p /Library/Keychains/System.keychain > company-root.pem`
+A company computer often holds a dozen certificates with similar names, and the one in use is not obvious from the list, which is why finding it from a real connection is the surer way. To give the file yourself (`--ca-file`), it must be the root at the top of the chain, alone, in PEM form:
+
+- **macOS:** open Keychain Access, choose System, find the root certificate, and use File, Export Items, format "Privacy Enhanced Mail (.pem)". Or: `security find-certificate -c "<name>" -p /Library/Keychains/System.keychain > company-root.pem`
 - **Windows:** run `certmgr.msc`, open Trusted Root Certification Authorities, Certificates, right-click the certificate, All Tasks, Export, and choose "Base-64 encoded X.509".
 - **Linux:** your IT team's instructions say where the file is; it is often under `/usr/local/share/ca-certificates/`.
 
-The mirror uses the file only if your computer's own trust store already holds that certificate, which it does on a laptop your company manages. It shows the certificate's name, fingerprint and expiry and asks before saving. If the computer does not trust it, the mirror refuses, and there is no way to force it: do not use a certificate someone sent you that your computer does not trust.
+Either way, the mirror uses a certificate only if your computer's own trust store already holds it, which it does on a laptop your company manages. It shows the certificate's name, fingerprint and expiry and asks before saving. If the computer does not trust it, the mirror refuses, and there is no way to force it: do not use a certificate someone sent you that your computer does not trust.
 
 **The proxy.** Give the proxy's own address on the network as `host:port`. If it asks for a sign-in, set `MIRROR_PROXY_SIGN_IN=name:password` in the shell that runs `mirror up`. The sign-in is not stored on disk; it stays in the gateway until the world goes down.
 

@@ -317,7 +317,7 @@ def test_the_advice_follows_what_was_found() -> None:
     assert "SSL_CERT_FILE" not in inspected[0] and "fetch container images" in inspected[0]
     # What the engine installs itself is what stops, and the ways past it are named.
     assert inspected[1].startswith("The engine installs packages itself")
-    assert "mirror engine company-network --ca-file" in inspected[1]
+    assert "mirror engine company-network --detect" in inspected[1]
     assert "mirror engine import" in inspected[1] and len(inspected) == 2
     # Once the root is set, the engine will trust what this computer does: nothing stops.
     given = netcheck.advice([seen.model_copy(update={"engine_trusts": True})], "")
@@ -441,7 +441,7 @@ def test_what_the_engine_printed_becomes_findings() -> None:
     assert said[0].partition(" for: ")[2].split(". ")[0] == "download.docker.com"
     assert "gvisor.dev (silent)" in said[1]
     # The way that needs least comes first: the root this computer already trusts.
-    assert said[2] == netcheck.GIVE_ROOT and "company-network --ca-file" in said[2]
+    assert said[2] == netcheck.GIVE_ROOT and "company-network --detect" in said[2]
     assert "hotspot" in said[3] and "mirror engine fetch" in said[3]
     assert netcheck.ways_past(found) == said[2:]
     assert netcheck.engine_advice(found[1:2]) == [] and netcheck.ways_past(found[1:2]) == []

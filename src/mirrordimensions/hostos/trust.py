@@ -21,6 +21,7 @@ import ssl
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from mirrordimensions.hostos.info import host_os
 
@@ -60,6 +61,62 @@ def system_trusts(pem: str) -> bool | None:
     if system == "linux":
         return in_bundles(ders[0], [Path(p) for p in LINUX_BUNDLES])
     return None
+
+
+MACOS_ADDED = "/Library/Keychains/System.keychain"  # where an administrator's roots go
+MACOS_SHIPPED = "/System/Library/Keychains/SystemRootCertificates.keychain"
+LINUX_ADDED = ("/usr/local/share/ca-certificates", "/etc/pki/ca-trust/source/anchors")
+
+
+class Held(NamedTuple):
+    """A certificate in this computer's trust store, and whether someone added it there
+    (a company's root) or it came with the operating system (a public one)."""
+
+    der: bytes
+    added: bool
+
+
+def held_certificates() -> list[Held]:
+    """The certificates this computer's trust store holds, to find a company's root among.
+    Empty where the store cannot be listed (Windows, for now)."""
+    system = host_os()
+    if system == "macos":
+        return [
+            *(Held(der, True) for der in _keychain([MACOS_ADDED])),
+            *(Held(der, True) for der in _keychain([])),  # the person's own keychains
+            *(Held(der, False) for der in _keychain([MACOS_SHIPPED])),
+        ]
+    if system == "linux":
+        added: list[bytes] = []
+        for folder in LINUX_ADDED:
+            for file in sorted(Path(folder).glob("**/*")) if Path(folder).is_dir() else []:
+                with contextlib.suppress(OSError):
+                    added += certificates_in(file.read_text(encoding="utf-8", errors="replace"))
+        shipped: list[bytes] = []
+        for bundle in LINUX_BUNDLES:
+            with contextlib.suppress(OSError):
+                shipped += certificates_in(
+                    Path(bundle).read_text(encoding="utf-8", errors="replace")
+                )
+        return [
+            *(Held(d, True) for d in added),
+            *(Held(d, False) for d in shipped if d not in added),
+        ]
+    return []
+
+
+def _keychain(keychains: list[str]) -> list[bytes]:
+    try:
+        done = subprocess.run(
+            ["/usr/bin/security", "find-certificate", "-a", "-p", *keychains],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return certificates_in(done.stdout)
 
 
 def in_bundles(der: bytes, bundles: list[Path]) -> bool | None:

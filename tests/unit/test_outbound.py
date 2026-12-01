@@ -25,7 +25,7 @@ from typer.testing import CliRunner
 from mirrordimensions.cli.app import app
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.config.result import Platform
-from mirrordimensions.engine import lima, netcheck, outbound, wsl
+from mirrordimensions.engine import findroot, lima, netcheck, outbound, wsl
 from mirrordimensions.engine.base import Resources
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos import trust
@@ -356,7 +356,7 @@ def test_the_network_check_points_to_the_setting_when_certificates_are_replaced(
         trusted=True,
     )
     said = netcheck.advice([finding], "")
-    assert any("mirror engine company-network --ca-file" in line for line in said)
+    assert any("mirror engine company-network --detect" in line for line in said)
 
 
 def test_the_command_shows_sets_and_removes(
@@ -565,3 +565,109 @@ def test_a_start_whose_saved_provisioning_fails_still_applies_this_version_s(
     with pytest.raises(MirrorError):
         dead.start()
     assert dead.applied == 0
+
+
+# -- finding the root without asking the person to --------------------------------------
+
+
+def _signed(
+    name: str, issuer: tuple[x509.Certificate, ec.EllipticCurvePrivateKey] | None, authority: bool
+) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    start = NOW - datetime.timedelta(days=30)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer[0].subject if issuer else subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start)
+        .not_valid_after(start + datetime.timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=authority, path_length=None), critical=True)
+        .sign(issuer[1] if issuer else key, hashes.SHA256())
+    )
+    return cert, key
+
+
+def _der(cert: x509.Certificate) -> bytes:
+    return cert.public_bytes(serialization.Encoding.DER)
+
+
+def test_the_company_s_root_is_found_from_the_chain_the_network_shows() -> None:
+    root = _signed("Northfield Root CA", None, True)
+    signing = _signed("Northfield Inspection CA", root, True)
+    leaf = _signed("github.com", signing, False)
+    public = _signed("A Public Root", None, True)
+    # Another root with the same name as ours, made by someone else: its key did not sign.
+    forged = _signed("Northfield Root CA", None, True)
+    held = [
+        trust.Held(_der(public[0]), False),
+        trust.Held(_der(forged[0]), True),
+        trust.Held(_der(root[0]), True),
+    ]
+    # The network sends its signing certificate with the leaf; the root is in the store.
+    found = findroot.climb([leaf[0], signing[0]], held)
+    assert found.subject == "CN=Northfield Root CA" and found.added
+    assert trust.certificates_in(found.pem) == [_der(root[0])]
+    assert found.chain == ["CN=github.com", "CN=Northfield Inspection CA"]
+    # It sends only the leaf, and the store holds the signing certificate too.
+    both = [*held, trust.Held(_der(signing[0]), True)]
+    assert findroot.climb([leaf[0]], both).subject == "CN=Northfield Root CA"
+    # It sends the root as well.
+    assert findroot.climb([leaf[0], signing[0], root[0]], held).added
+
+
+def test_a_network_that_replaces_nothing_ends_at_a_root_the_system_shipped() -> None:
+    public = _signed("A Public Root", None, True)
+    leaf = _signed("github.com", public, False)
+    found = findroot.climb([leaf[0]], [trust.Held(_der(public[0]), False)])
+    assert found.subject == "CN=A Public Root" and not found.added
+
+
+def test_a_root_the_store_does_not_hold_is_not_made_up() -> None:
+    root = _signed("Northfield Root CA", None, True)
+    leaf = _signed("github.com", root, False)
+    other = _signed("Somebody Else", None, True)
+    with pytest.raises(MirrorError, match="no root for what the network showed") as caught:
+        findroot.climb([leaf[0]], [trust.Held(_der(other[0]), True)])
+    assert "CN=Northfield Root CA" in caught.value.why and "--ca-file" in caught.value.fix
+    # A self-signed certificate the network shows is not trusted for having been shown.
+    with pytest.raises(MirrorError):
+        findroot.climb([leaf[0], root[0]], [trust.Held(_der(other[0]), True)])
+    with pytest.raises(MirrorError, match="showed no certificate"):
+        findroot.climb([], [])
+
+
+def test_the_command_finds_the_root_and_still_asks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_company_network: Path
+) -> None:
+    run = CliRunner()
+    pem = _certificate()
+    company = findroot.Found(pem, "CN=Northfield Network Security", True, ["CN=github.com"])
+    monkeypatch.setattr(findroot, "find", lambda: company)
+    monkeypatch.setattr(trust, "system_trusts", lambda _pem: True)
+    declined = run.invoke(app, ["--no-color", "engine", "company-network", "--detect"], input="n\n")
+    assert declined.exit_code == 1 and not no_company_network.exists()
+    assert "CN=Northfield Network Security" in declined.output and "SHA-256" in declined.output
+    done = run.invoke(app, ["--no-color", "engine", "company-network", "--detect"], input="y\n")
+    assert done.exit_code == 0
+    saved = outbound.load().root
+    assert saved is not None and trust.certificates_in(saved.pem) == trust.certificates_in(pem)
+    # On a network that replaces nothing, nothing is set.
+    outbound.clear()
+    public = findroot.Found(pem, "CN=A Public Root", False, ["CN=github.com"])
+    monkeypatch.setattr(findroot, "find", lambda: public)
+    nothing = run.invoke(app, ["--no-color", "engine", "company-network", "--detect"])
+    assert nothing.exit_code == 0 and "nothing to set" in nothing.output
+    assert not no_company_network.exists()
+    both = run.invoke(app, ["engine", "company-network", "--detect", "--ca-file", "x.pem"])
+    assert both.exit_code != 0
+
+
+def test_this_computer_s_trust_store_can_be_listed() -> None:
+    held = trust.held_certificates()
+    if sys.platform == "win32":
+        assert held == []
+    else:
+        assert any(not item.added for item in held)
