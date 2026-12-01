@@ -331,6 +331,8 @@ def test_the_engine_client_uses_nothing_from_the_users_docker_config(
             {
                 "auths": {"registry.example.test": {"auth": "dXNlcjpwYXNz"}},
                 "credHelpers": {"gcr.io": "gcloud"},
+                # Left by Docker Desktop; the program it names is often no longer there.
+                "credsStore": "desktop",
                 "proxies": {"default": {"httpProxy": "http://proxy.example.test:3128"}},
             }
         ),
@@ -344,6 +346,13 @@ def test_the_engine_client_uses_nothing_from_the_users_docker_config(
     headers: dict[str, str] = {}
     api._set_auth_headers(headers)  # pyright: ignore[reportPrivateUsage]
     assert headers == {}  # nothing is read back from the file for a build
+    # Nor for a pull: docker-py reloads the file when it holds no credentials, and would
+    # then run the credential store the file names, failing where that is not installed.
+    from docker import auth as docker_auth
+
+    for registry in ("docker.io", "registry.example.test", "gcr.io", None):
+        assert docker_auth.get_config_header(api, registry) is None
+    assert not api._auth_configs.auths and api._auth_configs.creds_store is None  # pyright: ignore[reportPrivateUsage]
     environment = api._proxy_configs.inject_proxy_environment(["A=1"])  # pyright: ignore[reportPrivateUsage]
     assert environment == ["A=1"]
 
