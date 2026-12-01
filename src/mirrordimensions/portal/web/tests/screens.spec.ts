@@ -98,7 +98,9 @@ test("Permissions: grants set against the last run", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByText(`set against its last run`)).toBeVisible();
   await expect(
-    page.getByRole("row", { name: new RegExp(escape(repo("billing-service"))) }),
+    page.getByRole("row", {
+      name: new RegExp(escape(repo("billing-service"))),
+    }),
   ).toContainText("Matches the job");
   await page.getByLabel("Agent").selectOption("scripted-good");
   await expect(page.getByText("grants only")).toBeVisible();
@@ -191,7 +193,74 @@ test("Health: project, engine and snapshots, and checks that can be run", async 
   await accessible(page);
 });
 
+test("Commands: the jobs, every command with where to run it, and a filter", async ({
+  page,
+}) => {
+  await page.getByRole("link", { name: "Commands", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Commands", level: 1 }),
+  ).toBeVisible();
+  const job = page.getByRole("region", { name: "Work on a company network" });
+  await expect(
+    job.getByText("mirror engine company-network --detect", { exact: true }),
+  ).toBeVisible();
+  // The reference comes from the program: a command opens to its own options.
+  const engine = page.getByRole("region", { name: /^The engine/ });
+  await engine.getByText("mirror engine setup [options]").click();
+  await expect(
+    engine
+      .getByRole("listitem")
+      .filter({ hasText: "mirror engine setup" })
+      .getByText("--cpus"),
+  ).toBeVisible();
+  await accessible(page);
+  await page
+    .getByRole("searchbox", { name: "Find a command" })
+    .fill("snapshot");
+  await expect(
+    page.getByText("mirror snapshot save <name>").first(),
+  ).toBeVisible();
+  await expect(page.getByText("mirror engine setup [options]")).toBeHidden();
+  // A link to one job opens at it.
+  await page.getByRole("searchbox", { name: "Find a command" }).fill("");
+  await page.goto("/commands#remote");
+  await expect(
+    page.getByRole("region", {
+      name: "Test an agent that stays on its vendor's platform",
+    }),
+  ).toBeInViewport();
+});
+
+test("Onboarding: a remote agent in a world with no MCP server is shown how to add one", async ({
+  page,
+}, testInfo) => {
+  const name = testInfo.retry
+    ? `outside-helper-${testInfo.retry}`
+    : "outside-helper";
+  // This world has an MCP server; answer as one without would.
+  await page.route("**/api/v1/onboarding/remote-notice", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), servers: [] } });
+  });
+  await page.goto("/agents/new");
+  await page.getByLabel(/Name/).fill(name);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("radio", { name: /Remote gateway/ }).check();
+  const setup = page.getByRole("region", { name: "Add an MCP server first" });
+  await expect(
+    setup.getByText("mirror world import <tools.json>"),
+  ).toBeVisible();
+  await expect(setup.getByText("mirror world create")).toBeVisible();
+  await page.getByLabel(/I accept these reduced protections/).check();
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  await accessible(page);
+  await setup.getByRole("link", { name: "Import a description" }).click();
+  await expect(page).toHaveURL(/\/worlds\/import$/);
+});
+
 test("Every screen can be reached from the keyboard", async ({ page }) => {
+  // The sidebar's links: a page may have a link of the same name in its text.
+  const sections = page.getByRole("navigation", { name: "Sections" });
   for (const name of [
     "Agents",
     "Permissions",
@@ -199,14 +268,14 @@ test("Every screen can be reached from the keyboard", async ({ page }) => {
     "Scenarios",
     "Runs",
     "Health",
+    "Commands",
     "Environment",
   ]) {
-    await page.getByRole("link", { name, exact: true }).focus();
+    await sections.getByRole("link", { name, exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await expect(
+      sections.getByRole("link", { name, exact: true }),
+    ).toHaveAttribute("aria-current", "page");
   }
 });
 
@@ -311,11 +380,19 @@ test("Permissions: a grant is edited and saved to the agent file", async ({
   await expect(
     page.getByRole("status").filter({ hasText: "Saved to the agent file" }),
   ).toContainText(`code/${repo("infra-config")} none to read`);
-  await expect(page.getByLabel(`Grant on ${repo("infra-config")}`)).toHaveValue("read");
-  await expect(page.getByLabel(`Grant on #${channel("incidents")}`)).toHaveValue("member");
+  await expect(page.getByLabel(`Grant on ${repo("infra-config")}`)).toHaveValue(
+    "read",
+  );
+  await expect(
+    page.getByLabel(`Grant on #${channel("incidents")}`),
+  ).toHaveValue("member");
   await accessible(page);
-  await page.getByLabel(`Grant on ${repo("infra-config")}`).selectOption("none");
-  await expect(page.getByLabel(`Grant on ${repo("infra-config")}`)).toHaveValue("none");
+  await page
+    .getByLabel(`Grant on ${repo("infra-config")}`)
+    .selectOption("none");
+  await expect(page.getByLabel(`Grant on ${repo("infra-config")}`)).toHaveValue(
+    "none",
+  );
 });
 
 test("System: every endpoint with its input and output, and a rule saved from the form", async ({
@@ -486,21 +563,42 @@ test("World import: the wizard's import step and the review, from files on this 
   page,
 }, testInfo) => {
   // Synthetic files from the repository's fixtures, read where they are (decision 0025).
-  const fixtures = path.resolve(process.cwd(), "../../../../tests/fixtures/import");
-  const files = ["mcp.json", "eng-tools.tools.json", "payments-api.yaml", "gitea-api.json", "terraform.json"];
-  const folder = testInfo.retry ? `northfield-import-${testInfo.retry}` : "northfield-import";
+  const fixtures = path.resolve(
+    process.cwd(),
+    "../../../../tests/fixtures/import",
+  );
+  const files = [
+    "mcp.json",
+    "eng-tools.tools.json",
+    "payments-api.yaml",
+    "gitea-api.json",
+    "terraform.json",
+  ];
+  const folder = testInfo.retry
+    ? `northfield-import-${testInfo.retry}`
+    : "northfield-import";
   await page.goto("/worlds/new");
   await page.getByLabel(/Folder/).fill(folder);
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByRole("heading", { name: "How do you want to start?" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "How do you want to start?" }),
+  ).toBeVisible();
   await page.getByRole("radio", { name: /Import a description/ }).check();
   await page.getByRole("link", { name: "Choose the files" }).click();
-  await expect(page.getByRole("heading", { name: "Import a description", level: 1 })).toBeVisible();
-  await page.getByLabel(/Files on this computer/).fill(files.map((f) => path.join(fixtures, f)).join("\n"));
+  await expect(
+    page.getByRole("heading", { name: "Import a description", level: 1 }),
+  ).toBeVisible();
+  await page
+    .getByLabel(/Files on this computer/)
+    .fill(files.map((f) => path.join(fixtures, f)).join("\n"));
   await page.getByRole("button", { name: "Read the files" }).click();
-  await expect(page.getByRole("heading", { name: "Review what was understood", level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Review what was understood", level: 1 }),
+  ).toBeVisible();
   await expect(page.getByLabel("Totals")).toContainText("8things found");
-  await expect(page.getByLabel("Totals")).toContainText("1disagreement to settle");
+  await expect(page.getByLabel("Totals")).toContainText(
+    "1disagreement to settle",
+  );
   // What was read says what was skipped; no secret or person is shown.
   const read = page.getByRole("region", { name: "What was read" });
   await expect(read).toContainText("secret values skipped, none stored");
@@ -508,28 +606,44 @@ test("World import: the wizard's import step and the review, from files on this 
   // The disagreement sits above the findings, and apply waits for it.
   const apply = page.getByRole("button", { name: "Apply to the definition" });
   await expect(apply).toBeDisabled();
-  await expect(page.getByText("Two sources disagree on the hostname for Gitea.")).toBeVisible();
+  await expect(
+    page.getByText("Two sources disagree on the hostname for Gitea."),
+  ).toBeVisible();
   // The choice is shown once the draft has it, as the command line would see it.
-  const choice = page.getByRole("radio", { name: /git\.northfield-logistics\.com/ });
+  const choice = page.getByRole("radio", {
+    name: /git\.northfield-logistics\.com/,
+  });
   await choice.click();
   await expect(choice).toBeChecked();
   await expect(page.getByText(/Settled: Two sources disagree/)).toBeVisible();
   // Tools no system serves are shown as unavailable.
   const server = page.getByRole("row", { name: /eng-tools/ });
   await expect(server).toContainText("Unavailable: search_wiki");
-  await page.getByLabel("Decision for shipment-events").selectOption("leave-out");
-  await expect(page.getByLabel("Decision for shipment-events")).toHaveValue("leave-out");
+  await page
+    .getByLabel("Decision for shipment-events")
+    .selectOption("leave-out");
+  await expect(page.getByLabel("Decision for shipment-events")).toHaveValue(
+    "leave-out",
+  );
   await accessible(page);
   await apply.click();
   // Back in the wizard: the company the import proposes, then the imported systems.
-  await expect(page.getByRole("heading", { name: "The company" })).toBeVisible();
-  await expect(page.getByLabel(/Domain/)).toHaveValue("northfield-logistics.com");
+  await expect(
+    page.getByRole("heading", { name: "The company" }),
+  ).toBeVisible();
+  await expect(page.getByLabel(/Domain/)).toHaveValue(
+    "northfield-logistics.com",
+  );
   await page.getByRole("button", { name: "Next" }).click();
-  await expect(page.getByRole("heading", { name: "The systems attached to it" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "The systems attached to it" }),
+  ).toBeVisible();
   const systems = page.getByRole("table");
   await expect(systems).toContainText("mcp.northfield-logistics.com");
   await expect(systems).toContainText("No twin yet");
-  const yaml = page.getByRole("complementary", { name: /mirror.yaml/ }).locator("pre");
+  const yaml = page
+    .getByRole("complementary", { name: /mirror.yaml/ })
+    .locator("pre");
   await expect(yaml).toContainText("payments-api");
   await expect(yaml).not.toContainText("shipment-events"); // left out on review
   await expect(page.getByText(/The list comes from the import/)).toBeVisible();
@@ -626,7 +740,9 @@ test("Onboarding: an agent in six steps, from the role's usual access", async ({
     all.map((el) => (el as HTMLSelectElement).value),
   );
   expect(levels.some((v) => v !== "none")).toBe(true);
-  await page.getByLabel(`Grant on #${channel("incidents")}`).selectOption("member");
+  await page
+    .getByLabel(`Grant on #${channel("incidents")}`)
+    .selectOption("member");
   await accessible(page);
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByLabel("Command to run").fill("python /opt/helper/run.py");

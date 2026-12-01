@@ -510,3 +510,48 @@ export interface RoleDefaults {
     names: string[];
   }[];
 }
+
+export type Where = "anywhere" | "world" | "new";
+
+export interface GuideStep {
+  command: string;
+  why: string;
+}
+
+export interface McpSetup {
+  notice: string;
+  servers: string[];
+  steps: GuideStep[];
+}
+
+export interface GuideOption {
+  flags: string;
+  help: string;
+}
+
+export interface GuideCommand {
+  name: string;
+  usage: string;
+  summary: string;
+  help: string;
+  where: Where;
+  where_words: string;
+  options: GuideOption[];
+}
+
+export interface GuideJob {
+  id: string;
+  title: string;
+  when: string;
+  where: Where;
+  where_words: string;
+  steps: GuideStep[];
+  screen: string | null;
+  screen_words: string | null;
+}
+
+export interface Guide {
+  jobs: GuideJob[];
+  commands: GuideCommand[];
+  everywhere: GuideOption[];
+}

@@ -9,6 +9,7 @@ import { PortalError, get, send, useApi } from "../api";
 import type {
   AgentDraft,
   Company,
+  McpSetup,
   PreflightCheck,
   RoleDefaults,
   RunHandle,
@@ -225,10 +226,12 @@ function Connect({
   const [accepted, setAccepted] = useState(
     draft.fields.reduced_guarantees === "accepted",
   );
-  const notice = useApi<{ notice: string }>(
+  const notice = useApi<McpSetup>(
     mode === "remote" ? "/onboarding/remote-notice" : null,
   );
   const remote = mode === "remote";
+  // A remote agent comes in through an MCP server: without one there is nothing to go on to.
+  const needsServer = remote && notice.data?.servers.length === 0;
   return (
     <>
       <h2 id="step-title">How does the agent connect?</h2>
@@ -248,7 +251,7 @@ function Connect({
             [
               "remote",
               "Remote gateway",
-              "The agent stays on its vendor's platform and comes in through an MCP server exposed to it. Reduced protections.",
+              "The agent stays on its vendor's platform and comes in through an MCP server exposed to it. Reduced protections. This is not where a model gateway goes: that is step 2.",
             ],
           ] as const
         ).map(([value, title, meta]) => (
@@ -266,6 +269,37 @@ function Connect({
           </label>
         ))}
       </div>
+      {needsServer && notice.data ? (
+        <section className="card setup" aria-label="Add an MCP server first">
+          <h3>This world needs an MCP server first</h3>
+          <p>
+            A remote agent reaches the world only through an MCP server, and
+            this world has none. The world builds one from the tool list of the
+            MCP server your agent uses today: its tool names, descriptions and
+            input schemas, exported to a file. Nothing is fetched from the real
+            server.
+          </p>
+          <ol className="commands">
+            {notice.data.steps.map((step) => (
+              <li key={step.command}>
+                <code>{step.command}</code>
+                <span className="muted">{step.why}</span>
+              </li>
+            ))}
+          </ol>
+          <p>
+            Run these in a terminal, in this world's folder. Or do the first
+            three here: <Link to="/worlds/import">Import a description</Link>.
+            Then come back to this step. Only tools that map onto the world's
+            systems are served; the rest are listed and left out.{" "}
+            <Link to="/commands#remote">All the steps for a remote agent</Link>
+          </p>
+          <p className="muted">
+            If your agent can run as a container, choose Hosted container: it
+            needs no MCP server.
+          </p>
+        </section>
+      ) : null}
       {remote ? (
         <div className="notice" role="note" aria-label="Reduced protections">
           <p>{notice.data?.notice ?? "…"}</p>
@@ -321,7 +355,7 @@ function Connect({
                 },
           )
         }
-        disabled={remote ? !accepted : !image.trim()}
+        disabled={remote ? !accepted || needsServer : !image.trim()}
       />
     </>
   );
