@@ -15,6 +15,8 @@ Each system is asked in its own way:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import hashlib
 import ssl
@@ -78,7 +80,7 @@ class Held(NamedTuple):
 
 def held_certificates() -> list[Held]:
     """The certificates this computer's trust store holds, to find a company's root among.
-    Empty where the store cannot be listed (Windows, for now)."""
+    Empty where the store cannot be listed."""
     system = host_os()
     if system == "macos":
         return [
@@ -102,7 +104,62 @@ def held_certificates() -> list[Held]:
             *(Held(d, True) for d in added),
             *(Held(d, False) for d in shipped if d not in added),
         ]
+    if system == "windows":
+        return _windows_store()
     return []
+
+
+# Windows keeps the roots Microsoft distributes for other authorities in a store of their
+# own (AuthRoot), and Microsoft's own roots in Root, beside whatever an administrator or a
+# group policy adds. So a root counts as added when it is in Root, is not in AuthRoot and
+# is not Microsoft's. The intermediate store (CA) is listed too: a chain is climbed
+# through it.
+WINDOWS_LISTING = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$shipped = @{}
+Get-ChildItem Cert:\LocalMachine\AuthRoot, Cert:\CurrentUser\AuthRoot |
+  ForEach-Object { $shipped[$_.Thumbprint] = 1 }
+foreach ($store in 'Root', 'AuthRoot', 'CA') {
+  Get-ChildItem "Cert:\LocalMachine\$store", "Cert:\CurrentUser\$store" |
+    ForEach-Object {
+      $ours = $store -eq 'Root' -and -not $shipped.ContainsKey($_.Thumbprint)
+      $ours = $ours -and $_.Subject -notmatch 'Microsoft'
+      $kind = if ($ours) { 'added' } else { 'shipped' }
+      "$kind $([Convert]::ToBase64String($_.RawData))"
+    }
+}
+exit 0
+"""
+
+
+def parse_windows_listing(text: str) -> list[Held]:
+    """What the listing printed: a line for each certificate, its kind and its bytes."""
+    found: dict[bytes, bool] = {}
+    for line in text.splitlines():
+        kind, _, encoded = line.strip().partition(" ")
+        if kind not in ("shipped", "added") or not encoded:
+            continue
+        try:
+            der = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        # Held in more than one store, a certificate is added only if every copy is.
+        found[der] = found.get(der, True) and kind == "added"
+    return [Held(der, added) for der, added in found.items()]
+
+
+def _windows_store() -> list[Held]:
+    try:
+        done = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LISTING],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_windows_listing(done.stdout) if done.returncode == 0 else []
 
 
 def _keychain(keychains: list[str]) -> list[bytes]:

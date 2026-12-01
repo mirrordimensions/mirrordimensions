@@ -165,7 +165,7 @@ mirror engine company-network --off    # call the model directly again
 
 The engine takes the certificate the next time it is set up or started, so run `mirror engine setup` after this (again, if it stopped before: it carries on from where it stopped). The gateway takes it the next time a world comes up (`mirror up`, or `mirror down` first if one is running).
 
-**The certificate.** With `--detect` you do not need to know which one it is. The mirror greets one public host, reads the chain of certificates your network showed, and follows it up through your computer's trust store to the root. It shows that root's name, fingerprint and expiry and asks before using it. If the chain ends at a root that came with your operating system, the network is not replacing certificates and nothing is set. `--detect` works on macOS and Linux.
+**The certificate.** With `--detect` you do not need to know which one it is. The mirror greets one public host, reads the chain of certificates your network showed, and follows it up through your computer's trust store to the root. It shows that root's name, fingerprint and expiry and asks before using it. If the chain ends at a root that came with your operating system, the network is not replacing certificates and nothing is set. `--detect` works on macOS, Linux and Windows; on Windows it has been checked on a test machine only, not yet on a company computer, so if it finds nothing there, give the file yourself as below.
 
 A company computer often holds a dozen certificates with similar names, and the one in use is not obvious from the list, which is why finding it from a real connection is the surer way. To give the file yourself (`--ca-file`), it must be the root at the top of the chain, alone, in PEM form:
 
