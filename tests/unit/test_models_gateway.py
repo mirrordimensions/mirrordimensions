@@ -293,3 +293,17 @@ def test_apis_under_different_paths_on_one_host_are_told_apart() -> None:
     assert compatible is not None and compatible.provider == "openai"
     assert m.credential_headers(own, [])[0][0] == "x-goog-api-key"
     assert m.credential_headers(compatible, [])[0] == ("authorization", "Bearer AIza-real")
+
+
+def test_azure_s_older_api_takes_its_key_in_a_header_of_its_own() -> None:
+    azure = m.Route(
+        provider="openai",
+        credential="az-real",
+        scheme="api-key",
+        base_path="/openai/deployments/gpt-4o-prod",
+    )
+    path = "/openai/deployments/gpt-4o-prod/chat/completions?api-version=2024-06-01"
+    assert m.is_inference(azure, "POST", path)
+    assert not m.is_inference(azure, "POST", "/openai/deployments/another/chat/completions")
+    sent = [("api-key", "placeholder"), ("accept", "*/*")]
+    assert m.credential_headers(azure, sent) == [("accept", "*/*"), ("api-key", "az-real")]

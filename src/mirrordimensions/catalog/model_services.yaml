@@ -448,3 +448,15 @@ services:
     checked: "2026-11-30"
     sources: ["https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-rest-api"]
     notes: "Use a programmatic access token; the other kinds of token expire. The variable name is this catalog's choice. Give your account's host with --host."
+  - id: azure-openai-deployments
+    name: "Azure OpenAI (deployments API)"
+    api: openai
+    host: ""
+    host_form: "<your resource>.openai.azure.com"
+    base_path: "/v1"
+    path_form: "/openai/deployments/<deployment>"
+    scheme: api-key
+    key_env: AZURE_OPENAI_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference"]
+    notes: "The older API, one route for each deployment: a request carries api-version in its address, which is passed on as sent. Prefer azure-openai (the v1 API) where your resource offers it. Give your resource's host with --host and the deployment's path with --base-path."

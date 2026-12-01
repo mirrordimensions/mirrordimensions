@@ -195,3 +195,21 @@ def test_the_gateway_latency_limit_is_10_ms_unless_raised_and_always_named() -> 
     (raised,) = [c for c in transparency_suite(plan, probe, 20.0) if c.name.startswith("Latency")]
     assert raised.outcome == "pass"
     assert "limit 20 ms, raised from the default 10 ms" in raised.detail
+
+
+def test_a_key_exported_again_is_used_from_the_next_run() -> None:
+    plan = sandbox.plan_from(MANIFEST)
+    plan.models[0].ip, plan.models[0].port, plan.models[0].credential = "203.0.113.20", 443, "tok-1"
+    current = sandbox.routes_json(plan, [])
+    route = "api.anthropic.com"
+    # The same key, or none in the environment: nothing changes.
+    for given in (None, {}, {"primary": "tok-1"}, {"another": "tok-9"}):
+        same = json.loads(sandbox.refreshed_routes(current, plan, None, given))
+        assert same["routes"][route]["model"]["credential"] == "tok-1"
+        assert same["secrets"] == ["tok-1"]
+    fresh = json.loads(sandbox.refreshed_routes(current, plan, None, {"primary": "tok-2"}))
+    assert fresh["routes"][route]["model"]["credential"] == "tok-2"
+    # Both are redacted: the earlier one is in captures already made.
+    assert fresh["secrets"] == ["tok-1", "tok-2"]
+    # Where the route goes does not change with its key.
+    assert fresh["routes"][route]["upstream"] == "https://203.0.113.20:443"

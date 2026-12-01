@@ -13,6 +13,7 @@ page.
 from __future__ import annotations
 
 import base64
+import re
 import socket
 import ssl
 import subprocess
@@ -80,6 +81,7 @@ class Finding(BaseModel):
 class NetworkReport(BaseModel):
     findings: list[Finding]
     proxy_script: str = ""
+    proxies_named: list[str] = []
     advice: list[str] = []
 
     @property
@@ -150,6 +152,33 @@ def proxy_script() -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return script_in(done.stdout)
+
+
+_NAMED_PROXY = re.compile(r"\bPROXY\s+([A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5})")
+
+
+def proxies_named(text: str) -> list[str]:
+    """The proxies a proxy script names, in the order they appear. The script is read as
+    text and never run: it is a program from the network, and only a browser's sandbox
+    is a fit place to run it. So this cannot say which proxy the script would pick for a
+    given address, only which ones it knows."""
+    found: list[str] = []
+    for name in _NAMED_PROXY.findall(text):
+        if name.lower() not in (n.lower() for n in found):
+            found.append(name)
+    return found[:6]
+
+
+def fetch_script(url: str, timeout: float = 6.0) -> str:
+    """A proxy script's text, or nothing if it cannot be had."""
+    if not url.startswith(("http://", "https://")):
+        return ""
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "mirror"})  # noqa: S310
+        with urllib.request.urlopen(request, timeout=timeout, context=outbound_context()) as got:  # noqa: S310
+            return got.read(512_000).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
 
 
 def script_in(settings: str) -> str:
@@ -456,7 +485,7 @@ def ways_past(findings: list[Finding]) -> list[str]:
     return ways
 
 
-def advice(findings: list[Finding], script: str) -> list[str]:
+def advice(findings: list[Finding], script: str, named: list[str] | None = None) -> list[str]:
     """What the findings mean and what to do, in the order to do it."""
     said: list[str] = []
     here = [f for f in findings if f.seen_from == "this computer"]
@@ -472,6 +501,14 @@ def advice(findings: list[Finding], script: str) -> list[str]:
             "scripts and connects directly. Set HTTPS_PROXY to your company's proxy, "
             "then run this again."
         )
+        if named:
+            said.append(
+                "The script names these proxies: "
+                + ", ".join(named)
+                + ". It was read, not run, so which one it would pick is not known: try the "
+                "first (export HTTPS_PROXY=http://" + named[0] + "), and for model calls: "
+                "mirror engine company-network --proxy " + named[0] + "."
+            )
     if refused:
         said.append(
             "Through the proxy, these failed: "
@@ -560,4 +597,10 @@ def check(
         findings = [f.model_copy(update={"engine_trusts": True}) for f in findings]
     if engine is not None:
         findings += from_engine(engine, system, arch)
-    return NetworkReport(findings=findings, proxy_script=script, advice=advice(findings, script))
+    named = proxies_named(fetch_script(script)) if script else []
+    return NetworkReport(
+        findings=findings,
+        proxy_script=script,
+        proxies_named=named,
+        advice=advice(findings, script, named),
+    )
