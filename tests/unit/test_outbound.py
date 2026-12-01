@@ -332,9 +332,9 @@ def test_a_failed_model_call_is_explained_to_the_operator(tmp_path: Path) -> Non
     recovered: Any = _Docker(None, log + "\n" + event(MODEL_HOST, None))
     assert sandbox.last_model_error(recovered, MODEL_HOST) == ""
     why, fix = outbound.explain(error, outbound.Outbound())
-    assert "replaces certificates" in why and "--ca-file" in fix
+    assert "replaces certificates" in why and "--detect --host" in fix
     why, fix = outbound.explain(error, _company(tmp_path))
-    assert "CN=Northfield Network Security" in why and "mirror engine network" in fix
+    assert "CN=Northfield Network Security" in why and "--detect --host" in fix
     refused = "Upstream proxy 10.9.8.7:8080 refused HTTP CONNECT request: 407 Proxy Authentication Required"
     why, fix = outbound.explain(refused, _company(tmp_path))
     assert "sign-in" in why and outbound.SIGN_IN_ENV in fix
@@ -392,7 +392,7 @@ def test_the_command_shows_sets_and_removes(
     assert outbound.SIGN_IN_ENV in done.output
     document = run.invoke(app, ["--json", "engine", "company-network"])
     told = json.loads(document.output)
-    assert told["proxy"] == "10.1.2.3:3128" and "pem" not in told["root"]
+    assert told["proxy"] == "10.1.2.3:3128" and "pem" not in told["roots"][0]
     both = run.invoke(app, ["engine", "company-network", "--off", "--proxy", "10.1.2.3:3128"])
     assert both.exit_code != 0 and outbound.load().proxy == "10.1.2.3:3128"
     assert run.invoke(app, ["engine", "company-network", "--off"]).exit_code == 0
@@ -479,14 +479,16 @@ def test_the_root_goes_into_the_engine_s_trust_store_and_out_again(tmp_path: Pat
         pytest.skip("needs bash")
     company = _company(tmp_path)
     assert company.root is not None
-    store = tmp_path / "store" / "company-root.crt"
-    calls = tmp_path / "calls"
+    state, store, calls = tmp_path / "state", tmp_path / "store", tmp_path / "calls"
+    state.mkdir()
 
     def run(setting: outbound.Outbound) -> str:
         body = outbound.for_engine(part, setting).replace(
-            "/usr/local/share/ca-certificates/company-root.crt", str(store)
+            "ROOT_STORE=/usr/local/share/ca-certificates", f'ROOT_STORE="{store}"'
         )
-        prelude = f'set -eu\nupdate-ca-certificates() {{ echo run >> "{calls}"; }}\n'
+        prelude = (
+            f'set -eu\nSTATE="{state}"\nupdate-ca-certificates() {{ echo run >> "{calls}"; }}\n'
+        )
         done = subprocess.run(
             ["bash", "-c", prelude + body + '\necho "changed=$ROOT_CHANGED"'],
             capture_output=True,
@@ -495,13 +497,29 @@ def test_the_root_goes_into_the_engine_s_trust_store_and_out_again(tmp_path: Pat
         )
         return done.stdout.strip()
 
-    assert run(outbound.Outbound()) == "changed=no" and not store.exists()
+    def stored() -> list[bytes]:
+        found = sorted(store.glob("company-root*.crt")) if store.is_dir() else []
+        return [der for file in found for der in trust.certificates_in(file.read_text())]
+
+    assert run(outbound.Outbound()) == "changed=no" and stored() == []
     assert run(company) == "changed=yes"
-    assert trust.certificates_in(store.read_text()) == trust.certificates_in(company.root.pem)
+    assert stored() == trust.certificates_in(company.root.pem)
     # Unchanged the next time: the trust store is not rebuilt, and Docker is not restarted.
     assert run(company) == "changed=no"
-    assert run(outbound.Outbound()) == "changed=yes" and not store.exists()
-    assert calls.read_text().count("run") == 2
+    # A second root (a company's internal one, beside the one its network re-signs with):
+    # each goes into the store as a file of its own.
+    second = outbound.read_root(
+        _file(tmp_path, _certificate("Northfield Internal Root")), lambda _pem: True, NOW
+    )
+    both = company.model_copy(deep=True)
+    assert both.add(second) and not both.add(second)
+    assert run(both) == "changed=yes"
+    assert len(list(store.glob("company-root*.crt"))) == 2
+    assert stored() == trust.certificates_in(both.pem) and len(stored()) == 2
+    # Back to one, then none: what is no longer given is taken out.
+    assert run(company) == "changed=yes" and len(stored()) == 1
+    assert run(outbound.Outbound()) == "changed=yes" and stored() == []
+    assert calls.read_text().count("run") == 4
 
 
 def test_a_root_that_does_not_match_is_said_to_be_the_wrong_one(tmp_path: Path) -> None:
@@ -645,7 +663,7 @@ def test_the_command_finds_the_root_and_still_asks(
     run = CliRunner()
     pem = _certificate()
     company = findroot.Found(pem, "CN=Northfield Network Security", True, ["CN=github.com"])
-    monkeypatch.setattr(findroot, "find", lambda: company)
+    monkeypatch.setattr(findroot, "find", lambda _host=None: company)
     monkeypatch.setattr(trust, "system_trusts", lambda _pem: True)
     declined = run.invoke(app, ["--no-color", "engine", "company-network", "--detect"], input="n\n")
     assert declined.exit_code == 1 and not no_company_network.exists()
@@ -657,7 +675,7 @@ def test_the_command_finds_the_root_and_still_asks(
     # On a network that replaces nothing, nothing is set.
     outbound.clear()
     public = findroot.Found(pem, "CN=A Public Root", False, ["CN=github.com"])
-    monkeypatch.setattr(findroot, "find", lambda: public)
+    monkeypatch.setattr(findroot, "find", lambda _host=None: public)
     nothing = run.invoke(app, ["--no-color", "engine", "company-network", "--detect"])
     assert nothing.exit_code == 0 and "nothing to set" in nothing.output
     assert not no_company_network.exists()
@@ -671,3 +689,76 @@ def test_this_computer_s_trust_store_can_be_listed() -> None:
         assert held == []
     else:
         assert any(not item.added for item in held)
+
+
+def test_a_company_with_two_roots_gives_both_everywhere(tmp_path: Path) -> None:
+    # The root the network re-signs outside traffic with, and the one the company's own
+    # model gateway is signed by.
+    company = _company(tmp_path)
+    internal = outbound.read_root(
+        _file(tmp_path, _certificate("Northfield Internal Root")), lambda _pem: True, NOW
+    )
+    assert company.add(internal)
+    assert [r.subject for r in company.roots] == [
+        "CN=Northfield Network Security",
+        "CN=Northfield Internal Root",
+    ]
+    assert len(trust.certificates_in(company.pem)) == 2
+    assert company.summary == ["certificate", "proxy"]
+    # Kept, read back, and counted once however often it is added.
+    outbound.save(company)
+    again = outbound.load()
+    assert [r.fingerprint for r in again.roots] == [r.fingerprint for r in company.roots]
+    assert not again.add(internal)
+    # The gateway is handed both, and so is an agent's build.
+    plan = sandbox.plan_from(MANIFEST)
+    open_model_routes(plan, ENV, _resolver({"proxy.northfield.internal": "10.9.8.7"})[0], company)
+    assert trust.certificates_in(plan.outbound_root.decode()) == trust.certificates_in(company.pem)
+    # A setting written before there could be more than one still reads.
+    old = {"root": company.root.model_dump() if company.root else None, "proxy": None}
+    assert len(outbound.Outbound.model_validate(old).roots) == 1
+    # And there is a limit to how many a computer holds.
+    full = outbound.Outbound()
+    for n in range(outbound.MAX_ROOTS):
+        made = _file(tmp_path, _certificate(f"Root {n}"))
+        assert full.add(outbound.read_root(made, lambda _pem: True, NOW))
+    with pytest.raises(MirrorError, match="already holds"):
+        full.add(internal)
+
+
+def test_a_wrong_root_points_at_the_host_s_own(tmp_path: Path) -> None:
+    error = "Certificate verify failed: unable to get local issuer certificate"
+    why, fix = outbound.explain(error, _company(tmp_path))
+    assert "CN=Northfield Network Security" in why
+    assert "--detect --host" in fix and "mirror up" in fix
+    assert "--detect --host" in outbound.explain(error, outbound.Outbound())[1]
+
+
+def test_the_command_adds_a_second_root_for_a_named_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_company_network: Path
+) -> None:
+    run = CliRunner()
+    first, second = _certificate(), _certificate("Northfield Internal Root")
+    asked: list[str | None] = []
+
+    def find(host: str | None = None) -> findroot.Found:
+        asked.append(host)
+        pem, name = (second, "Northfield Internal Root") if host != findroot.HOST else (first, "x")
+        return findroot.Found(pem, f"CN={name}", True, ["CN=leaf"])
+
+    monkeypatch.setattr(findroot, "find", find)
+    monkeypatch.setattr(trust, "system_trusts", lambda _pem: True)
+    command = ["--no-color", "engine", "company-network", "--detect"]
+    assert run.invoke(app, command, input="y\n").exit_code == 0
+    host = "models.northfield-logistics.com"
+    added = run.invoke(app, [*command, "--host", host], input="y\n")
+    assert added.exit_code == 0 and asked == [findroot.HOST, host]
+    assert len(outbound.load().roots) == 2
+    # The same one again changes nothing and does not ask.
+    same = run.invoke(app, [*command, "--host", host])
+    assert same.exit_code == 0 and "already set" in same.output
+    assert len(outbound.load().roots) == 2
+    shown = run.invoke(app, ["--no-color", "engine", "company-network"])
+    assert shown.output.count("Certificate  ") == 2
+    told = json.loads(run.invoke(app, ["--json", "engine", "company-network"]).output)
+    assert len(told["roots"]) == 2 and all("pem" not in r for r in told["roots"])

@@ -396,11 +396,13 @@ def ensure_image(docker: Docker, agent: Agent) -> str | None:
             for p in sorted(folder.rglob("*"))
             if p.is_file()
         }
-        root = outbound.load().root
-        context[BUILD_ROOT] = root.pem.encode() if root else b""
+        company = outbound.load()
+        context[BUILD_ROOT] = company.pem.encode()
         _ensure_base_images(docker, context.get("Dockerfile", b"").decode("utf-8", "replace"))
         docker.build(context, agent.image)
-        held = _root_left_in(docker, agent.image, root.pem) if root else ""
+        held = ""
+        for root in company.roots:
+            held = held or _root_left_in(docker, agent.image, root.pem)
         if held:
             docker.remove_image(agent.image)
             raise MirrorError(
