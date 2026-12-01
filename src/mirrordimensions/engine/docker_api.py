@@ -410,9 +410,18 @@ class Docker:
         user: str | None = None,
         env: dict[str, str] | None = None,
     ) -> RunOutput:
-        result: Any = self._client.containers.get(name).exec_run(
-            command, user=user or "", demux=False, environment=env
-        )
+        try:
+            result: Any = self._client.containers.get(name).exec_run(
+                command, user=user or "", demux=False, environment=env
+            )
+        except NotFound as exc:
+            raise MirrorError(
+                f"The sandbox's container {name} is gone.",
+                "It was there when this started. The sandbox was brought down, or another "
+                "world took over the engine while this was running.",
+                "Bring this world's sandbox back and try again: mirror up (during a build: "
+                "mirror world create --resume).",
+            ) from exc
         output = (result.output or b"").decode("utf-8", "replace")
         return RunOutput(exit_code=int(result.exit_code), output=output)
 

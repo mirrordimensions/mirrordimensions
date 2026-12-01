@@ -23,6 +23,7 @@ from mirrordimensions.project import Project
 from mirrordimensions.service import agents as agents_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service.changes import Change
+from mirrordimensions.service.engine_use import engine_in_use
 from mirrordimensions.twins.base import get_twin
 from mirrordimensions.world import naming
 
@@ -473,7 +474,7 @@ def apply_changes(project: Project, on_step: Callable[[str], None] | None = None
         sandbox_svc.down(project)
         sandbox_svc.up(project, on_step=say)
     if ours():
-        with ProjectLock(project.state_dir, "apply"):
+        with ProjectLock(project.state_dir, "apply"), engine_in_use(project, "apply"):
             sandbox.refresh_routes(docker, plan)
             changes_svc.record_applied(project, manifest)
         say("The gateway has the current rules and visibility")
