@@ -265,10 +265,37 @@ def add_model_route(
     credential_env: str | None = None,
     hosted_tools: str = "block",
     name: str | None = None,
+    service: str | None = None,
+    scheme: str | None = None,
+    base_path: str | None = None,
 ) -> str:
-    """Add a model route to mirror.yaml (or find the one already there); return its name."""
+    """Add a model route to mirror.yaml (or find the one already there); return its name.
+    With `service`, a cloud route is written from the catalog (catalog/models.py)."""
+    from mirrordimensions.catalog import models as model_services
     from mirrordimensions.service.systems import edit_manifest  # pyright: ignore[reportPrivateUsage]
 
+    if where == "cloud" and service:
+        route = model_services.get(service).route(name, host, credential_env, scheme, base_path)
+        route["hosted_tools"] = hosted_tools
+        try:
+            ModelRoute.model_validate(route)
+        except ValueError as exc:
+            raise MirrorError(
+                "That does not make a valid model route.",
+                str(exc).splitlines()[-1].strip(),
+                "Give the host as a name only, without https://.",
+            ) from exc
+        found = next((m for m in _manifest(project).models if m.host == route["host"]), None)
+        if found is not None:
+            return found.name
+
+        def add(data: Any) -> None:
+            if not data.get("models"):
+                data["models"] = []
+            data["models"].append(route)
+
+        edit_manifest(project, add)
+        return str(route["name"])
     if where == "in-sandbox":
         raise MirrorError(
             "A model inside the sandbox is not available yet.",
