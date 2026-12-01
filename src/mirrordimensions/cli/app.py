@@ -2509,6 +2509,14 @@ def engine_company_network(
             help="Find your company's root in this computer's trust store, from how this network signs.",
         ),
     ] = False,
+    host: Annotated[
+        str | None,
+        typer.Option(
+            "--host",
+            help="With --detect: the host to look at (default github.com). Give your model's "
+            "host to find the root a company service of its own is signed by.",
+        ),
+    ] = None,
     off: Annotated[
         bool, typer.Option("--off", help="Go back to calling the model directly.")
     ] = False,
@@ -2534,13 +2542,13 @@ def engine_company_network(
         )
     found = None
     if detect:
-        found = findroot.find()
-        st.out.line(f"{findroot.HOST} showed a chain that ends at:")
+        found = findroot.find(host or findroot.HOST)
+        st.out.line(f"{host or findroot.HOST} showed a chain that ends at:")
         st.out.line(f"  {found.subject}")
         if not found.added:
             st.out.ok(
-                "That root came with this computer's operating system: this network is not "
-                "replacing certificates here, so there is nothing to set."
+                "That root came with this computer's operating system: certificates are not "
+                "replaced for this host, so there is nothing to set for it."
             )
             if proxy is None:
                 return
@@ -2556,22 +2564,23 @@ def engine_company_network(
     setting = outbound.load()
     if ca_file is None and proxy is None and not detect:
         if st.out.json_mode:
-            st.out.document(setting.model_dump(exclude={"root": {"pem"}}))
+            shown = [r.model_dump(exclude={"pem"}) for r in setting.roots]
+            st.out.document({"roots": shown, "proxy": setting.proxy})
             return
         if not setting.summary:
             st.out.line("Model calls go straight to the provider: no company network is set.")
             st.out.line(f"To set one: {outbound.COMMAND} --detect [--proxy host:port]")
             return
-        if setting.root:
-            st.out.line(f"Certificate  {setting.root.subject}")
-            st.out.line(f"             SHA-256 {setting.root.fingerprint}")
-            st.out.line(f"             expires {setting.root.expires}")
+        for held in setting.roots:
+            st.out.line(f"Certificate  {held.subject}")
+            st.out.line(f"             SHA-256 {held.fingerprint}")
+            st.out.line(f"             expires {held.expires}")
         if setting.proxy:
             st.out.line(f"Proxy        {setting.proxy}")
         st.out.line(
-            "The certificate goes to the engine's own trust store and to the gateway; the "
-            "proxy to the gateway only. No container an agent can reach holds either. "
-            "To remove: --off"
+            "Certificates go to the engine's own trust store and to the gateway; the proxy "
+            "to the gateway only. No container an agent can reach holds either. To add "
+            "another certificate: --detect --host <a host it signs>. To remove all: --off"
         )
         return
     if found is not None and found.added:
@@ -2593,9 +2602,14 @@ def engine_company_network(
             "this root signed them. Whoever holds its key can then read model calls, "
             "including your provider key: on a company network, that is the company."
         )
-        if not yes and not typer.confirm("Is this your company's root?", default=False):
-            raise typer.Exit(1)
-        setting.root = root
+        if any(held.fingerprint == root.fingerprint for held in setting.roots):
+            st.out.ok("This root is already set.")
+            if proxy is None:
+                return
+        else:
+            if not yes and not typer.confirm("Is this your company's root?", default=False):
+                raise typer.Exit(1)
+            setting.add(root)
     if proxy is not None:
         setting.proxy = outbound.read_proxy(proxy)
     outbound.save(setting)

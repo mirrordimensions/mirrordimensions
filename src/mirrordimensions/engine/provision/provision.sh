@@ -19,16 +19,24 @@ trap 'echo "$STAGE" > "$FAILED"' ERR
 # engine's own trust store, which no container shares. Empty means none: one set before is
 # removed. Filled in by the driver, base64 of the PEM.
 COMPANY_ROOT_B64="__COMPANY_ROOT_B64__"
-COMPANY_ROOT=/usr/local/share/ca-certificates/company-root.crt
+# What was given (one root or several, one after another), kept to tell a change by.
+COMPANY_ROOT="$STATE/company-roots.pem"
+# The trust store takes one certificate a file.
+ROOT_STORE=/usr/local/share/ca-certificates
 ROOT_CHANGED=no
 root_before="$(sha256sum "$COMPANY_ROOT" 2>/dev/null || true)"
 if [ -n "$COMPANY_ROOT_B64" ]; then
-  mkdir -p "$(dirname "$COMPANY_ROOT")"
   printf '%s' "$COMPANY_ROOT_B64" | base64 -d > "$COMPANY_ROOT"
 else
   rm -f "$COMPANY_ROOT"
 fi
-if [ "$root_before" != "$(sha256sum "$COMPANY_ROOT" 2>/dev/null || true)" ]; then
+# An engine set up before there could be several roots holds one under an older name.
+if [ "$root_before" != "$(sha256sum "$COMPANY_ROOT" 2>/dev/null || true)" ] || [ -f "$ROOT_STORE/company-root.crt" ]; then
+  mkdir -p "$ROOT_STORE"
+  rm -f "$ROOT_STORE"/company-root*.crt
+  if [ -f "$COMPANY_ROOT" ]; then
+    awk -v store="$ROOT_STORE" '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (store "/company-root-" n ".crt") }' "$COMPANY_ROOT"
+  fi
   update-ca-certificates --fresh >/dev/null
   ROOT_CHANGED=yes
 fi

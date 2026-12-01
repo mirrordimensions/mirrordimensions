@@ -153,7 +153,7 @@ def open_model_routes(
     a cloud route leaves through the company's proxy: the firewall then holds the proxy's
     one address in place of the model's."""
     company = outbound.load() if company is None else company
-    plan.outbound_root = company.root.pem.encode() if company.root else b""
+    plan.outbound_root = company.pem.encode()
     proxy = _proxy_address(company.proxy, resolve) if company.proxy and plan.models else ""
     plan.proxy_sign_in = outbound.sign_in(environ) if proxy else None
     for model in plan.models:

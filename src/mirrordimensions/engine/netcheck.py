@@ -439,13 +439,13 @@ def ways_past(findings: list[Finding]) -> list[str]:
         return []
     ways: list[str] = []
     if any(f.outcome == "inspected" for f in bad):
-        root = outbound.load().root
-        if root is None:
+        held = outbound.load()
+        if not held.roots:
             ways.append(GIVE_ROOT)
         else:
             ways.append(
-                f"The engine was given the root you set ({root.subject}), and what it met is "
-                "not signed by it. Find the one this network uses: mirror engine "
+                f"The engine was given what you set ({held.subjects}), and what it met is "
+                "not signed by it. Add the one this network uses: mirror engine "
                 "company-network --detect."
             )
     ways.append(OPEN_NETWORK)
@@ -556,7 +556,7 @@ def check(
     """Greet every host from this computer and, given a running engine, from inside it."""
     script = proxy_script()
     findings = [probe(need, proxy_for(need.host), timeout) for need in needs(system, arch)]
-    if outbound.load().root is not None:
+    if outbound.load().roots:
         findings = [f.model_copy(update={"engine_trusts": True}) for f in findings]
     if engine is not None:
         findings += from_engine(engine, system, arch)
