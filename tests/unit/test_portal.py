@@ -352,7 +352,7 @@ def test_the_model_step_offers_the_catalog_and_writes_a_route_from_it(
     client, made = editable
     offered = client.get("/api/v1/models/services", headers=AUTH).json()
     ids = {s["id"] for s in offered}
-    assert {"anthropic", "openai", "openrouter", "litellm-anthropic"} <= ids
+    assert {"anthropic", "openai", "openrouter", "litellm", "bedrock", "gemini"} <= ids
     groq = next(s for s in offered if s["id"] == "groq")
     assert groq["base_path"] == "/openai/v1" and groq["key_env"] == "GROQ_API_KEY"
     client.post("/api/v1/agents/drafts", headers=WRITE, json={"name": "ops-agent"})

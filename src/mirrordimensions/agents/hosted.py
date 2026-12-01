@@ -140,9 +140,12 @@ def model_placeholders(plan: Plan) -> dict[str, str]:
             found[m.credential_env] = placeholder_key(
                 m.provider, plan.seed, m.name, service.key_prefix if service else None
             )
-        elsewhere = m.host != PROVIDER_HOSTS.get(m.provider) or m.base_path not in (None, "/v1")
-        if m.provider in BASE_URL_ENV and elsewhere:
-            found.setdefault(BASE_URL_ENV[m.provider], base_url(m.provider, m.host, m.base_path))
+        # Each API the host serves, the route's own first: a client of either kind is
+        # told where to go.
+        for provider, base_path in ((m.provider, m.base_path), *((p, b) for p, b, _ in m.also)):
+            elsewhere = m.host != PROVIDER_HOSTS.get(provider) or base_path not in (None, "/v1")
+            if provider in BASE_URL_ENV and elsewhere:
+                found.setdefault(BASE_URL_ENV[provider], base_url(provider, m.host, base_path))
     return found
 
 

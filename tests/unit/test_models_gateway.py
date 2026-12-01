@@ -225,3 +225,71 @@ def test_gemini_s_usage_and_text_are_read_whole_and_streamed() -> None:
     array = json.dumps(chunks).encode()
     assert "is rotated." in m.answer_text(array, False)
     assert m.usage("gemini", array, False)["input_tokens"] == 12
+
+
+def test_a_host_that_serves_several_apis_is_one_route() -> None:
+    # A company's gateway in front of many models: OpenAI's shape and Anthropic's messages
+    # on one host, one key.
+    route = m.route_from(
+        {
+            "provider": "openai",
+            "credential": "sk-real",
+            "hosted_tools": "block",
+            "also": [{"provider": "anthropic", "base_path": None, "scheme": None}],
+        }
+    )
+    chat = m.shape_for(route, "POST", "/v1/chat/completions")
+    messages = m.shape_for(route, "POST", "/v1/messages")
+    assert chat is not None and chat.provider == "openai"
+    assert messages is not None and messages.provider == "anthropic"
+    # Each API takes the key its own way, and its own tools are looked for.
+    sent = [("Authorization", "Bearer placeholder"), ("x-api-key", "placeholder")]
+    assert m.credential_headers(chat, sent) == [("authorization", "Bearer sk-real")]
+    assert m.credential_headers(messages, sent) == [("x-api-key", "sk-real")]
+    assert messages.hosted_tools == "block" and messages.credential == "sk-real"
+    # Still inference only: what is an inference path of neither is refused.
+    assert m.shape_for(route, "POST", "/v1/files") is None
+    assert m.shape_for(route, "GET", "/v1/models") is None
+    # One kind of key for the whole gateway, when it is set so.
+    forced = m.route_from(
+        {
+            "provider": "openai",
+            "credential": "sk-real",
+            "scheme": "bearer",
+            "also": [{"provider": "anthropic"}],
+        }
+    )
+    both = m.shape_for(forced, "POST", "/v1/messages")
+    assert both is not None
+    assert m.credential_headers(both, sent) == [("authorization", "Bearer sk-real")]
+
+
+def test_apis_under_different_paths_on_one_host_are_told_apart() -> None:
+    bedrock = m.route_from(
+        {
+            "provider": "openai",
+            "base_path": "/openai/v1",
+            "credential": "k",
+            "also": [{"provider": "anthropic", "base_path": "/anthropic/v1"}],
+        }
+    )
+    first = m.shape_for(bedrock, "POST", "/openai/v1/chat/completions")
+    second = m.shape_for(bedrock, "POST", "/anthropic/v1/messages")
+    assert first is not None and first.provider == "openai"
+    assert second is not None and second.provider == "anthropic"
+    assert m.shape_for(bedrock, "POST", "/v1/messages") is None
+    assert m.shape_for(bedrock, "POST", "/model/anthropic.claude/invoke") is None
+    gemini = m.route_from(
+        {
+            "provider": "gemini",
+            "base_path": "/v1beta",
+            "credential": "AIza-real",
+            "also": [{"provider": "openai", "base_path": "/v1beta/openai"}],
+        }
+    )
+    own = m.shape_for(gemini, "POST", "/v1beta/models/gemini-2.5-flash:generateContent")
+    compatible = m.shape_for(gemini, "POST", "/v1beta/openai/chat/completions")
+    assert own is not None and own.provider == "gemini"
+    assert compatible is not None and compatible.provider == "openai"
+    assert m.credential_headers(own, [])[0][0] == "x-goog-api-key"
+    assert m.credential_headers(compatible, [])[0] == ("authorization", "Bearer AIza-real")
