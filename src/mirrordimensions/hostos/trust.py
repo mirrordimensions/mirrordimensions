@@ -148,18 +148,26 @@ def parse_windows_listing(text: str) -> list[Held]:
     return [Held(der, added) for der, added in found.items()]
 
 
-def _windows_store() -> list[Held]:
+def windows_listing() -> tuple[int, str, str]:
+    """Run the listing: its exit code, what it printed, and what it complained of. The
+    script is handed over encoded, so no quoting stands between here and PowerShell."""
+    encoded = base64.b64encode(WINDOWS_LISTING.encode("utf-16-le")).decode()
     try:
         done = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LISTING],
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
             capture_output=True,
             text=True,
             timeout=90,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return parse_windows_listing(done.stdout) if done.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError) as exc:
+        return -1, "", str(exc)
+    return done.returncode, done.stdout, done.stderr
+
+
+def _windows_store() -> list[Held]:
+    code, printed, _ = windows_listing()
+    return parse_windows_listing(printed) if code == 0 else []
 
 
 def _keychain(keychains: list[str]) -> list[bytes]:
