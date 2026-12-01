@@ -102,11 +102,11 @@ class App(StrictModel):
 class Credential(StrictModel):
     inject: Literal["header"] = "header"
     from_env: EnvName
-    scheme: Literal["bearer", "x-api-key"] | None = Field(
+    scheme: Literal["bearer", "x-api-key", "api-key"] | None = Field(
         None,
         description="How the key is sent, when a gateway in front of the model wants it "
-        "another way than the provider does: bearer (Authorization: Bearer <key>) or "
-        "x-api-key. Left out, the provider's own way.",
+        "another way than the provider does: bearer (Authorization: Bearer <key>), "
+        "x-api-key, or api-key (Azure). Left out, the provider's own way.",
     )
 
 
@@ -126,7 +126,7 @@ class AlsoApi(StrictModel):
 
     provider: Literal["anthropic", "openai", "gemini"]
     base_path: str | None = Field(None, pattern=r"^(/[A-Za-z0-9._~-]+)*$")
-    scheme: Literal["bearer", "x-api-key"] | None = None
+    scheme: Literal["bearer", "x-api-key", "api-key"] | None = None
 
 
 class ModelRoute(StrictModel):

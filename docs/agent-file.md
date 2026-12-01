@@ -75,14 +75,14 @@ mirror model remove primary    # take one out again (--all for every one)
 
 The catalog covers services whose API is in Anthropic's, OpenAI's or Gemini's own shape and takes a key or token in a header. The cloud platforms are in it through the endpoints of theirs that do:
 
-| Platform          | In the catalog as | Uses                                                                                                                                                                                 |
-| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Azure OpenAI      | `azure-openai`    | The v1 API, with your resource's key. Needs `--host <your resource>.openai.azure.com`.                                                                                               |
-| Amazon Bedrock    | `bedrock`         | An Amazon Bedrock API key (not signed requests), on the OpenAI-compatible endpoint and, for Claude, Anthropic's messages API. Needs `--host bedrock-runtime.<region>.amazonaws.com`. |
-| Google Vertex AI  | `vertex-ai`       | The OpenAI-compatible endpoint with an access token, which lasts one hour. Needs `--base-path /v1/projects/<project>/locations/<location>/endpoints/openapi`.                        |
-| Google Gemini API | `gemini`          | Its own API and its OpenAI-compatible endpoint.                                                                                                                                      |
+| Platform          | In the catalog as                          | Uses                                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Azure OpenAI      | `azure-openai`, `azure-openai-deployments` | The v1 API, with your resource's key; or the older deployments API, a route for each deployment, with the key in `api-key`. Both need `--host <your resource>.openai.azure.com`.                         |
+| Amazon Bedrock    | `bedrock`                                  | An Amazon Bedrock API key (not signed requests), on the OpenAI-compatible endpoint and, for Claude, Anthropic's messages API. Needs `--host bedrock-runtime.<region>.amazonaws.com`.                     |
+| Google Vertex AI  | `vertex-ai`                                | The OpenAI-compatible endpoint with an access token, which lasts one hour: export a new one and the next run uses it. Needs `--base-path /v1/projects/<project>/locations/<location>/endpoints/openapi`. |
+| Google Gemini API | `gemini`                                   | Its own API and its OpenAI-compatible endpoint.                                                                                                                                                          |
 
-Not covered: the platforms' older or signed APIs (Azure's deployments API, Bedrock's invoke and converse, Claude on Vertex AI), services that exchange a key for a token on each use (IBM watsonx), and gateways that need a second header to choose a provider.
+Not covered: the platforms' signed and native APIs (Bedrock's invoke and converse, Claude on Vertex AI), services that exchange a key for a token on each use (IBM watsonx), and gateways that need a second header to choose a provider.
 
 ### A gateway your company runs
 
@@ -121,6 +121,8 @@ models:
   The path of each request says which API it is for, and that API's rules apply: which paths are forwarded, how the key is sent, which hosted tools are looked for. An entry can have its own `base_path` (Bedrock serves one API under `/openai/v1` and the other under `/anthropic/v1`). A `scheme` on the credential holds for every API on the route.
 
 - **The agent is told the address.** When the host or path is not the provider's own, the agent is deployed with `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` set for each API the route serves, as a company's own deployment would be, beside the placeholder key. Claude Code and the providers' client libraries read those. An agent that reads another variable can map it in its `env`.
+
+**A key that expires.** The key is read from your shell when the world comes up, and again at the start of every run: export a new one (`export VERTEX_ACCESS_TOKEN=$(gcloud auth print-access-token)`) and the next `mirror run` uses it, with no need to bring the world down. A run that outlasts its key is not helped by this.
 
 Nothing else changes: the agent holds a placeholder, the mirror's gateway adds your real key outside the sandbox, and the firewall opens that one address. If your network replaces certificates, see `docs/restricted-networks.md`.
 

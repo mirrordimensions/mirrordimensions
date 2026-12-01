@@ -562,3 +562,30 @@ def test_every_image_a_first_world_runs_is_listed_once() -> None:
     # Everything but the engine check's own probe is pinned by digest.
     assert all("@sha256:" in image for image, _platform in wanted if image != "alpine:3.22")
     assert browser.dockerfile(b"pem")["Dockerfile"].decode().startswith(browser._BASE_STEPS)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_proxy_script_is_read_for_the_proxies_it_names_and_never_run() -> None:
+    script = """
+    function FindProxyForURL(url, host) {
+      if (isPlainHostName(host)) return "DIRECT";
+      if (shExpMatch(host, "*.northfield-logistics.com")) return "DIRECT";
+      if (dnsDomainIs(host, ".example-partner.com")) return "PROXY edge-b.northfield.internal:9443";
+      return "PROXY edge-a.northfield.internal:8080; PROXY edge-b.northfield.internal:9443; DIRECT";
+    }
+    """
+    assert netcheck.proxies_named(script) == [
+        "edge-b.northfield.internal:9443",
+        "edge-a.northfield.internal:8080",
+    ]
+    assert netcheck.proxies_named("function FindProxyForURL() { return 'DIRECT'; }") == []
+    assert netcheck.fetch_script("file:///etc/passwd") == ""  # web addresses only
+    stopped = [_finding("silent")]
+    said = netcheck.advice(
+        stopped, "http://wpad.northfield.internal/proxy.pac", ["a.internal:8080"]
+    )
+    assert "read, not run" in said[1] and "--proxy a.internal:8080" in said[1]
+    assert "HTTPS_PROXY=http://a.internal:8080" in said[1]
+    # Nothing is said about the script when every host answered without it.
+    assert all(
+        "script" not in line for line in netcheck.advice([_finding("open")], "http://x", ["a:80"])
+    )
