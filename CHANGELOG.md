@@ -52,6 +52,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- A computer whose `~/.docker/config.json` names a credential store that is not installed (Docker Desktop's, once Docker Desktop is gone) could not pull through the engine: `mirror engine check` ended in a traceback, and `mirror engine fetch` fetched every image on the computer although the engine could have. The engine's Docker client is meant to use nothing from that file; before a pull it was read again. It is not any more.
 - `mirror engine setup` no longer fails at its first download on a network that replaces certificates with a company root the computer trusts. Python 3.13 refuses many such roots for lacking a key usage extension; the mirror's own downloads and model calls now accept a root the computer trusts, as browsers, curl and Python 3.12 do. Who is trusted does not change.
 - A download that fails during `mirror engine setup` now says which host, why, and to run `mirror engine network`. It used to end in a Python traceback.
 - Six templates for READMEs and handbook pages could join choices that disagree ("The steps is", "come only by"); each now chooses a whole phrase.

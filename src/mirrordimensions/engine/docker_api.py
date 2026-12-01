@@ -80,8 +80,24 @@ def _forget_user_config(api: Any) -> None:
     from docker.auth import AuthConfig
     from docker.utils.proxy import ProxyConfig
 
+    class NoCredentials(AuthConfig):
+        """Holds nothing, and says it is not empty. docker-py loads the user's file again
+        before a pull whenever the credentials it holds are empty, and then runs whatever
+        credential store that file names: one that is not installed (Docker Desktop's, on
+        a computer that once had it) fails every pull before the engine is even asked."""
+
+        @property
+        def is_empty(self) -> bool:
+            return False
+
+        def resolve_authconfig(self, registry: str | None = None) -> None:
+            return None
+
+        def get_all_credentials(self) -> dict[str, Any]:
+            return {}
+
     api._general_configs = {}
-    api._auth_configs = AuthConfig({})
+    api._auth_configs = NoCredentials({"auths": {}})
     api._proxy_configs = ProxyConfig()
     # A build reloads credentials from the user's file whenever it holds none; the engine's
     # builds and pulls need none (agent images are built from local files).
