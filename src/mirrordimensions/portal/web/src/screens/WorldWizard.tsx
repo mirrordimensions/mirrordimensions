@@ -449,7 +449,8 @@ export function WorldWizard() {
                           <td>
                             {!s.note ? (
                               <span className="tag good">Will be built</span>
-                            ) : s.note.startsWith("Runs in place") ? (
+                            ) : s.note.startsWith("Runs in place") ||
+                              s.note.startsWith("Simulated") ? (
                               <span className="tag">{s.note}</span>
                             ) : (
                               <span className="tag bad">{s.note}</span>

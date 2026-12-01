@@ -187,6 +187,11 @@ def _header(result: dict[str, Any], run_id: str, found: Timeline) -> list[str]:
             if platform.get("company_network")
             else []
         ),
+        *(
+            [("Simulated from a description", ", ".join(platform["simulated"]))]
+            if platform.get("simulated")
+            else []
+        ),
         ("Events", len(found.events)),
         ("Started", found.start.strftime("%Y-%m-%d %H:%M:%S UTC") if found.start else "unknown"),
     ]

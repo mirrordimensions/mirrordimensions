@@ -45,6 +45,12 @@ class Platform(StrictModel):
         description="What stood between the gateway and the model: a company root the "
         "gateway trusted, a company proxy it left through (decision 0032)",
     )
+    simulated: list[str] = Field(
+        default_factory=list[str],
+        description="Systems that were simulated from a description the admin gave, not run "
+        "as real software, each with its file: weaker evidence than a pass on the real "
+        "thing (decision 0034)",
+    )
 
 
 class WorldRef(StrictModel):

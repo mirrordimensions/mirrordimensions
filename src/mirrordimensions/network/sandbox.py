@@ -25,7 +25,7 @@ import shlex
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
@@ -34,8 +34,11 @@ from mirrordimensions.mcp.world import toolset
 from mirrordimensions.mcp.world.toolset import Toolset
 from mirrordimensions.network.certs import Leaf
 from mirrordimensions.network.dns import ROOT_ZONE, render_corefile, render_hosts
-from mirrordimensions.twins.base import TwinContext, get_twin
+from mirrordimensions.twins.base import TwinContext, get_twin, load_described
 from mirrordimensions.twins.relay import Relay, relay_spec
+
+if TYPE_CHECKING:
+    from mirrordimensions.twins.profile import Profile
 
 IMAGES = {
     "dns": "coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26",
@@ -101,6 +104,9 @@ class App:
     tools: Toolset | None = None  # kind mcp-server: loaded when the plan knows its project
     remote: str | None = None  # the public hostname it is exposed at (decision 0024)
     ingress_ip: str = ""  # its address on the ingress network, when exposed
+    # A described service's description, compiled, when the plan knows its project
+    # (decision 0034).
+    described: dict[str, Any] | None = None
 
     @property
     def is_mcp(self) -> bool:
@@ -261,6 +267,8 @@ def plan_from(manifest: Manifest, root: Path | None = None) -> Plan:
         ):
             if app.is_mcp and source.serves is not None:
                 app.tools = toolset.load(root, app.id, source.serves.model_dump(), app_ids)
+            if source.described is not None:
+                app.described = load_described(root, app.id, source.described.model_dump())
     return Plan(
         world=manifest.name,
         seed=manifest.company.seed,
@@ -289,7 +297,6 @@ def plan_from(manifest: Manifest, root: Path | None = None) -> Plan:
 
 def routes_json(plan: Plan, secrets: list[str]) -> bytes:
     """The gateway's configuration: routes, and each system's surfaces, rules and errors."""
-    from mirrordimensions.twins.profile import Profile
 
     routes: dict[str, dict[str, object]] = {}
     brokers: dict[str, dict[str, str]] = {}
@@ -307,7 +314,7 @@ def routes_json(plan: Plan, secrets: list[str]) -> bytes:
             "visibility": app.visibility,
         }
         if app.product and get_twin(app.product) is not None:
-            profile = Profile(app.product)
+            profile = profile_for(app)
             route.update(
                 {"surfaces": profile.surfaces, "errors": profile.errors, "rules": app.rules}
             )
@@ -521,6 +528,19 @@ def _gateway_command(plan: Plan) -> list[str]:
     ]
 
 
+def profile_for(app: App) -> Profile:
+    """A system's inputs and outputs: its product's, or, for a described service, its own
+    description's on top of the product's fallback answers (decision 0034)."""
+    from mirrordimensions.network.payloads.behavior import SurfaceTable
+    from mirrordimensions.twins.profile import Profile
+
+    profile = Profile(app.product or "")
+    if app.described is not None:
+        profile.data = {**profile.data, "surfaces": list(app.described["surfaces"])}
+        profile.table = SurfaceTable(profile.data["surfaces"])
+    return profile
+
+
 def twin_context(plan: Plan, app: App, secrets: dict[str, str]) -> TwinContext:
     return TwinContext(
         app_id=app.id,
@@ -539,6 +559,7 @@ def twin_context(plan: Plan, app: App, secrets: dict[str, str]) -> TwinContext:
         sites=plan.sites,
         devices=[d for d in plan.devices if d["platform"] == app.id],
         people=plan.people if any(d["platform"] == app.id for d in plan.devices) else [],
+        described={k: v for k, v in (app.described or {}).items() if k != "wanted"},
     )
 
 

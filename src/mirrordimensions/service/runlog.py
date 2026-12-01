@@ -260,12 +260,12 @@ def _run_start(folder: Path) -> dict[str, Any]:
 def step_context(project: Project, run_id: str) -> tuple[steps_mod.Context, list[Place]]:
     """Whose events a run's are and where each host is, read against the project's plan,
     with the map's places: every system the agent is granted, with its resources."""
+    from mirrordimensions.network.sandbox import profile_for
     from mirrordimensions.service import agents as agents_svc
     from mirrordimensions.service.environment import system_label
     from mirrordimensions.service.runs import agent_clients, grants_for
     from mirrordimensions.service.sandbox import world_plan
     from mirrordimensions.twins.base import get_twin
-    from mirrordimensions.twins.profile import profile_of
 
     folder = run_dir(project, run_id)
     start = _run_start(folder)
@@ -277,7 +277,7 @@ def step_context(project: Project, run_id: str) -> tuple[steps_mod.Context, list
         systems[app.hostname.lower()] = steps_mod.System(
             id=app.id,
             label=system_label(app.kind, app.product, app.id),
-            table=profile_of(twin.product).table if twin is not None else None,
+            table=profile_for(app).table if twin is not None else None,
             mcp=app.is_mcp,
         )
     clients = {str(c) for c in cast(list[Any], start.get("clients") or [])}

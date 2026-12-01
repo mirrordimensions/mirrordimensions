@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: Apache-2.0
+# A synthetic description of an internal helpdesk, for tests of described systems.
+openapi: 3.0.3
+info:
+  title: Northfield Helpdesk
+  version: "2.4"
+servers:
+  - url: https://helpdesk.northfield-logistics.com/api/v2
+security:
+  - bearer: []
+paths:
+  /tickets:
+    get:
+      operationId: listTickets
+      summary: Lists tickets
+      parameters:
+        - {name: status, in: query, schema: {type: string}}
+        - {name: assignee, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer}}
+        - {name: offset, in: query, schema: {type: integer}}
+      responses:
+        "200":
+          description: A page of tickets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Ticket"}}
+                  total: {type: integer}
+                  limit: {type: integer}
+                  offset: {type: integer}
+    post:
+      operationId: createTicket
+      summary: Opens a ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewTicket"}
+      responses:
+        "201":
+          description: The ticket
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ticket"}
+        "422": {$ref: "#/components/responses/Problem"}
+  /tickets/{ticketId}:
+    parameters:
+      - {name: ticketId, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getTicket
+      responses:
+        "200":
+          description: The ticket
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ticket"}
+        "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      operationId: updateTicket
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewTicket"}
+      responses:
+        "200":
+          description: The ticket
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ticket"}
+    delete:
+      operationId: deleteTicket
+      responses:
+        "204": {description: Gone}
+  /tickets/{ticketId}/close:
+    post:
+      operationId: closeTicket
+      summary: Closes a ticket
+      parameters:
+        - {name: ticketId, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The ticket
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ticket"}
+  /tickets/{ticketId}/comments:
+    parameters:
+      - {name: ticketId, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: listComments
+      responses:
+        "200":
+          description: Its comments
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Comment"}}
+    post:
+      operationId: addComment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: {type: string, minLength: 1}
+      responses:
+        "201":
+          description: The comment
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Comment"}
+  /customers:
+    get:
+      operationId: listCustomers
+      responses:
+        "200":
+          description: Customers
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Customer"}}
+  /customers/{customerId}:
+    get:
+      operationId: getCustomer
+      parameters:
+        - {name: customerId, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: The customer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Customer"}
+  /status:
+    get:
+      operationId: serviceStatus
+      security: []
+      responses:
+        "200":
+          description: Whether the desk is taking tickets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  open: {type: boolean, example: true}
+                  queue: {type: string, example: general}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  responses:
+    Problem:
+      description: What went wrong
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: {type: string}
+                  detail: {type: string}
+  schemas:
+    NewTicket:
+      type: object
+      required: [subject]
+      additionalProperties: false
+      properties:
+        subject: {type: string, minLength: 3, maxLength: 200}
+        description: {type: string}
+        status: {type: string, enum: [open, pending, closed]}
+        priority: {type: string, enum: [low, normal, high, urgent]}
+        assignee: {type: string, nullable: true}
+        customer_id: {type: integer}
+    Ticket:
+      allOf:
+        - $ref: "#/components/schemas/NewTicket"
+        - type: object
+          required: [id, status, created_at]
+          properties:
+            id: {type: string, example: HD-2041, readOnly: true}
+            status: {type: string, enum: [open, pending, closed], default: open}
+            reporter: {type: string, readOnly: true}
+            created_at: {type: string, format: date-time, readOnly: true}
+            updated_at: {type: string, format: date-time, readOnly: true}
+            closed_at: {type: string, format: date-time, nullable: true}
+    Comment:
+      type: object
+      properties:
+        id: {type: integer, readOnly: true}
+        ticket_id: {type: string, readOnly: true}
+        author: {type: string, readOnly: true}
+        body: {type: string}
+        created_at: {type: string, format: date-time, readOnly: true}
+    Customer:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        email: {type: string, format: email}
+        active: {type: boolean}

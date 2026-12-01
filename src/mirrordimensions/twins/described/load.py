@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Read a described system's files from its world's folder (decision 0034): the
+description, and any records the admin supplied. Only files inside the folder are read."""
+
+# Descriptions and records are untyped.
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
+from mirrordimensions.errors import MirrorError
+from mirrordimensions.twins.described import records
+from mirrordimensions.twins.described.spec import apply_behavior, compile_spec
+
+if TYPE_CHECKING:
+    from mirrordimensions.world.model import World
+
+MAX_BYTES = 5_000_000
+
+
+def _inside(root: Path, name: str, app_id: str) -> Path:
+    path = (root / name).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise MirrorError(
+            f"{app_id} names {name}, outside the world's folder.",
+            "A described system's files are kept with the world, so the world can be rebuilt.",
+            "Copy the file into the world's folder (specs/ is the usual place) and name it there.",
+        )
+    if not path.is_file():
+        raise MirrorError(
+            f"{app_id} names {name}, which is not in the world's folder.",
+            f"Looked for {path}.",
+            "Put the file there, or fix its name in mirror.yaml.",
+        )
+    if path.stat().st_size > MAX_BYTES:
+        raise MirrorError(
+            f"{name} is larger than {MAX_BYTES // 1_000_000} MB.",
+            "A description or a file of records that large is not read.",
+            "Trim it to the operations and records the agent's work needs.",
+        )
+    return path
+
+
+def read_document(path: Path) -> Any:
+    """A YAML or JSON file as data. Nothing in it is run."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        if path.suffix.lower() == ".json":
+            return json.loads(text)
+        return YAML(typ="safe").load(text)
+    except (ValueError, YAMLError) as exc:
+        raise MirrorError(
+            f"{path.name} could not be read.",
+            str(exc).splitlines()[0][:200],
+            "It must be YAML or JSON.",
+        ) from exc
+
+
+def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
+    """A described system as compiled, with what its records are to be made from."""
+    name = str(described["spec"])
+    compiled = compile_spec(read_document(_inside(root, name, app_id)), name)
+    apply_behavior(compiled, list(described.get("behavior") or []), app_id)
+    known = sorted(compiled["collections"])
+    given: dict[str, list[dict[str, Any]]] = {}
+    for collection, file in dict(described.get("data") or {}).items():
+        rows = read_document(_inside(root, str(file), app_id))
+        if collection not in compiled["collections"] or not isinstance(rows, list):
+            raise MirrorError(
+                f"{app_id} has records for {collection!r} in {file}, which cannot be used.",
+                "The file must be a list of records, for one of: " + ", ".join(known),
+                "Fix the collection's name or the file.",
+            )
+        given[str(collection)] = [dict(r) for r in rows if isinstance(r, dict)]
+    counts = {str(k): int(v) for k, v in dict(described.get("records") or {}).items()}
+    unknown = sorted(set(counts) - set(known))
+    if unknown:
+        raise MirrorError(
+            f"{app_id} asks for records in {unknown[0]!r}, which its description does not hold.",
+            "Its collections are: " + ", ".join(known),
+            "Fix the name under records: in mirror.yaml.",
+        )
+    compiled["source"] = name
+    compiled["wanted"] = {"counts": counts, "given": given}
+    compiled["records"] = dict(given)
+    return compiled
+
+
+def with_records(compiled: dict[str, Any], world: World | None, seed: int, app_id: str) -> None:
+    """Fill in the starting records, now that the world's people and history are known."""
+    wanted = compiled.get("wanted") or {}
+    compiled["records"] = records.generate(
+        compiled, world, seed, app_id, wanted.get("counts"), wanted.get("given")
+    )

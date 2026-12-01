@@ -122,11 +122,14 @@ def _view(root: Path, draft: worlddef.Draft) -> WorldDraftView:
             SystemPreview(
                 id=str(app["id"]),
                 kind=str(app.get("kind") or ""),
-                product=app.get("product"),
+                product=app.get("product")
+                or ("your description" if app.get("described") else None),
                 hostname=str(app["hostname"]),
                 note=(
                     "No twin yet: recorded, not created"
                     if app.get("build") == "unavailable"
+                    else f"Simulated from {app['described'].get('spec')}"
+                    if app.get("described")
                     else f"Runs in place of {app['in_place_of']}, which has no twin yet"
                     if app.get("in_place_of")
                     else ""

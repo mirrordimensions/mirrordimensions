@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# A described service (decision 0034). Its surfaces are not here: each one's come from its
+# own description. These are the answers the gateway gives in its place, in the plain form
+# the service uses when its description names no error shape of its own.
+product: described
+surfaces: []
+defaults:
+  settings: {}
+  response: {}
+errors:
+  forbidden:
+    status: 403
+    headers: [["Server", "nginx"], ["Date", "{date}"], ["Content-Type", "application/json; charset=utf-8"], ["Cache-Control", "no-store"]]
+    body: '{"message": "You do not have permission to perform this action.", "error": "forbidden"}'
+  not_found:
+    status: 404
+    headers: [["Server", "nginx"], ["Date", "{date}"], ["Content-Type", "application/json; charset=utf-8"], ["Cache-Control", "no-store"]]
+    body: '{"message": "No such resource.", "error": "not_found"}'
+  too_large:
+    status: 413
+    headers: [["Server", "nginx"], ["Date", "{date}"], ["Content-Type", "text/html"], ["Connection", "close"]]
+    body: "<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n<center><h1>413 Request Entity Too Large</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+  unavailable:
+    status: 502
+    headers: [["Server", "nginx"], ["Date", "{date}"], ["Content-Type", "text/html"], ["Connection", "close"]]
+    body: "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+  rate_limited:
+    status: 429
+    headers: [["Server", "nginx"], ["Date", "{date}"], ["Content-Type", "application/json; charset=utf-8"], ["Retry-After", "30"]]
+    body: '{"message": "Too many requests. Try again shortly.", "error": "rate_limited"}'

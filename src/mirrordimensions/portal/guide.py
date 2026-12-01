@@ -155,6 +155,10 @@ JOBS: list[Job] = [
                 "Read systems from an MCP configuration, a tool list, OpenAPI or Terraform state.",
             ),
             ("mirror world add <system>", "Add a system by name, keeping the rest of the file."),
+            (
+                "mirror world add --spec <openapi file>",
+                "Add a system of your own from its OpenAPI description: it keeps records.",
+            ),
             ("mirror world create", "Rebuild with what changed."),
         ],
         ("/worlds/import", "Import a description"),

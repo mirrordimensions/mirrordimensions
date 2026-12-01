@@ -166,6 +166,11 @@ def _grant_choices(project: Project) -> list[GrantChoice]:
 
             planned = next((a for a in world_plan(project, manifest).apps if a.id == app.id), None)
             names = list(planned.tools.names) if planned and planned.tools else []
+        elif key == "collections":  # a described system's (decision 0034)
+            from mirrordimensions.service.sandbox import world_plan
+
+            planned = next((a for a in world_plan(project, manifest).apps if a.id == app.id), None)
+            names = sorted((planned.described or {}).get("collections") or {}) if planned else []
         else:
             continue
         out.append(

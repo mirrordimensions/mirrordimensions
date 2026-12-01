@@ -61,6 +61,11 @@ def _explains(change: Change, write: dict[str, Any]) -> bool:
     scope = change.scope
     if "device" in scope:  # a command over HTTP, or published to its topic (decision 0026)
         return f"/{scope['device']}/commands" in path
+    if "collection" in scope:  # a described service's record (decision 0034)
+        # A write to its collection, to the record itself, or to the record it is under
+        # (deleting a ticket removes its comments).
+        names = (scope["collection"].rsplit("-", 1)[-1], scope["record"], scope.get("under"))
+        return any(f"/{name}" in path for name in names if name)
     if "repo" in scope:
         return f"/{scope['repo']}" in path
     if "channel" in scope or "direct" in scope:

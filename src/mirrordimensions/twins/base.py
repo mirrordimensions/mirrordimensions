@@ -38,6 +38,9 @@ class TwinContext:
     devices: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     # The people the building knows: badges and hours (`devices/people.py`).
     people: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    # A described service's description as compiled, with its starting records
+    # (decision 0034).
+    described: dict[str, Any] = field(default_factory=dict[str, Any])
 
     @property
     def volume_prefix(self) -> str:
@@ -204,7 +207,46 @@ def get_twin(product: str | None) -> Twin | None:
         from mirrordimensions.twins.device_platform.adapter import DevicePlatform
 
         return DevicePlatform()
+    if product == "described":
+        from mirrordimensions.twins.described.adapter import Described
+
+        return Described()
     return None
+
+
+def load_described(root: Any, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
+    """A described system's description, compiled (decision 0034)."""
+    from mirrordimensions.twins.described.load import load
+
+    return load(root, app_id, described)
+
+
+def read_description(path: Any) -> Any:
+    """A description file (YAML or JSON) as data. Nothing in it is run."""
+    from mirrordimensions.twins.described.load import read_document
+
+    return read_document(path)
+
+
+def compile_description(doc: Any, name: str) -> dict[str, Any]:
+    """A description as a described system uses it; refused with the reason if it cannot."""
+    from mirrordimensions.twins.described.spec import compile_spec
+
+    return compile_spec(doc, name)
+
+
+def description_shapes(doc: Any, unwanted: Any = None) -> Any:
+    """A description with only its shapes: no prose, examples or contacts."""
+    from mirrordimensions.twins.described.spec import shapes_only
+
+    return shapes_only(doc, unwanted)
+
+
+def fill_described(compiled: dict[str, Any], world: World | None, seed: int, app_id: str) -> None:
+    """Give a described system its starting records, made from the world."""
+    from mirrordimensions.twins.described.load import with_records
+
+    with_records(compiled, world, seed, app_id)
 
 
 def images() -> list[tuple[str, str | None]]:

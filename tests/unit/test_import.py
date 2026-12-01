@@ -186,6 +186,8 @@ def test_apply_writes_a_world_that_builds_with_unavailable_systems_listed(
     }
     imports.decide(project, "gitea.hostname", "git.northfield-logistics.com")
     imports.decide(project, "queue:shipment-events", "leave-out")
+    # An internal service is built from its specification unless the admin says otherwise.
+    imports.decide(project, "payments-api", "unavailable")
     changes = imports.apply_import(project)
     assert any(
         "not served (no system backs them): search_wiki, create_release" in c.what for c in changes
@@ -433,3 +435,36 @@ def test_changing_the_company_in_the_wizard_keeps_it(portal: tuple[TestClient, P
     assert view["company"]["domain"] == "halvorsen-freight.com"
     assert "domain: halvorsen-freight.com" in view["yaml"]  # not put back by the import
     assert "git.northfield-logistics.com" in view["yaml"]  # the systems keep their hostnames
+
+
+def test_an_internal_service_s_specification_becomes_a_described_system(project: Project) -> None:
+    from mirrordimensions.network.sandbox import plan_from, profile_for
+
+    review = _all(project)
+    found = next(f for f in review.findings if f.id == "payments-api")
+    # Offered first, and proposed: its own file was given so that it could be built.
+    assert found.options[0] == "describe" and found.decision == "describe" and found.proposed
+    assert "built from its specification, simulated" in found.understood
+    # A product with a twin is not offered it: real software runs for that.
+    code = next(f for f in review.findings if f.twin == "gitea")
+    assert "describe" not in code.options
+    imports.decide(project, "gitea.hostname", "git.northfield-logistics.com")
+    imports.decide(project, "queue:shipment-events", "leave-out")
+    changes = imports.apply_import(project)
+    assert any("built from its specification (simulated)" in c.what for c in changes)
+    manifest, problems = load_model(project.manifest_path, Manifest)
+    assert manifest is not None, problems
+    made = next(a for a in manifest.apps if a.id == "payments-api")
+    assert made.kind == "described-service" and made.build is None and made.visibility == "granted"
+    assert made.described is not None and made.described.spec == "specs/payments-api.yaml"
+    kept = (project.root / "specs" / "payments-api.yaml").read_text(encoding="utf-8")
+    # Its shapes are kept; the person the file named, like every person, is not.
+    assert "listCharges" in kept and "/charges/{id}" in kept
+    assert "Priya" not in kept and "priya.raman" not in kept and "contact:" not in kept
+    plan = plan_from(manifest, project.root)
+    planned = next(a for a in plan.apps if a.id == "payments-api")  # created, not left out
+    assert planned.described is not None and profile_for(planned).surfaces
+    # Applying again changes nothing more.
+    imports.apply_import(project)
+    again, _ = load_model(project.manifest_path, Manifest)
+    assert again is not None and [a.id for a in again.apps].count("payments-api") == 1

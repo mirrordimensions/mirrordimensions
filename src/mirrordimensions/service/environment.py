@@ -64,6 +64,7 @@ KIND_LABELS = {
     "wiki": "Wiki",
     "ticketing": "Tickets",
     "device-platform": "Building access",
+    "described-service": "Described service",
     "message-broker": "Message broker",
 }
 
@@ -405,6 +406,11 @@ def _known(project: Project, manifest: Manifest, app_id: str, key: str, name: st
         known = sorted(app.tools.names) if app is not None and app.tools is not None else []
         if not known:
             return
+    elif key == "collections":  # a described system's (decision 0034)
+        from mirrordimensions.service.sandbox import world_plan
+
+        app = next((a for a in world_plan(project, manifest).apps if a.id == app_id), None)
+        known = sorted((app.described or {}).get("collections") or {}) if app else []
     if name.split("/")[-1] not in known:
         raise MirrorError(
             f"{app_id} has no {key[:-1]} called {name!r}.",
