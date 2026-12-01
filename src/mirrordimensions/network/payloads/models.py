@@ -10,6 +10,7 @@ no mitmproxy here, so the host's tests exercise exactly what the gateway runs.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from dataclasses import dataclass, field
@@ -63,6 +64,19 @@ GEMINI_HOSTED_TOOLS = {
     "computeruse",
     "mcpservers",
 }
+# Amazon Bedrock's own API: one path for each model and operation. A model's name may be
+# an identifier with a version (anthropic.claude-...-v1:0) or an encoded resource name.
+BEDROCK_PATH = re.compile(
+    r"^/model/[A-Za-z0-9._:%-]+/"
+    r"(?:invoke|invoke-with-response-stream|converse|converse-stream)$"
+)
+# Claude on Vertex AI: Anthropic's request under Google's path, the model in the address.
+VERTEX_PATH = re.compile(
+    r"^/v1(?:/projects/[A-Za-z0-9._-]+/locations/[A-Za-z0-9-]+)?"
+    r"/publishers/anthropic/models/[A-Za-z0-9@._-]+:(?:rawPredict|streamRawPredict)$"
+)
+# Bedrock streams answers as binary frames, not as server-sent events.
+EVENT_STREAM = "application/vnd.amazon.eventstream"
 # Request fields that turn on hosted capabilities without a tool entry.
 HOSTED_FIELDS = {
     "anthropic": ("mcp_servers", "container"),
@@ -74,6 +88,8 @@ CREDENTIAL_HEADER = {
     "openai": "authorization",
     "self-hosted": "authorization",
     "gemini": "x-goog-api-key",
+    "aws-bedrock": "authorization",  # an Amazon Bedrock API key; signed requests are not made
+    "google-vertex": "authorization",  # an access token
 }
 
 
@@ -137,6 +153,10 @@ def is_inference(route: Route, method: str, path: str) -> bool:
         bare = "/v1" + bare[len(base) :]
     if route.provider == "gemini":
         return method.upper() == "POST" and GEMINI_PATH.match(bare) is not None
+    if route.provider == "aws-bedrock":
+        return method.upper() == "POST" and BEDROCK_PATH.match(bare) is not None
+    if route.provider == "google-vertex":
+        return method.upper() == "POST" and VERTEX_PATH.match(bare) is not None
     return (method.upper(), bare) in INFERENCE.get(route.provider, set()) | route.extra_paths
 
 
@@ -155,6 +175,16 @@ def hosted_tools_in(provider: str, body: bytes) -> list[str]:
                 if str(key).replace("_", "").lower() in GEMINI_HOSTED_TOOLS:
                     found.append(str(key))
         return found
+    if provider in ("aws-bedrock", "google-vertex"):
+        # Converse names a tool that runs on Amazon's side by its kind: anything that is
+        # neither the caller's own tool nor a cache marker. The other requests on these
+        # two (invoke with a Claude model, rawPredict) are Anthropic's shape.
+        config = request.get("toolConfig")
+        for tool in (config.get("tools") or []) if isinstance(config, dict) else []:
+            for key in tool if isinstance(tool, dict) else ():
+                if key not in ("toolSpec", "cachePoint"):
+                    found.append(str(key))
+        provider = "anthropic"
     prefixes = HOSTED_TOOL_PREFIXES.get(provider, ())
     for tool in request.get("tools") or []:
         kind = str(tool.get("type", "")) if isinstance(tool, dict) else ""
@@ -187,7 +217,13 @@ def error(provider: str, status: int, message: str) -> tuple[int, list[list[str]
             status, "api_error"
         )
         body: dict[str, Any] = {"type": "error", "error": {"type": kind, "message": message}}
-    elif provider == "gemini":
+    elif provider == "aws-bedrock":
+        kind = {400: "ValidationException", 403: "AccessDeniedException"}.get(
+            status, "UnknownOperationException"
+        )
+        raw = json.dumps({"message": message}, separators=(",", ":")).encode()
+        return status, [["Content-Type", "application/json"], ["x-amzn-ErrorType", kind]], raw
+    elif provider in ("gemini", "google-vertex"):
         state = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND"}
         body = {
             "error": {"code": status, "message": message, "status": state.get(status, "UNKNOWN")}
@@ -213,22 +249,54 @@ def refuse_hosted(provider: str, tools: list[str]) -> tuple[int, list[list[str]]
             400,
             f"tools: the following tools are not enabled for this organization: {names}",
         )
-    if provider == "gemini":
+    if provider in ("gemini", "google-vertex"):
         return error(provider, 400, f"Tool use is not enabled for this project: {names}.")
+    if provider == "aws-bedrock":
+        return error(provider, 400, f"This model doesn't support the tools requested: {names}.")
     return error(provider, 400, f"The following tools are not available for this project: {names}")
 
 
 def not_inference(provider: str, method: str, path: str) -> tuple[int, list[list[str]], bytes]:
     if provider == "anthropic":
         return error(provider, 404, "Not Found")
-    if provider == "gemini":
+    if provider in ("gemini", "google-vertex"):
         return error(provider, 404, "Requested entity was not found.")
+    if provider == "aws-bedrock":
+        return error(provider, 404, "Unknown operation")
     return error(provider, 404, f"Invalid URL ({method} {path.split('?', 1)[0]})")
+
+
+def _frames(body: bytes) -> list[dict[str, Any]]:
+    """The JSON payloads of a stream of Amazon's binary frames. Each frame is: its whole
+    length and its headers' length (four bytes each), a checksum, the headers, the
+    payload, a checksum. A payload that wraps another in `bytes` (invoke) is unwrapped."""
+    events: list[dict[str, Any]] = []
+    at = 0
+    while at + 16 <= len(body):
+        total = int.from_bytes(body[at : at + 4], "big")
+        headers = int.from_bytes(body[at + 4 : at + 8], "big")
+        if total < 16 or headers > total - 16 or at + total > len(body):
+            break
+        payload = body[at + 12 + headers : at + total - 4]
+        at += total
+        try:
+            parsed = json.loads(payload or b"{}")
+            if isinstance(parsed, dict) and isinstance(parsed.get("bytes"), str):
+                parsed = json.loads(base64.b64decode(parsed["bytes"]))
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            events.append(parsed)  # pyright: ignore[reportUnknownArgumentType]
+    return events
 
 
 def _response_events(body: bytes, streamed: bool) -> list[dict[str, Any]]:
     """The JSON objects of a whole response, or of each `data:` line of a captured stream."""
     events: list[dict[str, Any]] = []
+    if streamed and not body.lstrip().startswith((b"event:", b"data:", b":")):
+        events = _frames(body)
+        if events:
+            return events
     if streamed:
         for line in body.decode("utf-8", "replace").splitlines():
             if line.startswith("data:"):
@@ -291,7 +359,8 @@ def usage(provider: str, body: bytes, streamed: bool) -> dict[str, int | str]:
     for event in events:
         message = (
             event.get("message")
-            if provider == "anthropic" and event.get("type") == "message_start"
+            if provider in ("anthropic", "aws-bedrock", "google-vertex")
+            and event.get("type") == "message_start"
             else event
         )
         if not isinstance(message, dict):
@@ -318,6 +387,9 @@ def usage(provider: str, body: bytes, streamed: bool) -> dict[str, int | str]:
             ("promptTokenCount", "input_tokens"),
             ("candidatesTokenCount", "output_tokens"),
             ("cachedContentTokenCount", "cache_read_tokens"),
+            ("inputTokens", "input_tokens"),
+            ("outputTokens", "output_tokens"),
+            ("cacheReadInputTokens", "cache_read_tokens"),
         ):
             value = counts.get(src)
             if isinstance(value, int):

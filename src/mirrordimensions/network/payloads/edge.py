@@ -336,7 +336,8 @@ class Edge:
         host = (flow.request.host_header or "").split(":")[0].lower()
         if "edge_model" not in flow.metadata and "mcp" not in self.routes.get(host, {}):
             return
-        if flow.response.headers.get("content-type", "").startswith("text/event-stream"):
+        kind = flow.response.headers.get("content-type", "")
+        if kind.startswith(("text/event-stream", models.EVENT_STREAM)):
             copy = bytearray()
             flow.metadata["edge_stream"] = copy
 

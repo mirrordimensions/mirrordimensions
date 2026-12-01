@@ -27,8 +27,14 @@ from ruamel.yaml import YAML
 
 from mirrordimensions.errors import MirrorError
 
-Api = Literal["anthropic", "openai", "gemini"]
-DEFAULT_SCHEME = {"anthropic": "x-api-key", "openai": "bearer", "gemini": "x-goog-api-key"}
+Api = Literal["anthropic", "openai", "gemini", "aws-bedrock", "google-vertex"]
+DEFAULT_SCHEME = {
+    "anthropic": "x-api-key",
+    "openai": "bearer",
+    "gemini": "x-goog-api-key",
+    "aws-bedrock": "bearer",
+    "google-vertex": "bearer",
+}
 
 
 class Also(BaseModel, extra="forbid"):
