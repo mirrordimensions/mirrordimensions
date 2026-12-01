@@ -781,7 +781,7 @@ def test_the_windows_stores_are_read_for_what_was_added() -> None:
     held = trust.parse_windows_listing(listing)
     assert held == [trust.Held(one, True), trust.Held(two, False)]
     # The script asks for certificate stores only, and changes nothing.
-    assert "Cert:\\LocalMachine\\Root" not in trust.WINDOWS_LISTING  # built from $store
+    assert "ReadOnly" in trust.WINDOWS_LISTING
     for word in ("Remove-", "Import-", "Set-", "New-", "Invoke-"):
         assert word not in trust.WINDOWS_LISTING
 
@@ -789,9 +789,9 @@ def test_the_windows_stores_are_read_for_what_was_added() -> None:
 @pytest.mark.skipif(sys.platform != "win32", reason="lists the Windows certificate stores")
 def test_windows_lists_its_roots() -> None:
     code, printed, complained = trust.windows_listing()
-    assert code == 0 and printed.strip(), (code, printed[:300], complained[:600])
+    assert code == 0 and printed.strip(), (code, printed[:300], complained[-900:])
     held = trust.held_certificates()
-    assert len(held) > 10, (printed[:300], complained[:600])
+    assert len(held) > 10, (printed[:300], complained[-900:])
     assert any(not h.added for h in held)
     # Every one is a certificate that parses.
     for h in held[:20]:

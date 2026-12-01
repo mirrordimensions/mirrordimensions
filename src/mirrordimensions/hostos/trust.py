@@ -115,20 +115,27 @@ def held_certificates() -> list[Held]:
 # is not Microsoft's. The intermediate store (CA) is listed too: a chain is climbed
 # through it.
 WINDOWS_LISTING = r"""
-$ErrorActionPreference = 'SilentlyContinue'
-$shipped = @{}
-Get-ChildItem Cert:\LocalMachine\AuthRoot, Cert:\CurrentUser\AuthRoot |
-  ForEach-Object { $shipped[$_.Thumbprint] = 1 }
-foreach ($store in 'Root', 'AuthRoot', 'CA') {
-  Get-ChildItem "Cert:\LocalMachine\$store", "Cert:\CurrentUser\$store" |
-    ForEach-Object {
-      $ours = $store -eq 'Root' -and -not $shipped.ContainsKey($_.Thumbprint)
-      $ours = $ours -and $_.Subject -notmatch 'Microsoft'
-      $kind = if ($ours) { 'added' } else { 'shipped' }
-      "$kind $([Convert]::ToBase64String($_.RawData))"
-    }
+$ProgressPreference = 'SilentlyContinue'
+function Held($name) {
+  foreach ($where in 'LocalMachine', 'CurrentUser') {
+    try {
+      $store = [System.Security.Cryptography.X509Certificates.X509Store]::new($name, $where)
+      $store.Open('ReadOnly, OpenExistingOnly')
+      $store.Certificates
+      $store.Close()
+    } catch { [Console]::Error.WriteLine("$where\$name" + ': ' + $_.Exception.Message) }
+  }
 }
-exit 0
+$shipped = @{}
+Held 'AuthRoot' | ForEach-Object { $shipped[$_.Thumbprint] = 1 }
+foreach ($name in 'Root', 'AuthRoot', 'CA') {
+  Held $name | ForEach-Object {
+    $ours = $name -eq 'Root' -and -not $shipped.ContainsKey($_.Thumbprint)
+    $ours = $ours -and $_.Subject -notmatch 'Microsoft'
+    $kind = if ($ours) { 'added' } else { 'shipped' }
+    [Console]::Out.WriteLine($kind + ' ' + [Convert]::ToBase64String($_.RawData))
+  }
+}
 """
 
 
