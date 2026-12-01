@@ -53,9 +53,46 @@ class Root(BaseModel):
     expires: str  # YYYY-MM-DD
 
 
+MAX_ROOTS = 5
+
+
 class Outbound(BaseModel):
     root: Root | None = None
+    # Further roots. A company often has more than one: the root its network re-signs
+    # outside traffic with, and another its own internal services are signed by.
+    more: list[Root] = []
     proxy: str | None = None  # host:port, never a name or password
+
+    @property
+    def roots(self) -> list[Root]:
+        return [*([self.root] if self.root else []), *self.more]
+
+    @property
+    def pem(self) -> str:
+        """Every root, one after another: the form trust stores and clients take."""
+        return "".join(
+            root.pem if root.pem.endswith("\n") else root.pem + "\n" for root in self.roots
+        )
+
+    @property
+    def subjects(self) -> str:
+        return "; ".join(root.subject for root in self.roots)
+
+    def add(self, root: Root) -> bool:
+        """Hold a root, unless it is held already. Returns whether it was added."""
+        if any(held.fingerprint == root.fingerprint for held in self.roots):
+            return False
+        if len(self.roots) >= MAX_ROOTS:
+            raise MirrorError(
+                f"This computer already holds {MAX_ROOTS} company roots.",
+                "Each one widens what the engine and the gateway accept.",
+                f"Remove them all and set the ones in use: {COMMAND} --off",
+            )
+        if self.root is None:
+            self.root = root
+        else:
+            self.more.append(root)
+        return True
 
     @property
     def summary(self) -> list[str]:
@@ -220,7 +257,7 @@ def for_engine(script: str, setting: Outbound | None = None) -> str:
     with none. The root goes into the engine's own trust store, for what the engine
     downloads itself; the proxy and its sign-in are not given to the engine."""
     setting = load() if setting is None else setting
-    held = base64.b64encode(setting.root.pem.encode()).decode() if setting.root else ""
+    held = base64.b64encode(setting.pem.encode()).decode() if setting.roots else ""
     return script.replace(ROOT_SLOT, held)
 
 
@@ -228,18 +265,19 @@ def explain(error: str, setting: Outbound) -> tuple[str, str]:
     """Why a model call failed between the gateway and the provider, and what to do, from
     the gateway's own error text."""
     if "Certificate verify failed" in error:
-        if setting.root:
+        if setting.roots:
             return (
-                "the model's certificate is signed by neither a public root nor "
-                f"{setting.root.subject}",
-                f"If your company changed its root, set the new one: {COMMAND} --ca-file "
-                "<root.pem>. Run mirror engine network to see who signs it.",
+                "the model's certificate is signed by neither a public root nor one this "
+                f"computer was set to give ({setting.subjects})",
+                "A company's own services are often signed by another root than the one "
+                f"its network re-signs with. Add the one this host uses: {COMMAND} --detect "
+                "--host <the model's host>, then mirror down and mirror up.",
             )
         return (
             "the model's certificate is not signed by a public root: this network replaces "
-            "certificates with its own",
-            f"Give the gateway your company's root: {COMMAND} --ca-file <root.pem>, then "
-            "mirror up. See docs/restricted-networks.md.",
+            "certificates with its own, or the host is a service of your company's own",
+            f"Give the gateway the root it is signed by: {COMMAND} --detect --host <the "
+            "model's host>, then mirror down and mirror up. See docs/restricted-networks.md.",
         )
     if "407" in error:
         return (

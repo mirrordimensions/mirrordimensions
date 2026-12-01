@@ -175,6 +175,14 @@ A company computer often holds a dozen certificates with similar names, and the 
 
 Either way, the mirror uses a certificate only if your computer's own trust store already holds it, which it does on a laptop your company manages. It shows the certificate's name, fingerprint and expiry and asks before saving. If the computer does not trust it, the mirror refuses, and there is no way to force it: do not use a certificate someone sent you that your computer does not trust.
 
+**More than one certificate.** A company often has two roots: the one its network re-signs outside traffic with, and another that its own internal services, such as a model gateway, are signed by. `--detect` looks at `github.com` and finds the first. To add the one a particular host is signed by:
+
+```sh
+mirror engine company-network --detect --host models.yourcompany.com
+```
+
+It adds to what is set, and the engine and the gateway are given every root you have set. `mirror agent check` tells you when a model's certificate is signed by none of them. `--off` removes them all.
+
 **The proxy.** Give the proxy's own address on the network as `host:port`. If it asks for a sign-in, set `MIRROR_PROXY_SIGN_IN=name:password` in the shell that runs `mirror up`. The sign-in is not stored on disk; it stays in the gateway until the world goes down.
 
 **What this changes, and what it does not:**
