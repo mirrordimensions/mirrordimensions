@@ -342,3 +342,26 @@ def test_applying_changes_streams_its_steps(
         text = "".join(stream.iter_text())
     assert text.count("event: step") == 2 and '"rebuilt":true' in text
     assert client.get("/api/v1/build", headers=AUTH).json()["running"] is False
+
+
+def test_the_model_step_offers_the_catalog_and_writes_a_route_from_it(
+    editable: tuple[TestClient, Path],
+) -> None:
+    client, made = editable
+    offered = client.get("/api/v1/models/services", headers=AUTH).json()
+    ids = {s["id"] for s in offered}
+    assert {"anthropic", "openai", "openrouter", "litellm-anthropic"} <= ids
+    groq = next(s for s in offered if s["id"] == "groq")
+    assert groq["base_path"] == "/openai/v1" and groq["key_env"] == "GROQ_API_KEY"
+    client.post("/api/v1/agents/drafts", headers=WRITE, json={"name": "ops-agent"})
+    first = {"step": 1, "fields": {"mode": "hosted", "image": "ops-agent:1.0"}}
+    client.patch("/api/v1/agents/drafts/ops-agent", headers=WRITE, json=first)
+    step = {"step": 2, "model": {"where": "cloud", "service": "groq"}}
+    done = client.patch("/api/v1/agents/drafts/ops-agent", headers=WRITE, json=step)
+    assert done.status_code == 200, done.text
+    text = (made / "mirror.yaml").read_text(encoding="utf-8")
+    assert "host: api.groq.com" in text and "base_path: /openai/v1" in text
+    # A gateway someone hosts needs its host; without one the step says so.
+    step = {"step": 2, "model": {"where": "cloud", "service": "litellm"}}
+    refused = client.patch("/api/v1/agents/drafts/ops-agent", headers=WRITE, json=step)
+    assert refused.status_code >= 400 and "--host" in refused.text

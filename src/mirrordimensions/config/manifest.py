@@ -111,7 +111,13 @@ class Credential(StrictModel):
 
 
 Provider = Literal[
-    "openai", "google-vertex", "azure-openai", "anthropic", "aws-bedrock", "self-hosted"
+    "openai",
+    "google-vertex",
+    "azure-openai",
+    "anthropic",
+    "aws-bedrock",
+    "self-hosted",
+    "gemini",
 ]
 
 

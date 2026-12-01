@@ -10,9 +10,10 @@ Every entry was read from the service's own documentation, and records when and 
 (`checked`, `sources`). An entry that could not be checked is left out: a wrong host or
 header gives a set-up that fails in a way that looks like the user's mistake.
 
-Only services a route can reach today are listed: an API in Anthropic's or OpenAI's shape,
-with the key in a header. Services that sign each request (AWS Bedrock) or use short-lived
-tokens (Google Vertex AI) need more than a route and are not here yet.
+Only services a route can reach are listed: an API in Anthropic's, OpenAI's or Gemini's
+shape, with a key or token in a header. The cloud platforms are here through the endpoints
+of theirs that take one (Azure OpenAI's v1 API, Amazon Bedrock's API keys, Vertex AI's
+OpenAI-compatible endpoint with an access token); their signed and older APIs are not.
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ from ruamel.yaml import YAML
 
 from mirrordimensions.errors import MirrorError
 
-Api = Literal["anthropic", "openai"]
-DEFAULT_SCHEME = {"anthropic": "x-api-key", "openai": "bearer"}
+Api = Literal["anthropic", "openai", "gemini"]
+DEFAULT_SCHEME = {"anthropic": "x-api-key", "openai": "bearer", "gemini": "x-goog-api-key"}
 
 
 class Service(BaseModel, extra="forbid"):
@@ -39,7 +40,11 @@ class Service(BaseModel, extra="forbid"):
         pattern=r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?$"
     )
     base_path: str = Field("/v1", pattern=r"^(/[A-Za-z0-9._~-]+)*$")
-    scheme: Literal["bearer", "x-api-key"]
+    scheme: Literal["bearer", "x-api-key", "x-goog-api-key"]
+    # For a host that is the customer's own: the form it takes, shown when it is asked for.
+    host_form: str = ""
+    # The API's path holds the customer's own names (a project, a region): it is asked for.
+    path_form: str = ""
     key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     key_prefix: str | None = None
     checked: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -59,9 +64,11 @@ class Service(BaseModel, extra="forbid"):
         where = host or self.host
         if not where:
             raise MirrorError(
-                f"{self.name} has no fixed address: it is a gateway someone hosts.",
-                "The route needs the gateway's own host name.",
-                f"Run: mirror model add {self.id} --host <your gateway's host name>",
+                f"{self.name} has no one address: its host is your own.",
+                f"The host has the form {self.host_form}."
+                if self.host_form
+                else "The route needs the gateway's own host name.",
+                f"Run: mirror model add {self.id} --host <your host name>",
             )
         credential: dict[str, str] = {"from_env": key_env or self.key_env}
         if (scheme or self.scheme) != DEFAULT_SCHEME[self.api]:
@@ -72,6 +79,12 @@ class Service(BaseModel, extra="forbid"):
             "host": where,
             "credential": credential,
         }
+        if self.path_form and base_path is None:
+            raise MirrorError(
+                f"{self.name} serves its API under a path with your own names in it.",
+                f"The path has the form {self.path_form}.",
+                f"Run: mirror model add {self.id} --base-path <that path, filled in>",
+            )
         path = self.base_path if base_path is None else base_path
         if path != "/v1":
             route["base_path"] = path

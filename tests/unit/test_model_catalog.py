@@ -24,24 +24,32 @@ from mirrordimensions.service import init_project, load_project, onboard
 
 def test_every_entry_says_where_and_when_it_was_read() -> None:
     found = catalog.services()
-    assert len(found) >= 20
+    assert len(found) >= 45
     assert len({s.id for s in found}) == len(found)
-    hosts = [s.host for s in found if s.host]
-    assert len(set(hosts)) == len(hosts)  # a host names one service, so by_host is plain
+    # A host names one service, so by_host is plain. Two services share a host only when
+    # they are two APIs of one provider, and then they say so in their ids.
+    shared = {"generativelanguage.googleapis.com"}
+    hosts = [s.host for s in found if s.host and s.host not in shared]
+    assert len(set(hosts)) == len(hosts)
     for s in found:
         assert datetime.date.fromisoformat(s.checked) <= datetime.date(2100, 1, 1), s.id
         assert all(url.startswith("https://") for url in s.sources), s.id
         # A gateway someone hosts has no address of its own; every other service has one.
-        assert s.host or "--host" in s.notes, s.id
+        assert s.host or s.host_form or "--host" in s.notes, s.id
 
 
 def test_every_entry_makes_a_route_the_manifest_accepts() -> None:
     for s in catalog.services():
-        route = s.route(host=None if s.host else "models.northfield-logistics.com")
+        route = s.route(
+            host=None if s.host else "models.northfield-logistics.com",
+            base_path="/v1/projects/northfield/locations/global/endpoints/openapi"
+            if s.path_form
+            else None,
+        )
         made = ModelRoute.model_validate(route)
         assert made.provider == s.api and made.credential is not None
         # Only what differs from the provider's own way is written.
-        assert ("base_path" in route) == (s.base_path != "/v1"), s.id
+        assert ("base_path" in route) == (s.base_path != "/v1" or bool(s.path_form)), s.id
         differs = s.scheme != catalog.DEFAULT_SCHEME[s.api]
         assert ("scheme" in route["credential"]) == differs, s.id  # type: ignore[operator]
 
@@ -54,7 +62,7 @@ def test_a_service_is_found_by_id_and_by_host() -> None:
     with pytest.raises(MirrorError, match="No model service called") as caught:
         catalog.get("opnrouter")
     assert "mirror model list" in caught.value.fix
-    with pytest.raises(MirrorError, match="has no fixed address"):
+    with pytest.raises(MirrorError, match="has no one address"):
         catalog.get("litellm").route()
 
 
@@ -187,3 +195,42 @@ def test_the_commands_list_the_catalog_and_add_a_route(
     assert run.invoke(app, ["model", "add", "nosuch"]).exit_code != 0
     assert run.invoke(app, ["model", "add", "groq", "--scheme", "basic"]).exit_code != 0
     assert len(_models(root)) == 1
+
+
+def test_a_service_with_the_customer_s_own_host_or_path_asks_for_it() -> None:
+    azure = catalog.get("azure-openai")
+    with pytest.raises(MirrorError, match="its host is your own") as caught:
+        azure.route()
+    assert "<your resource>.openai.azure.com" in caught.value.why
+    made = azure.route(host="northfield.openai.azure.com")
+    assert made["base_path"] == "/openai/v1" and made["provider"] == "openai"
+    vertex = catalog.get("vertex-ai")
+    with pytest.raises(MirrorError, match="a path with your own names") as caught:
+        vertex.route()
+    assert "/v1/projects/<project>/locations/<location>/endpoints/openapi" in caught.value.why
+    path = "/v1/projects/northfield-prod/locations/global/endpoints/openapi"
+    assert ModelRoute.model_validate(vertex.route(base_path=path)).base_path == path
+
+
+def test_the_cloud_platforms_are_reached_through_their_key_endpoints() -> None:
+    claude = catalog.get("bedrock-anthropic").route(host="bedrock-runtime.us-east-1.amazonaws.com")
+    assert claude == {
+        "name": "bedrock-anthropic",
+        "provider": "anthropic",
+        "host": "bedrock-runtime.us-east-1.amazonaws.com",
+        "credential": {"from_env": "AWS_BEARER_TOKEN_BEDROCK"},
+        "base_path": "/anthropic/v1",
+    }
+    # Anthropic's clients add /v1 themselves, so they are given the address without it.
+    assert hosted.base_url("anthropic", str(claude["host"]), "/anthropic/v1") == (
+        "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic"
+    )
+    behind = rules.Route(provider="anthropic", base_path="/anthropic/v1")
+    assert rules.is_inference(behind, "POST", "/anthropic/v1/messages")
+    assert not rules.is_inference(behind, "POST", "/model/anthropic.claude/invoke")
+    native = catalog.get("gemini-native").route()
+    assert native["provider"] == "gemini" and native["base_path"] == "/v1beta"
+    assert "scheme" not in native["credential"]  # type: ignore[operator]
+    made = ModelRoute.model_validate(native)
+    plain = rules.Route(provider=made.provider, base_path=made.base_path)
+    assert rules.is_inference(plain, "POST", "/v1beta/models/gemini-2.5-flash:generateContent")

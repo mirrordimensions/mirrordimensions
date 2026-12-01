@@ -327,6 +327,49 @@ function Connect({
   );
 }
 
+type ModelService = {
+  id: string;
+  name: string;
+  api: string;
+  host: string;
+  base_path: string;
+  scheme: string;
+  key_env: string;
+  host_form?: string;
+  path_form?: string;
+  notes: string;
+};
+
+const API_NAMES: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Gemini",
+};
+
+// Shown until the catalog has loaded.
+const FALLBACK_SERVICES: ModelService[] = [
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    api: "anthropic",
+    host: "api.anthropic.com",
+    base_path: "/v1",
+    scheme: "x-api-key",
+    key_env: "ANTHROPIC_API_KEY",
+    notes: "",
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    api: "openai",
+    host: "api.openai.com",
+    base_path: "/v1",
+    scheme: "bearer",
+    key_env: "OPENAI_API_KEY",
+    notes: "",
+  },
+];
+
 function Model({
   remote,
   onNext,
@@ -336,8 +379,12 @@ function Model({
 }) {
   const [where, setWhere] = useState("cloud");
   const [provider, setProvider] = useState("anthropic");
+  const services = useApi<ModelService[]>("/models/services");
+  const offered: ModelService[] = services.data ?? FALLBACK_SERVICES;
+  const chosen = offered.find((s) => s.id === provider);
   const [host, setHost] = useState("");
   const [upstream, setUpstream] = useState("");
+  const [basePath, setBasePath] = useState("");
   const [env, setEnv] = useState("");
   const [tools, setTools] = useState("block");
   if (remote)
@@ -410,19 +457,46 @@ function Model({
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
             >
-              <option value="anthropic">Anthropic</option>
-              <option value="openai">OpenAI</option>
+              {offered.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
             </select>
           </label>
           <label className="field">
-            Model host (blank for the provider's own)
+            {chosen && !chosen.host
+              ? "Your gateway's host name"
+              : "Model host (blank for the provider's own)"}
             <input
               type="text"
               value={host}
               onChange={(e) => setHost(e.target.value)}
+              placeholder={
+                chosen?.host || chosen?.host_form || "models.yourcompany.com"
+              }
             />
           </label>
+          {chosen?.path_form && (
+            <label className="field">
+              The API's path, with your own names
+              <input
+                type="text"
+                value={basePath}
+                onChange={(e) => setBasePath(e.target.value)}
+                placeholder={chosen.path_form}
+              />
+            </label>
+          )}
         </div>
+      )}
+      {where === "cloud" && chosen && (
+        <p className="note">
+          {API_NAMES[chosen.api] ?? "OpenAI"}-style API
+          {chosen.host ? ` at ${chosen.host}${chosen.base_path}` : ""}, key sent
+          as {chosen.scheme === "bearer" ? "a bearer token" : chosen.scheme}.{" "}
+          {chosen.notes}
+        </p>
       )}
       {where === "self-hosted" && (
         <div className="field-row">
@@ -455,7 +529,9 @@ function Model({
               type="text"
               value={env}
               onChange={(e) => setEnv(e.target.value)}
-              placeholder="ANTHROPIC_API_KEY"
+              placeholder={
+                (where === "cloud" && chosen?.key_env) || "ANTHROPIC_API_KEY"
+              }
             />
           </label>
           <label className="field">
@@ -468,7 +544,7 @@ function Model({
           </label>
           <p className="note">
             The agent is given a placeholder key. The real one is added at the
-            gateway and never enters the sandbox.
+            gateway, outside the sandbox.
           </p>
         </>
       )}
@@ -476,7 +552,11 @@ function Model({
         onClick={() =>
           onNext({
             where,
-            provider: where === "cloud" ? provider : undefined,
+            service: where === "cloud" ? provider : undefined,
+            base_path:
+              where === "cloud" && basePath.trim()
+                ? basePath.trim()
+                : undefined,
             host: host.trim() || undefined,
             upstream: upstream.trim() || undefined,
             credential_env: env.trim() || undefined,
