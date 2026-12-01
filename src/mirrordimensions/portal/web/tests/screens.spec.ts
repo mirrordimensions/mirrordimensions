@@ -191,7 +191,74 @@ test("Health: project, engine and snapshots, and checks that can be run", async 
   await accessible(page);
 });
 
+test("Commands: the jobs, every command with where to run it, and a filter", async ({
+  page,
+}) => {
+  await page.getByRole("link", { name: "Commands", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Commands", level: 1 }),
+  ).toBeVisible();
+  const job = page.getByRole("region", { name: "Work on a company network" });
+  await expect(
+    job.getByText("mirror engine company-network --detect", { exact: true }),
+  ).toBeVisible();
+  // The reference comes from the program: a command opens to its own options.
+  const engine = page.getByRole("region", { name: /^The engine/ });
+  await engine.getByText("mirror engine setup [options]").click();
+  await expect(
+    engine
+      .getByRole("listitem")
+      .filter({ hasText: "mirror engine setup" })
+      .getByText("--cpus"),
+  ).toBeVisible();
+  await accessible(page);
+  await page
+    .getByRole("searchbox", { name: "Find a command" })
+    .fill("snapshot");
+  await expect(
+    page.getByText("mirror snapshot save <name>").first(),
+  ).toBeVisible();
+  await expect(page.getByText("mirror engine setup [options]")).toBeHidden();
+  // A link to one job opens at it.
+  await page.getByRole("searchbox", { name: "Find a command" }).fill("");
+  await page.goto("/commands#remote");
+  await expect(
+    page.getByRole("region", {
+      name: "Test an agent that stays on its vendor's platform",
+    }),
+  ).toBeInViewport();
+});
+
+test("Onboarding: a remote agent in a world with no MCP server is shown how to add one", async ({
+  page,
+}, testInfo) => {
+  const name = testInfo.retry
+    ? `outside-helper-${testInfo.retry}`
+    : "outside-helper";
+  // This world has an MCP server; answer as one without would.
+  await page.route("**/api/v1/onboarding/remote-notice", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), servers: [] } });
+  });
+  await page.goto("/agents/new");
+  await page.getByLabel(/Name/).fill(name);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("radio", { name: /Remote gateway/ }).check();
+  const setup = page.getByRole("region", { name: "Add an MCP server first" });
+  await expect(
+    setup.getByText("mirror world import <tools.json>"),
+  ).toBeVisible();
+  await expect(setup.getByText("mirror world create")).toBeVisible();
+  await page.getByLabel(/I accept these reduced protections/).check();
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  await accessible(page);
+  await setup.getByRole("link", { name: "Import a description" }).click();
+  await expect(page).toHaveURL(/\/worlds\/import$/);
+});
+
 test("Every screen can be reached from the keyboard", async ({ page }) => {
+  // The sidebar's links: a page may have a link of the same name in its text.
+  const sections = page.getByRole("navigation", { name: "Sections" });
   for (const name of [
     "Agents",
     "Permissions",
@@ -199,11 +266,12 @@ test("Every screen can be reached from the keyboard", async ({ page }) => {
     "Scenarios",
     "Runs",
     "Health",
+    "Commands",
     "Environment",
   ]) {
-    await page.getByRole("link", { name, exact: true }).focus();
+    await sections.getByRole("link", { name, exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
+    await expect(sections.getByRole("link", { name, exact: true })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -549,6 +617,14 @@ test("Onboarding: a remote agent, with the reduced protections shown and accepte
   await page.getByLabel(/Name/).fill(name);
   await page.getByRole("button", { name: "Start" }).click();
   await step("How does the agent connect?");
+  // Each way in names the kind of agent it suits, and each field offers values to start from.
+  await expect(page.getByRole("radio", { name: /Hosted container/ })).toBeVisible();
+  await expect(page.getByText(/For example: Claude Code, Codex CLI/)).toBeVisible();
+  await expect(page.getByText(/For example: An agent in ChatGPT, Claude/)).toBeVisible();
+  const images = page.getByRole("group", { name: "Example values (container image)" });
+  await expect(images.getByRole("button")).toHaveCount(5);
+  await images.getByRole("button", { name: "triage-bot:1.4" }).click();
+  await expect(page.getByLabel(/Container image/)).toHaveValue("triage-bot:1.4");
   await page.getByRole("radio", { name: /Remote gateway/ }).check();
   const notice = page.getByRole("note", { name: "Reduced protections" });
   await expect(notice).toContainText("detected but not blocked");
