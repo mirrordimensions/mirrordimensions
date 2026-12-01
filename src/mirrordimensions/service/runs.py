@@ -25,6 +25,7 @@ something to explain away (docs/decisions/0015).
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import threading
@@ -281,6 +282,13 @@ class _Run:
                 docker,
                 self.plan,
                 {ip: self.agent.name for ip in agent_clients(self.plan, self.agent)},
+                # A key exported again since `mirror up` (a token that lasts an hour) is
+                # used from this run on.
+                {
+                    m.name: os.environ[m.credential_env]
+                    for m in self.plan.models
+                    if m.credential_env and os.environ.get(m.credential_env)
+                },
             )
             changes_svc.record_applied(
                 self.project, self.manifest, self.agent.name, self.agent.grants, restarted=False

@@ -1568,7 +1568,7 @@ def model_add(
         typer.Option("--key-env", help="The environment variable that holds your key."),
     ] = None,
     scheme: Annotated[
-        str | None, typer.Option(help="How the key is sent: bearer or x-api-key.")
+        str | None, typer.Option(help="How the key is sent: bearer, x-api-key or api-key.")
     ] = None,
     base_path: Annotated[
         str | None,
@@ -1580,9 +1580,11 @@ def model_add(
     from mirrordimensions.service import onboard
 
     st = _state(ctx)
-    if scheme not in (None, "bearer", "x-api-key"):
+    if scheme not in (None, "bearer", "x-api-key", "api-key"):
         raise MirrorError(
-            f"Unknown scheme {scheme!r}.", "A key is sent as bearer or x-api-key.", "Give one."
+            f"Unknown scheme {scheme!r}.",
+            "A key is sent as bearer, x-api-key or api-key.",
+            "Give one of those.",
         )
     project = service.load_project(st.start())
     entry = model_services.get(service_id)

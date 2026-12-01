@@ -173,7 +173,7 @@ def credential_headers(route: Route, headers: list[tuple[str, str]]) -> list[tup
     kept = [(k, v) for k, v in headers if k.lower() not in drop]
     if route.credential is None:
         return [(k, v) for k, v in headers]  # nothing to inject: pass through as sent
-    name = {"bearer": "authorization", "x-api-key": "x-api-key"}.get(
+    name = {"bearer": "authorization", "x-api-key": "x-api-key", "api-key": "api-key"}.get(
         route.scheme or "", CREDENTIAL_HEADER[route.provider]
     )
     value = f"Bearer {route.credential}" if name == "authorization" else route.credential

@@ -48,7 +48,7 @@ class Service(BaseModel, extra="forbid"):
         pattern=r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?$"
     )
     base_path: str = Field("/v1", pattern=r"^(/[A-Za-z0-9._~-]+)*$")
-    scheme: Literal["bearer", "x-api-key", "x-goog-api-key"]
+    scheme: Literal["bearer", "x-api-key", "x-goog-api-key", "api-key"]
     # For a host that is the customer's own: the form it takes, shown when it is asked for.
     host_form: str = ""
     # The API's path holds the customer's own names (a project, a region): it is asked for.

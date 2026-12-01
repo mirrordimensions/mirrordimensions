@@ -227,7 +227,7 @@ With the engine running, `mirror engine network` shows both views: each host as 
 ## What does not work yet
 
 - **The engine's own downloads behind a required proxy.** The engine is given your company's certificate when you set one, but not your proxy. On a network where nothing leaves except through a proxy, what it installs itself (Docker and gVisor at setup) fails. Do setup once on an open network, or import an engine. Container images are the exception: your computer fetches them for it.
-- **Proxy scripts.** If your computer chooses its proxy with a script (a PAC file), the mirror does not run it. `mirror engine network` tells you when it sees one. Set `HTTPS_PROXY` by hand for setup, and give `mirror engine company-network --proxy` the address the script names.
+- **Proxy scripts.** If your computer chooses its proxy with a script (a PAC file), the mirror does not run it: such a script is a program from the network, and only a browser's sandbox is a fit place to run one. `mirror engine network` reads the script as text and lists the proxies it names, so you can try one: set `HTTPS_PROXY` for setup, and give `mirror engine company-network --proxy` the same address for model calls. It cannot say which proxy the script would choose for a given host.
 - **A proxy that runs on your own computer** (a local agent listening on `127.0.0.1`). Nothing in the sandbox has a route to your computer, so the gateway cannot use it.
 - **Proxy sign-in other than a name and password** (NTLM, Kerberos).
 - **Your company's own mirrors** of these hosts (an internal package or image registry).

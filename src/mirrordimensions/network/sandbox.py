@@ -366,12 +366,29 @@ ROUTES_PATH = "/etc/edge/routes.json"
 OUTBOUND_ROOT_PATH = "/etc/edge/outbound-root.pem"
 
 
-def refreshed_routes(current: bytes, plan: Plan, identities: dict[str, str] | None = None) -> bytes:
+def refreshed_routes(
+    current: bytes,
+    plan: Plan,
+    identities: dict[str, str] | None = None,
+    credentials: dict[str, str] | None = None,
+) -> bytes:
     """The gateway's routes with each system's visibility, surfaces and rules as the plan has
-    them now. Model routes and redaction stay as `mirror up` resolved them, and a system
-    is only updated, never added or removed: that changes DNS and containers, which only
-    `mirror up` does."""
+    them now. Model routes stay as `mirror up` resolved them, and a system is only
+    updated, never added or removed: that changes DNS and containers, which only
+    `mirror up` does.
+
+    `credentials` (route name to key) replaces a model route's key where it differs: a
+    token that lasts an hour is exported again and the next run uses it, with no need to
+    bring the world down. The address a route goes to does not change here."""
     data = json.loads(current)
+    for route in data["routes"].values():
+        model = route.get("model")
+        fresh_key = (credentials or {}).get(model["name"]) if model else None
+        if model and fresh_key and fresh_key != model.get("credential"):
+            model["credential"] = fresh_key
+            # The earlier key stays in the list too: it is in captures already made.
+            if fresh_key not in data.setdefault("secrets", []):
+                data["secrets"].append(fresh_key)
     fresh = json.loads(routes_json(plan, []))["routes"]
     for host, route in fresh.items():
         if host in data["routes"] and "model" not in route:
@@ -381,7 +398,12 @@ def refreshed_routes(current: bytes, plan: Plan, identities: dict[str, str] | No
     return json.dumps(data, indent=2).encode()
 
 
-def refresh_routes(docker: Docker, plan: Plan, identities: dict[str, str] | None = None) -> None:
+def refresh_routes(
+    docker: Docker,
+    plan: Plan,
+    identities: dict[str, str] | None = None,
+    credentials: dict[str, str] | None = None,
+) -> None:
     """Hand the running gateway the current rules and visibility; it reloads them before
     its next request (decision 0021)."""
     owner = docker.labels(GATEWAY_NAME).get(LABEL)
@@ -398,7 +420,7 @@ def refresh_routes(docker: Docker, plan: Plan, identities: dict[str, str] | None
             "The sandbox is not up as expected.",
             "Run: mirror up",
         )
-    fresh = refreshed_routes(current, plan, identities)
+    fresh = refreshed_routes(current, plan, identities, credentials)
     docker.put_files(GATEWAY_NAME, {ROUTES_PATH: (fresh, 0o644)})
 
 
