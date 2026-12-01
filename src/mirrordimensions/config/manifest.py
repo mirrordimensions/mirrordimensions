@@ -121,6 +121,13 @@ class ModelRoute(StrictModel):
     host: Hostname
     credential: Credential | None = None
     hosted_tools: Literal["block", "flag", "allow"] = "block"
+    base_path: str | None = Field(
+        None,
+        pattern=r"^(/[A-Za-z0-9._~-]+)*$",
+        description="Where the API lives on the host when it is not the provider's usual "
+        "/v1: for example /api/v1, /openai/v1, or empty for none. The path that comes "
+        "before /chat/completions or /messages.",
+    )
     upstream: str | None = Field(
         None,
         pattern=r"^[A-Za-z0-9.\-]+:\d{1,5}$",
