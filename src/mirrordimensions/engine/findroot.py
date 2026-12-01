@@ -120,7 +120,7 @@ def find(host: str = HOST, connect: Connect = _direct) -> Found:
     if not held:
         raise MirrorError(
             "This computer's trust store cannot be listed here.",
-            "Finding the root is built for macOS and Linux.",
+            "The operating system did not list its trusted certificates.",
             "Export your company's root and give the file: mirror engine company-network "
             "--ca-file <root.pem> (docs/restricted-networks.md shows how).",
         )

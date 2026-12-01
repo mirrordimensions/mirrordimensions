@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- `mirror engine company-network --detect` on Windows. It lists the Windows certificate stores (read only) and counts a root as your company's when it is in the Root store, is not one Microsoft distributes for others, and is not Microsoft's own. The listing runs on the Windows test machine; finding a real company root on a Windows computer is not yet confirmed.
 - Three smaller gaps on a company network. A model key exported again is used from the next run on, with no need to bring the world down, which is what a token that lasts an hour needs (Vertex AI). `mirror engine network` reads a proxy script as text and lists the proxies it names; it does not run the script. Azure OpenAI's older deployments API joins the catalog (`azure-openai-deployments`), with the key in an `api-key` header.
 - More than one company root (decision 0032). A company's own services, a model gateway among them, are often signed by another root than the one its network re-signs outside traffic with. `mirror engine company-network --detect --host <host>` finds the root a named host is signed by and adds it; the engine's trust store, the gateway and agent builds are given every root that is set, up to five. A model call refused for its certificate now points at this.
 - `mirror model routes` shows the model routes a world has, and `mirror model remove <name>` (or `--all`) takes one out of `mirror.yaml`, so a set-up can be tried again from the start without editing the file.

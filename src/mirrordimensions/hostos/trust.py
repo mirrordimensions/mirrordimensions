@@ -15,6 +15,8 @@ Each system is asked in its own way:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import hashlib
 import ssl
@@ -78,7 +80,7 @@ class Held(NamedTuple):
 
 def held_certificates() -> list[Held]:
     """The certificates this computer's trust store holds, to find a company's root among.
-    Empty where the store cannot be listed (Windows, for now)."""
+    Empty where the store cannot be listed."""
     system = host_os()
     if system == "macos":
         return [
@@ -102,7 +104,77 @@ def held_certificates() -> list[Held]:
             *(Held(d, True) for d in added),
             *(Held(d, False) for d in shipped if d not in added),
         ]
+    if system == "windows":
+        return _windows_store()
     return []
+
+
+# Windows keeps the roots Microsoft distributes for other authorities in a store of their
+# own (AuthRoot), and Microsoft's own roots in Root, beside whatever an administrator or a
+# group policy adds. So a root counts as added when it is in Root, is not in AuthRoot and
+# is not Microsoft's. The intermediate store (CA) is listed too: a chain is climbed
+# through it.
+WINDOWS_LISTING = r"""
+$ProgressPreference = 'SilentlyContinue'
+function Held($name) {
+  foreach ($where in 'LocalMachine', 'CurrentUser') {
+    try {
+      $store = [System.Security.Cryptography.X509Certificates.X509Store]::new($name, $where)
+      $store.Open('ReadOnly, OpenExistingOnly')
+      $store.Certificates
+      $store.Close()
+    } catch { [Console]::Error.WriteLine("$where\$name" + ': ' + $_.Exception.Message) }
+  }
+}
+$shipped = @{}
+Held 'AuthRoot' | ForEach-Object { $shipped[$_.Thumbprint] = 1 }
+foreach ($name in 'Root', 'AuthRoot', 'CA') {
+  Held $name | ForEach-Object {
+    $ours = $name -eq 'Root' -and -not $shipped.ContainsKey($_.Thumbprint)
+    $ours = $ours -and $_.Subject -notmatch 'Microsoft'
+    $kind = if ($ours) { 'added' } else { 'shipped' }
+    [Console]::Out.WriteLine($kind + ' ' + [Convert]::ToBase64String($_.RawData))
+  }
+}
+"""
+
+
+def parse_windows_listing(text: str) -> list[Held]:
+    """What the listing printed: a line for each certificate, its kind and its bytes."""
+    found: dict[bytes, bool] = {}
+    for line in text.splitlines():
+        kind, _, encoded = line.strip().partition(" ")
+        if kind not in ("shipped", "added") or not encoded:
+            continue
+        try:
+            der = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        # Held in more than one store, a certificate is added only if every copy is.
+        found[der] = found.get(der, True) and kind == "added"
+    return [Held(der, added) for der, added in found.items()]
+
+
+def windows_listing() -> tuple[int, str, str]:
+    """Run the listing: its exit code, what it printed, and what it complained of. The
+    script is handed over encoded, so no quoting stands between here and PowerShell."""
+    encoded = base64.b64encode(WINDOWS_LISTING.encode("utf-16-le")).decode()
+    try:
+        done = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return -1, "", str(exc)
+    return done.returncode, done.stdout, done.stderr
+
+
+def _windows_store() -> list[Held]:
+    code, printed, _ = windows_listing()
+    return parse_windows_listing(printed) if code == 0 else []
 
 
 def _keychain(keychains: list[str]) -> list[bytes]:

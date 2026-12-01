@@ -685,10 +685,7 @@ def test_the_command_finds_the_root_and_still_asks(
 
 def test_this_computer_s_trust_store_can_be_listed() -> None:
     held = trust.held_certificates()
-    if sys.platform == "win32":
-        assert held == []
-    else:
-        assert any(not item.added for item in held)
+    assert any(not item.added for item in held)
 
 
 def test_a_company_with_two_roots_gives_both_everywhere(tmp_path: Path) -> None:
@@ -762,3 +759,37 @@ def test_the_command_adds_a_second_root_for_a_named_host(
     assert shown.output.count("Certificate  ") == 2
     told = json.loads(run.invoke(app, ["--json", "engine", "company-network"]).output)
     assert len(told["roots"]) == 2 and all("pem" not in r for r in told["roots"])
+
+
+def test_the_windows_stores_are_read_for_what_was_added() -> None:
+    company, public = _certificate(), _certificate("Public Root")
+    (one,), (two,) = trust.certificates_in(company), trust.certificates_in(public)
+    line = lambda kind, der: f"{kind} {base64.b64encode(der).decode()}"  # noqa: E731
+    listing = "\r\n".join(
+        [
+            line("added", one),
+            line("shipped", two),
+            line("added", two),  # the same root in another store, where it shipped
+            "WARNING: something PowerShell said",
+            "added not-base64!",
+            "",
+        ]
+    )
+    held = trust.parse_windows_listing(listing)
+    assert held == [trust.Held(one, True), trust.Held(two, False)]
+    # The script asks for certificate stores only, and changes nothing.
+    assert "ReadOnly" in trust.WINDOWS_LISTING
+    for word in ("Remove-", "Import-", "Set-", "New-", "Invoke-"):
+        assert word not in trust.WINDOWS_LISTING
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="lists the Windows certificate stores")
+def test_windows_lists_its_roots() -> None:
+    code, printed, complained = trust.windows_listing()
+    assert code == 0 and printed.strip(), (code, printed[:300], complained[-900:])
+    held = trust.held_certificates()
+    assert len(held) > 10, (printed[:300], complained[-900:])
+    assert any(not h.added for h in held)
+    # Every one is a certificate that parses.
+    for h in held[:20]:
+        x509.load_der_x509_certificate(h.der)
