@@ -65,6 +65,9 @@ class Route:
     provider: str
     hosted_tools: str = "block"  # block | flag | allow
     credential: str | None = None  # the real value; never logged
+    scheme: str | None = (
+        None  # bearer | x-api-key, when a gateway wants another than the provider's
+    )
     extra_paths: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
 
 
@@ -100,7 +103,9 @@ def credential_headers(route: Route, headers: list[tuple[str, str]]) -> list[tup
     kept = [(k, v) for k, v in headers if k.lower() not in drop]
     if route.credential is None:
         return [(k, v) for k, v in headers]  # nothing to inject: pass through as sent
-    name = CREDENTIAL_HEADER[route.provider]
+    name = {"bearer": "authorization", "x-api-key": "x-api-key"}.get(
+        route.scheme or "", CREDENTIAL_HEADER[route.provider]
+    )
     value = route.credential if name == "x-api-key" else f"Bearer {route.credential}"
     return [*kept, (name, value)]
 

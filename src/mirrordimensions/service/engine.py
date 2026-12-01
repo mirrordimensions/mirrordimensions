@@ -302,6 +302,12 @@ def import_engine(
 CARRIED = "downloaded by this computer and loaded into the engine"
 
 
+def carry_image(docker: Docker, image: str, arch: str, on_step: StepFn) -> None:
+    """Fetch an image on this computer and load it into the engine, for callers outside
+    this module (an agent's base image)."""
+    _carry(docker, image, arch, on_step)
+
+
 def _carry(docker: Docker, image: str, arch: str, on_step: StepFn) -> None:
     """Download an image on this computer and load it into the engine. The download is
     removed once loaded; after a failure its whole parts stay, so the next try resumes."""
