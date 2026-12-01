@@ -55,14 +55,47 @@ class McpRemote(StrictModel):
     auth: Literal["oauth"] = "oauth"
 
 
+class Behavior(StrictModel):
+    """What an operation of a described system does beyond its shape (decision 0034)."""
+
+    on: str = Field(description="The operation: its operationId, or METHOD /path")
+    set: dict[str, Any] = Field(
+        default_factory=dict[str, Any], description="Fields it sets on the record"
+    )
+    transitions: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict[str, dict[str, list[str]]],
+        description="For a field, the values each value may change to; any other change is refused",
+    )
+
+
+class Described(StrictModel):
+    """A system built from a description, where the world has no real software to run."""
+
+    spec: str = Field(description="An OpenAPI 3 file in the world's folder")
+    records: dict[str, int] = Field(
+        default_factory=dict[str, int],
+        description="How many records to generate in a collection (12 where not said)",
+    )
+    data: dict[str, str] = Field(
+        default_factory=dict[str, str],
+        description="A collection's records from a file of your own (a JSON or YAML list)",
+    )
+    behavior: list[Behavior] = Field(default_factory=list[Behavior])
+
+
 DEVICE_PLATFORM = "device-platform"
+DESCRIBED_SERVICE = "described-service"
 MESSAGE_BROKER = "message-broker"
 DEVICE_PLATFORM_KINDS = (DEVICE_PLATFORM, MESSAGE_BROKER)  # how a device can be reached
 # The protocols the mirror can record, each with the capturing proxy that does it and the kind
 # of system that speaks it. A protocol without one cannot exist in the world (build spec,
 # "How devices are reached"): it is added only together with its proxy.
 DEVICE_PROTOCOLS = {"rest": DEVICE_PLATFORM, "mqtt": MESSAGE_BROKER}
-DEFAULT_PRODUCT = {DEVICE_PLATFORM: "device-platform", MESSAGE_BROKER: "mosquitto"}
+DEFAULT_PRODUCT = {
+    DEVICE_PLATFORM: "device-platform",
+    MESSAGE_BROKER: "mosquitto",
+    DESCRIBED_SERVICE: "described",
+}
 
 
 class App(StrictModel):
@@ -83,11 +116,16 @@ class App(StrictModel):
     rules: list[Rule] = Field(default_factory=list[Rule])
     serves: McpServes | None = None
     remote: McpRemote | None = None
+    described: Described | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.kind is None and self.product is None:
             raise ValueError("needs a kind, a product, or both")
+        if (self.described is not None) != (self.kind == DESCRIBED_SERVICE):
+            raise ValueError(
+                f"described (with its spec) goes with kind: {DESCRIBED_SERVICE}, and only with it"
+            )
         if (self.serves or self.remote) and self.kind != "mcp-server":
             raise ValueError("serves and remote are only allowed on kind: mcp-server")
         if self.kind in DEFAULT_PRODUCT and self.product is None:

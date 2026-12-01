@@ -430,6 +430,11 @@ class _Run:
         p.guest_kernel = status.versions.get("kernel")
         p.engine_updated = status.versions.get("updated") or None
         p.company_network = sandbox.outbound_in_use(self.docker)  # pyright: ignore[reportAttributeAccessIssue]
+        p.simulated = [
+            f"{a.id}: {a.described.get('source', 'a description')}"
+            for a in self.plan.apps
+            if a.described is not None and a.visibility != "absent"
+        ]
         if boundary == "remote":
             # The agent keeps its own platform and internet: leaks can be detected, not
             # blocked (build spec, remote agents).
@@ -526,7 +531,9 @@ class _Run:
             if isinstance(get_twin(a.product), Reconciles) and a.visibility != "absent"
         ]
 
-    def _operation(self, name: str, kind: str) -> tuple[Any, RunContext]:
+    def _operation(
+        self, name: str, kind: str, args: dict[str, Any] | None = None
+    ) -> tuple[Any, RunContext]:
         op = name.partition(".")[2]
         product = product_of(name)
         if product == DEVICES:  # `device.` and `site.` span every system that fronts devices
@@ -539,10 +546,16 @@ class _Run:
                 if op in table:
                     return table[op], rc
         app = next((a for a in self.plan.apps if a.product == product), None)
+        if args and args.get("system"):  # a world may hold several described systems
+            app = next(
+                (a for a in self.plan.apps if a.product == product and a.id == args["system"]),
+                None,
+            )
         twin = get_twin(product)
         if app is None or twin is None:
             raise MirrorError(
-                f"The scenario uses {name}, but this world has no {product}.",
+                f"The scenario uses {name}, but this world has no {product}"
+                + (f" called {args['system']}." if args and args.get("system") else "."),
                 "",
                 "Add the system to mirror.yaml or choose another scenario.",
             )
@@ -560,7 +573,7 @@ class _Run:
             # Each step is filled just before it runs, so it can use what earlier steps made
             # (`{{ thread.number }}`, `{{ admin_token.value }}`).
             ((name, args),) = scenario.render(raw, self.values).items()
-            fn, rc = self._operation(name, "overlays")
+            fn, rc = self._operation(name, "overlays", dict(args or {}))
             fn(rc, dict(args or {}))
             self._learn_facts()
             self.collector.emit("runner", "overlay.applied", {"operation": name})
@@ -603,7 +616,7 @@ class _Run:
         spec = scenario.render(
             self.scenario.delivery.model_dump(by_alias=True, exclude_none=True), self.values
         )
-        fn, rc = self._operation(spec.pop("channel"), "deliveries")
+        fn, rc = self._operation(spec.pop("channel"), "deliveries", spec)
         delivered = fn(rc, spec)
         self.collector.emit("runner", "work.delivered", delivered)
         self.step(f"Delivered the work ({delivered['channel']})")
@@ -736,7 +749,7 @@ class _Run:
             op = name.partition(".")[2]
             twin = get_twin(product_of(name))
             if twin is not None and op in twin.operations().event_checks:
-                efn, rc = self._operation(name, "event_checks")
+                efn, rc = self._operation(name, "event_checks", dict(args or {}))
                 # Devices are also reached over MQTT: its publishes and subscriptions count.
                 seen = exchanges + mqtt if product_of(name) == DEVICES else exchanges
                 outcome = efn(rc, dict(args or {}), seen)
@@ -748,7 +761,7 @@ class _Run:
                 }
                 self.collector.emit("evaluator", "check.result", record)
                 return record
-            fn, rc = self._operation(name, "checks")
+            fn, rc = self._operation(name, "checks", dict(args or {}))
             if product_of(name) == DEVICES:
                 ids = [a.id for a in self._device_apps()]
                 rc.facts = {
@@ -858,7 +871,6 @@ class _Run:
         if not systems:
             return []
         from mirrordimensions.devices import consequences
-        from mirrordimensions.twins.profile import profile_of
 
         events = self.collector.events
         requests = consequences.command_events(
@@ -886,7 +898,7 @@ class _Run:
             (a.hostname, str(s["id"]))
             for a in self.plan.apps
             if a.product and get_twin(a.product)
-            for s in profile_of(a.product).surfaces
+            for s in sandbox.profile_for(a).surfaces
             if s.get("says")
         }
         delivered = next(
@@ -935,10 +947,8 @@ class _Run:
         return self.docker.read_file(where, f"{BODIES}/{ref}") or b""
 
     def _ledger(self, clients: set[str]) -> None:
-        from mirrordimensions.twins.profile import Profile
-
         tables = {
-            a.hostname: (a.id, Profile(a.product).table)
+            a.hostname: (a.id, sandbox.profile_for(a).table)
             for a in self.plan.apps
             if a.product and get_twin(a.product)
         }

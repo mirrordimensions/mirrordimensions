@@ -20,7 +20,7 @@ from mirrordimensions.errors import MirrorError
 from mirrordimensions.network.payloads.behavior import Request, Rules, Surface, edit_response
 from mirrordimensions.project import Project
 from mirrordimensions.service.changes import Change
-from mirrordimensions.twins.base import get_twin
+from mirrordimensions.twins.base import get_twin, load_described
 from mirrordimensions.twins.profile import Profile
 
 
@@ -92,9 +92,22 @@ def _app(manifest: Manifest, app_id: str) -> App:
     )
 
 
-def _summary(app: App) -> SystemSummary:
+def _profile(app: App, root: Path | None) -> Profile:
+    """A system's inputs and outputs: its product's, or, for a described service, those
+    its own description gives (decision 0034)."""
+    from mirrordimensions.network.payloads.behavior import SurfaceTable
+
+    profile = Profile(app.product or "")
+    if app.described is not None and root is not None:
+        compiled = load_described(root, app.id, app.described.model_dump())
+        profile.data = {**profile.data, "surfaces": list(compiled["surfaces"])}
+        profile.table = SurfaceTable(profile.data["surfaces"])
+    return profile
+
+
+def _summary(app: App, root: Path | None = None) -> SystemSummary:
     twin = get_twin(app.product)
-    surfaces = len(Profile(app.product).surfaces) if twin and app.product else 0
+    surfaces = len(_profile(app, root).surfaces) if twin and app.product else 0
     return SystemSummary(
         id=app.id,
         kind=app.kind,
@@ -108,7 +121,7 @@ def _summary(app: App) -> SystemSummary:
 
 
 def list_systems(project: Project) -> list[SystemSummary]:
-    return [_summary(a) for a in _manifest(project).apps]
+    return [_summary(a, project.root) for a in _manifest(project).apps]
 
 
 KIND_WORDS = {
@@ -172,7 +185,7 @@ def show_system(project: Project, app_id: str) -> SystemDetail:
     surfaces: list[SurfaceInfo] = []
     settings: dict[str, Any] = dict(app.settings)
     if app.product and get_twin(app.product):
-        profile = Profile(app.product)
+        profile = _profile(app, project.root)
         settings = {**profile.defaults.get("settings", {}), **app.settings}
         engine = Rules(rules, profile.table, profile.errors, 0)
         for s in profile.table.surfaces:
@@ -198,7 +211,7 @@ def show_system(project: Project, app_id: str) -> SystemDetail:
                 )
             )
     return SystemDetail(
-        summary=_summary(app),
+        summary=_summary(app, project.root),
         settings=settings,
         data=dict(app.data),
         surfaces=surfaces,
@@ -211,12 +224,12 @@ def list_rules(project: Project, app_id: str) -> list[dict[str, Any]]:
     return [r.model_dump(exclude_none=True) for r in _app(_manifest(project), app_id).rules]
 
 
-def validate_rule(app: App, rule: dict[str, Any]) -> list[str]:
+def validate_rule(app: App, rule: dict[str, Any], root: Path | None = None) -> list[str]:
     """Problems with a rule: unknown surfaces or errors (build spec: `mirror validate`)."""
     problems: list[str] = []
     if not app.product or get_twin(app.product) is None:
         return [f"{app.id} has no twin yet, so it has no surfaces to customize"]
-    profile = Profile(app.product)
+    profile = _profile(app, root)
     surface = rule.get("match", {}).get("surface")
     if surface and surface not in {s["id"] for s in profile.surfaces}:
         problems.append(f"rule {rule.get('name')}: unknown surface {surface!r}")
@@ -279,7 +292,7 @@ def set_rule(project: Project, app_id: str, rule: dict[str, Any]) -> Change:
         (r.model_dump(mode="json", exclude_none=True) for r in app.rules if r.name == rule["name"]),
         None,
     )
-    problems = validate_rule(app, rule)
+    problems = validate_rule(app, rule, project.root)
     if problems:
         raise MirrorError(
             "The rule is not valid.", "; ".join(problems), "Fix the rule file and try again."
@@ -339,7 +352,7 @@ def try_request(
             "Only systems with a twin can be tried.",
             "Run: mirror system list",
         )
-    profile = Profile(app.product)
+    profile = _profile(app, project.root)
     located = profile.locate(method, path)
     engine = Rules(
         [r.model_dump(exclude_none=True) for r in app.rules],

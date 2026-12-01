@@ -30,12 +30,13 @@ from mirrordimensions.project import Project
 from mirrordimensions.service.changes import Change
 from mirrordimensions.world.names import slug
 
-Decision = Literal["granted", "denied", "present", "unavailable", "leave-out"]
+Decision = Literal["granted", "denied", "present", "unavailable", "describe", "leave-out"]
 DECISION_TEXT: dict[str, str] = {
     "granted": "Include, granted",
     "denied": "Include, denied",
     "present": "Present, not disclosed",
     "unavailable": "Recorded, not built (no twin yet)",
+    "describe": "Build it from its specification (simulated)",
     "leave-out": "Leave out",
     "use-domain": "Use this name and domain",
     "keep": "Keep the world's company",
@@ -443,6 +444,13 @@ def _system_finding(
     else:
         options = ["unavailable", "leave-out"]
         default = "unavailable"
+    # A system with no twin whose own API specification was given can be built from it,
+    # simulated (decision 0034). That is what an internal service's file was given for; a
+    # vendor's product is offered it, and left as it was unless the admin chooses.
+    described = not mcp and not twin and any(f.source.importer == "openapi" for f in facts)
+    if described:
+        options = ["describe", *options]
+        default = "describe" if entry is None else default
     endpoints = sum(1 for f in facts if f.kind == "endpoint")
     if mcp:
         understood = f"A tool server the agent connects to{f' at {hostname}' if hostname else ''}"
@@ -451,7 +459,11 @@ def _system_finding(
     elif entry:
         understood = f"{entry.name}: no twin in this release"
     else:
-        understood = "An internal service: no twin can stand in for it"
+        understood = (
+            "An internal service: it can be built from its specification, simulated"
+            if described
+            else "An internal service: no twin can stand in for it"
+        )
     if endpoints:
         understood += f"; {endpoints} endpoint(s) read from its specification"
     if hostname is None and not conflict:
@@ -721,6 +733,14 @@ def apply_import(project: Project) -> list[Change]:
     changes: list[Change] = []
     applied: dict[str, list[str]] = {}
     tool_files: dict[str, tuple[str, str]] = {}
+    # A system built from its specification keeps the file in the world's folder: where
+    # each was read, by the finding it describes. Each is read again now, so that one
+    # that cannot be used stops the import before anything is written.
+    specs: dict[str, str] = {}
+    for finding in current.findings:
+        if finding.decision == "describe":
+            specs[finding.id] = _specification(draft, finding)
+    copies: dict[str, str] = {}
 
     def edit(data: Any) -> None:
         company = next((f for f in current.findings if f.id == COMPANY), None)
@@ -748,6 +768,15 @@ def apply_import(project: Project) -> list[Change]:
             if finding.kind in ("system", "internal-service"):
                 app_id = _put_system(apps, finding, changes)
                 ids_for[finding.id] = app_id
+                if finding.id in specs:
+                    kept = f"specs/{app_id}.yaml"
+                    made = next(a for a in apps if a.get("id") == app_id)
+                    made.pop("build", None)
+                    made.pop("product", None)
+                    made["kind"] = "described-service"
+                    made["visibility"] = "granted"
+                    made["described"] = {"spec": kept}
+                    copies[kept] = specs[finding.id]
                 applied[f"apps.{app_id}"] = finding.facts
         for finding in current.findings:
             if finding.kind != "mcp-server" or finding.decision == "leave-out":
@@ -782,9 +811,62 @@ def apply_import(project: Project) -> list[Change]:
     for rel, (text, _) in tool_files.items():  # gathered while mirror.yaml was edited
         make_dir((project.root / rel).parent)
         write_text(project.root / rel, text)
+    for rel, text in copies.items():
+        make_dir((project.root / rel).parent)
+        write_text(project.root / rel, text)
     draft.applied = applied
     _save(project, draft)
     return changes
+
+
+def _specification(draft: ImportDraft, finding: Finding) -> str:
+    """The description a system is to be built from, as it is kept with the world
+    (decision 0034): its shapes only. Prose, examples and contacts are left out, like every
+    secret and person an import meets, and what is left is checked to be usable."""
+    from io import StringIO
+
+    from ruamel.yaml import YAML
+
+    from mirrordimensions.importers.scrub import person_like, secret_like
+    from mirrordimensions.twins.base import (
+        compile_description,
+        description_shapes,
+        read_description,
+    )
+
+    wanted = {
+        f.source.file
+        for f in draft.facts
+        if f.id in finding.facts and f.source.importer == "openapi"
+    }
+    read = next((s for s in draft.sources if s.importer == "openapi" and s.file in wanted), None)
+    path = Path(read.path) if read and read.path else None
+    if path is None or not path.is_file():
+        raise MirrorError(
+            f"The specification of {finding.label} is no longer where it was read.",
+            f"It was read from {read.path if read else 'a file that was not recorded'}.",
+            "Read it again: mirror world import <file>; or decide otherwise: "
+            f"mirror world import decide {finding.id} unavailable",
+        )
+
+    def unwanted(value: str, name: str) -> bool:
+        # Names of fields and of operations are shapes; values that could be a credential
+        # or reach a person are not kept.
+        if name in ("name", "operationId", "summary", "url", "$ref", "type", "format", "in"):
+            return False
+        return secret_like(value) or person_like(value)
+
+    kept = description_shapes(read_description(path), unwanted)
+    compile_description(kept, path.name)
+    out = StringIO()
+    writer = YAML()
+    writer.default_flow_style = False
+    writer.dump(kept, out)  # pyright: ignore[reportUnknownMemberType]
+    return (
+        f"# {finding.label}, as read from {path.name}: its shapes only. Descriptions, examples\n"
+        "# and contacts were left out. Edit it here; the world is built from this file.\n"
+        + out.getvalue()
+    )
 
 
 def _unique_id(apps: list[dict[str, Any]], wanted: str) -> str:
@@ -832,7 +914,12 @@ def _put_system(apps: list[dict[str, Any]], finding: Finding, changes: list[Chan
                 kind="system",
                 target=str(existing["id"]),
                 what=f"{finding.label}: hostname {finding.hostname}"
-                + (f", {visibility}" if visibility else ""),
+                + (f", {visibility}" if visibility else "")
+                + (
+                    ", built from its specification (simulated)"
+                    if finding.decision == "describe"
+                    else ""
+                ),
                 before=before,
                 applies="rebuild",
             )
@@ -855,6 +942,8 @@ def _put_system(apps: list[dict[str, Any]], finding: Finding, changes: list[Chan
             + (
                 " (recorded, not built: no twin yet)"
                 if finding.decision == "unavailable"
+                else ", built from its specification (simulated)"
+                if finding.decision == "describe"
                 else f", {visibility}"
             ),
             applies="rebuild",

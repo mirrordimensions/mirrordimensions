@@ -59,6 +59,19 @@ def world_plan(project: Project, manifest: Manifest | None = None) -> sandbox.Pl
 
         found = World.model_validate_json(world.read_text(encoding="utf-8"))
         result.people = badge_holders(found, result.sites)
+    described = [a for a in result.apps if a.described is not None]
+    if described:  # their records are made from the company's people and history
+        from mirrordimensions.twins.base import fill_described
+        from mirrordimensions.world.model import World
+
+        known = (
+            World.model_validate_json(world.read_text(encoding="utf-8"))
+            if world.is_file()
+            else None
+        )
+        for app in described:
+            assert app.described is not None  # noqa: S101
+            fill_described(app.described, known, result.seed, app.id)
     return result
 
 

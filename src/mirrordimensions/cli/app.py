@@ -789,7 +789,9 @@ def world_industries(ctx: typer.Context) -> None:
 @world_app.command("add")
 def world_add(
     ctx: typer.Context,
-    systems: Annotated[list[str], typer.Argument(help="Systems to add, by catalog name.")],
+    systems: Annotated[
+        list[str] | None, typer.Argument(help="Systems to add, by catalog name.")
+    ] = None,
     substitute: Annotated[
         bool,
         typer.Option(
@@ -797,13 +799,58 @@ def world_add(
             help="Run Gitea or Mattermost in place of a product of the same kind with no twin.",
         ),
     ] = True,
+    spec: Annotated[
+        Path | None,
+        typer.Option(
+            "--spec",
+            help="Add a system the world has no software for, built from its OpenAPI 3 file.",
+        ),
+    ] = None,
+    app_id: Annotated[
+        str | None, typer.Option("--id", help="With --spec: the system's id (from its title).")
+    ] = None,
+    hostname: Annotated[
+        str | None,
+        typer.Option("--hostname", help="With --spec: its hostname (the description's own)."),
+    ] = None,
 ) -> None:
     """Add systems to this world's mirror.yaml, keeping the rest of the file as it is. Run
-    mirror world create afterwards to build them."""
+    mirror world create afterwards to build them. With --spec, add a system of your own
+    from its OpenAPI description: it keeps records and answers as the description says."""
     from mirrordimensions.service import worlddef
 
     st = _state(ctx)
     project = service.load_project(st.start())
+    if spec is not None:
+        made = worlddef.add_described(project, spec, app_id, hostname)
+        if st.out.json_mode:
+            st.out.document(made)
+            return
+        st.out.ok(f"Added {made['id']} ({made['title']}) at {made['hostname']}")
+        st.out.line(f"  Description kept as {made['spec']}: {made['operations']} operation(s)")
+        if made["collections"]:
+            st.out.line(f"  Keeps records of: {', '.join(made['collections'])}")
+        if made["answered_by_shape"]:
+            st.out.line(
+                "  Answers by shape only (nothing is kept): "
+                + ", ".join(made["answered_by_shape"][:6])
+                + (" and more" if len(made["answered_by_shape"]) > 6 else "")
+            )
+        st.out.note(
+            "This system is simulated from your description, not real software: results say "
+            "so. See docs/described-systems.md for what it does and does not do."
+        )
+        st.out.next_step(
+            f"Next: mirror world create, then grant an agent: mirror set grant <agent> "
+            f"{made['id']}/<collection> write"
+        )
+        return
+    if not systems:
+        raise MirrorError(
+            "Nothing to add.",
+            "Name systems from the catalog, or give a description of your own.",
+            "Run: mirror world add jira, or mirror world add --spec <openapi file>",
+        )
     names = [n.strip() for item in systems for n in item.split(",") if n.strip()]
     added = worlddef.add_systems(project, names, substitute)
     shown = worlddef.show_world(project)

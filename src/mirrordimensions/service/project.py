@@ -144,8 +144,19 @@ def validate(project: Project) -> list[Problem]:
         from mirrordimensions.service.systems import validate_rule
 
         for app in manifest.apps:
+            if app.described is not None:
+                # A description that cannot be read is a problem of the world's files.
+                from mirrordimensions.twins.base import load_described
+
+                try:
+                    load_described(project.root, app.id, app.described.model_dump())
+                except MirrorError as exc:
+                    problems.append(
+                        Problem(file=MANIFEST, message=f"{exc.what} {exc.why} {exc.fix}".strip())
+                    )
+                    continue
             for rule in app.rules:
-                for message in validate_rule(app, rule.model_dump(exclude_none=True)):
+                for message in validate_rule(app, rule.model_dump(exclude_none=True), project.root):
                     problems.append(
                         Problem(
                             file=MANIFEST,

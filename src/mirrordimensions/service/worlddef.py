@@ -759,6 +759,125 @@ def add_systems(project: Project, systems: list[str], substitute: bool = True) -
     return sorted(built.ids - {a.id for a in manifest.apps})
 
 
+def add_described(
+    project: Project, spec: Path, app_id: str | None = None, hostname: str | None = None
+) -> dict[str, Any]:
+    """Add a system built from a description (an OpenAPI 3 file) to a defined world
+    (decision 0034): the file is copied into the world's folder, and the system is written
+    into mirror.yaml, keeping everything else in the file as it is."""
+    import re
+    import shutil
+
+    from mirrordimensions.twins.base import compile_description, read_description
+
+    manifest, problems = load_model(project.manifest_path, Manifest)
+    if manifest is None:
+        raise MirrorError(
+            "mirror.yaml is not valid, so nothing was added.",
+            "; ".join(p.message for p in problems[:3]),
+            "Fix it first: mirror validate",
+        )
+    spec = spec.expanduser()
+    if not spec.is_file():
+        raise MirrorError(
+            f"There is no file at {spec}.",
+            "A described system is built from an OpenAPI 3 file (YAML or JSON).",
+            "Give the path to the file: mirror world add --spec <file>",
+        )
+    doc: Any = read_description(spec)
+    compiled = compile_description(doc, spec.name)
+    listed: Any = cast(dict[str, Any], doc).get("servers") if isinstance(doc, dict) else None
+    servers: list[Any] = list(cast(list[Any], listed)) if isinstance(listed, list) else []
+    ids = {a.id for a in manifest.apps}
+    hosts = {a.hostname.lower() for a in manifest.apps}
+    if app_id is None:
+        company = {w.lower() for w in re.findall(r"[A-Za-z0-9]+", manifest.company.name)}
+        words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", compiled["title"])]
+        kept = [w for w in words if w not in company and w not in ("api", "service", "the")]
+        app_id = "-".join(kept or words or ["service"])[:40].strip("-") or "service"
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", app_id):
+        raise MirrorError(
+            f"{app_id!r} cannot be a system's id.",
+            "An id is lowercase letters, digits and dashes, starting with a letter.",
+            "Give one: --id helpdesk",
+        )
+    if app_id in ids:
+        raise MirrorError(
+            f"The world already has a system called {app_id}.",
+            "Each system has an id of its own.",
+            "Give this one another: --id <id>",
+        )
+    if hostname is None:
+        first: Any = servers[0] if servers else None
+        url = str(cast(dict[str, Any], first).get("url", "")) if isinstance(first, dict) else ""
+        found = re.match(r"^[a-z][a-z0-9+.-]*://([A-Za-z0-9.-]+)", url)
+        named = found.group(1).lower() if found else ""
+        # The name the agent's configuration already uses, where the description gives one.
+        hostname = named if "." in named and "{" not in named else ""
+        if not hostname or hostname in hosts:
+            hostname = f"{app_id}.{manifest.company.domain}"
+    hostname = hostname.lower()
+    if hostname in hosts:
+        raise MirrorError(
+            f"The world already has a system at {hostname}.",
+            "Each system has a hostname of its own.",
+            "Give this one another: --hostname <name>",
+        )
+    kept_as = f"specs/{app_id}{spec.suffix.lower() or '.yaml'}"
+    entry = [
+        f"- id: {app_id}",
+        "  kind: described-service",
+        f"  hostname: {hostname}",
+        "  visibility: granted",
+        "  described:",
+        f"    spec: {kept_as}",
+    ]
+    text = project.manifest_path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    try:
+        at = lines.index("apps:")
+    except ValueError:
+        raise MirrorError(
+            "mirror.yaml has no top-level apps list to add to.",
+            "The file was changed by hand in a way this command cannot follow.",
+            "Add the system under apps: yourself; docs/described-systems.md shows the format.",
+        ) from None
+    end = at + 1
+    while end < len(lines) and (lines[end].startswith((" ", "#", "-")) or not lines[end].strip()):
+        end += 1
+    while end > at + 1 and not lines[end - 1].strip():
+        end -= 1
+    # Written as the file's other systems are: some files indent the list, some do not.
+    first = next((ln for ln in lines[at + 1 : end] if ln.lstrip().startswith("- ")), "- ")
+    indent = first[: len(first) - len(first.lstrip())]
+    updated = "\n".join(lines[:end] + [indent + ln for ln in entry] + lines[end:])
+    try:
+        candidate, wrong = _validate_text(updated)
+    except Exception as exc:  # noqa: BLE001  # the YAML reader's errors, reported to the user
+        candidate, wrong = None, [str(exc).splitlines()[0][:200]]
+    if candidate is None:
+        raise MirrorError(
+            "Adding this system would make mirror.yaml invalid, so nothing was changed.",
+            "; ".join(wrong[:3]),
+            "Add it by hand; docs/described-systems.md shows the format.",
+        )
+    make_dir(project.root / "specs")
+    if (project.root / kept_as).resolve() != spec.resolve():
+        shutil.copyfile(spec, project.root / kept_as)
+    write_text(project.manifest_path, updated)
+    return {
+        "id": app_id,
+        "hostname": hostname,
+        "spec": kept_as,
+        "title": compiled["title"],
+        "collections": sorted(compiled["collections"]),
+        "operations": len(compiled["operations"]),
+        "answered_by_shape": sorted(
+            f"{op['method']} {op['path']}" for op in compiled["operations"] if op["role"] == "other"
+        ),
+    }
+
+
 def _validate_text(text: str) -> tuple[Manifest | None, list[str]]:
     loaded: Any = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
     try:

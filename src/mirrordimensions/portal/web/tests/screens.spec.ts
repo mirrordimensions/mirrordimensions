@@ -596,7 +596,8 @@ test("World import: the wizard's import step and the review, from files on this 
   await expect(page.getByRole("heading", { name: "The systems attached to it" })).toBeVisible();
   const systems = page.getByRole("table");
   await expect(systems).toContainText("mcp.northfield-logistics.com");
-  await expect(systems).toContainText("No twin yet");
+  // An internal service whose specification was imported is built from it, and says so.
+  await expect(systems).toContainText("Simulated from specs/payments-api.yaml");
   const yaml = page.getByRole("complementary", { name: /mirror.yaml/ }).locator("pre");
   await expect(yaml).toContainText("payments-api");
   await expect(yaml).not.toContainText("shipment-events"); // left out on review
