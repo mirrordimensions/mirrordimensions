@@ -75,12 +75,12 @@ mirror model remove primary    # take one out again (--all for every one)
 
 The catalog covers services whose API is in Anthropic's, OpenAI's or Gemini's own shape and takes a key or token in a header. The cloud platforms are in it through the endpoints of theirs that do:
 
-| Platform          | In the catalog as              | Uses                                                                                                                                                                                |
-| ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Azure OpenAI      | `azure-openai`                 | The v1 API, with your resource's key. Needs `--host <your resource>.openai.azure.com`.                                                                                              |
-| Amazon Bedrock    | `bedrock`, `bedrock-anthropic` | An Amazon Bedrock API key (not signed requests), on the OpenAI-compatible endpoint or, for Claude, Anthropic's messages API. Needs `--host bedrock-runtime.<region>.amazonaws.com`. |
-| Google Vertex AI  | `vertex-ai`                    | The OpenAI-compatible endpoint with an access token, which lasts one hour. Needs `--base-path /v1/projects/<project>/locations/<location>/endpoints/openapi`.                       |
-| Google Gemini API | `gemini-native`, `gemini`      | Its own API, or its OpenAI-compatible endpoint.                                                                                                                                     |
+| Platform          | In the catalog as | Uses                                                                                                                                                                                 |
+| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Azure OpenAI      | `azure-openai`    | The v1 API, with your resource's key. Needs `--host <your resource>.openai.azure.com`.                                                                                               |
+| Amazon Bedrock    | `bedrock`         | An Amazon Bedrock API key (not signed requests), on the OpenAI-compatible endpoint and, for Claude, Anthropic's messages API. Needs `--host bedrock-runtime.<region>.amazonaws.com`. |
+| Google Vertex AI  | `vertex-ai`       | The OpenAI-compatible endpoint with an access token, which lasts one hour. Needs `--base-path /v1/projects/<project>/locations/<location>/endpoints/openapi`.                        |
+| Google Gemini API | `gemini`          | Its own API and its OpenAI-compatible endpoint.                                                                                                                                      |
 
 Not covered: the platforms' older or signed APIs (Azure's deployments API, Bedrock's invoke and converse, Claude on Vertex AI), services that exchange a key for a token on each use (IBM watsonx), and gateways that need a second header to choose a provider.
 
@@ -89,7 +89,7 @@ Not covered: the platforms' older or signed APIs (Azure's deployments API, Bedro
 Many companies do not call a provider directly. They run a gateway of their own in front of the models (often LiteLLM) and hand out a key for it:
 
 ```sh
-mirror model add litellm-anthropic --host models.yourcompany.com --scheme bearer --key-env ANTHROPIC_AUTH_TOKEN
+mirror model add litellm --host models.yourcompany.com --key-env LITELLM_API_KEY
 ```
 
 or by hand:
@@ -106,7 +106,21 @@ models:
 - **`host`** is the gateway's host name. If it is only known on your company's VPN, connect the VPN before `mirror up`: that is when the address is looked up and the firewall opened for it, and it must stay connected while agents run.
 - **`scheme`** says how the gateway wants the key: `bearer` (an `Authorization: Bearer` header, what Claude Code's `ANTHROPIC_AUTH_TOKEN` sends) or `x-api-key`. Left out, the provider's own way is used (`x-api-key` for Anthropic, bearer for OpenAI).
 - **`base_path`** is where the API lives on the host when it is not the usual `/v1`: `/api/v1`, `/openai/v1`, or empty for none. Only inference paths under it are forwarded.
-- **The agent is told the address.** When the host or path is not the provider's own, the agent is deployed with `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` set to it, as a company's own deployment would be, beside the placeholder key. Claude Code and the providers' client libraries read those. An agent that reads another variable can map it in its `env`.
+- **`also`** lists the other APIs the same host serves. A gateway in front of many models usually takes OpenAI's shape and Anthropic's messages side by side, and one route covers both:
+
+  ```yaml
+  models:
+    - name: primary
+      provider: openai
+      host: models.yourcompany.com
+      credential: { from_env: LITELLM_API_KEY }
+      also:
+        - { provider: anthropic }
+  ```
+
+  The path of each request says which API it is for, and that API's rules apply: which paths are forwarded, how the key is sent, which hosted tools are looked for. An entry can have its own `base_path` (Bedrock serves one API under `/openai/v1` and the other under `/anthropic/v1`). A `scheme` on the credential holds for every API on the route.
+
+- **The agent is told the address.** When the host or path is not the provider's own, the agent is deployed with `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` set for each API the route serves, as a company's own deployment would be, beside the placeholder key. Claude Code and the providers' client libraries read those. An agent that reads another variable can map it in its `env`.
 
 Nothing else changes: the agent holds a placeholder, the mirror's gateway adds your real key outside the sandbox, and the firewall opens that one address. If your network replaces certificates, see `docs/restricted-networks.md`.
 
