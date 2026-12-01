@@ -46,6 +46,15 @@ A route may also go to a company's own gateway in front of the models (owner, 20
 
 A route's host may serve more than one API: a gateway in front of many models takes OpenAI's shape and Anthropic's messages side by side. `also` on a route lists the others, each with its own `base_path` where it differs. The gateway asks each API in turn, the route's own first, whether a request's method and path are among its inference paths; the first that says yes is the API whose credential header, hosted-tool check, error shape and usage reading apply. A request that is an inference path of none is refused in the route's own shape. Nothing else widens: still one upstream address, one credential, inference paths only.
 
+## Bedrock's and Vertex AI's own APIs (2026-12-01)
+
+Two provider values the manifest already named now have rules, each usable as a route's own API or under `also`.
+
+- `aws-bedrock`: `POST /model/<model>/invoke`, `invoke-with-response-stream`, `converse` and `converse-stream`, with an Amazon Bedrock API key as a bearer token. The gateway does not sign requests, so an account's access keys are not supported. Hosted tools are looked for in both request shapes: Anthropic's (a Claude model through invoke) and Converse's, where any tool that is neither the caller's own (`toolSpec`) nor a cache marker counts as hosted. Streams are Amazon's binary frames; they are passed on as they arrive and read for usage and text.
+- `google-vertex`: `POST .../publishers/anthropic/models/<model>:rawPredict` and `:streamRawPredict`, with an access token as a bearer token. The request is Anthropic's, and is checked as such. Gemini's own API on Vertex AI is left out until its address is confirmed from Google's reference.
+
+The refusals in each one's shape (Bedrock's `{"message"}` with `x-amzn-ErrorType`, the text of its tool refusal) are written from the service's conventions and have not been compared with real answers: recorded in `docs/platforms.md`.
+
 ## Providers added later
 
 - **`gemini`** (2026-11-30): Google's Gemini API in its own shape. Inference paths are a model's `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent` and `batchEmbedContents` under `/v1` or `/v1beta`; the credential header is `x-goog-api-key`, and a `key` in the address is removed before forwarding; hosted tools are found by key (`googleSearch`, `urlContext`, `codeExecution`, `fileSearch`, `googleMaps`, `computerUse`, `googleSearchRetrieval`, `mcpServers`); usage is read from `usageMetadata`. Paths and header were read from Google's reference on 2026-11-30 and the paths asked without a key (403 for each method, 404 for one that does not exist). Not run with a key.

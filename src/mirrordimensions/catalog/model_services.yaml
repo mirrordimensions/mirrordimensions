@@ -215,21 +215,22 @@ services:
     base_path: "/openai/v1"
     scheme: bearer
     key_env: AWS_BEARER_TOKEN_BEDROCK
-    also: [{"api": "anthropic", "base_path": "/anthropic/v1"}]
+    also: [{"api": "anthropic", "base_path": "/anthropic/v1"}, {"api": "aws-bedrock"}]
     checked: "2026-11-30"
-    sources: ["https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html", "https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html", "https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html"]
-    notes: "Uses an Amazon Bedrock API key, not signed requests, on Bedrock's OpenAI-compatible endpoint and, for Claude, Anthropic's messages API. A short-term key lasts up to 12 hours and works only in the region that made it. Bedrock's invoke and converse APIs are not covered. Give your region's host with --host."
+    sources: ["https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html", "https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html", "https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html", "https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html", "https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html"]
+    notes: "Uses an Amazon Bedrock API key, not signed requests, on Bedrock's OpenAI-compatible endpoint, Anthropic's messages API for Claude, and Bedrock's own invoke and converse (streamed too). A short-term key lasts up to 12 hours and works only in the region that made it. Give your region's host with --host."
   - id: vertex-ai
-    name: "Google Vertex AI (OpenAI-compatible, access token)"
+    name: "Google Vertex AI (access token)"
     api: openai
     host: "aiplatform.googleapis.com"
     base_path: "/v1"
     path_form: "/v1/projects/<project>/locations/<location>/endpoints/openapi"
     scheme: bearer
     key_env: VERTEX_ACCESS_TOKEN
-    checked: "2026-11-30"
-    sources: ["https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/openai"]
-    notes: "Takes an OAuth access token (gcloud auth print-access-token), which lasts one hour: bring the world down and up with a fresh one for longer work. The variable name is this catalog's choice. Claude on Vertex AI (rawPredict) is not covered."
+    also: [{"api": "google-vertex"}]
+    checked: "2026-12-01"
+    sources: ["https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/openai", "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/partner-models/claude/use-claude"]
+    notes: "Takes an OAuth access token (gcloud auth print-access-token), which lasts one hour: export a new one and the next run uses it. The variable name is this catalog's choice. Covers the OpenAI-compatible endpoint and Claude (rawPredict and streamRawPredict); Gemini's own API on Vertex AI is not covered. The host is the global one: give a region's with --host (<region>-aiplatform.googleapis.com)."
   - id: sambanova
     name: "SambaNova Cloud"
     api: openai

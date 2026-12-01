@@ -218,7 +218,10 @@ def test_the_cloud_platforms_are_reached_through_their_key_endpoints() -> None:
         "host": "bedrock-runtime.us-east-1.amazonaws.com",
         "credential": {"from_env": "AWS_BEARER_TOKEN_BEDROCK"},
         "base_path": "/openai/v1",
-        "also": [{"provider": "anthropic", "base_path": "/anthropic/v1"}],
+        "also": [
+            {"provider": "anthropic", "base_path": "/anthropic/v1"},
+            {"provider": "aws-bedrock"},
+        ],
     }
     # Anthropic's clients add /v1 themselves, so they are given the address without it.
     assert hosted.base_url("anthropic", str(claude["host"]), "/anthropic/v1") == (

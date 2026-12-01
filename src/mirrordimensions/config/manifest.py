@@ -124,7 +124,7 @@ Provider = Literal[
 class AlsoApi(StrictModel):
     """Another API the same host serves, beside the route's own."""
 
-    provider: Literal["anthropic", "openai", "gemini"]
+    provider: Literal["anthropic", "openai", "gemini", "aws-bedrock", "google-vertex"]
     base_path: str | None = Field(None, pattern=r"^(/[A-Za-z0-9._~-]+)*$")
     scheme: Literal["bearer", "x-api-key", "api-key"] | None = None
 

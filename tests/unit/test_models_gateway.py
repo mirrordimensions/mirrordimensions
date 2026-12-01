@@ -4,6 +4,7 @@ tools refused in the provider's own shape, and usage read from whole and streame
 
 from __future__ import annotations
 
+import base64
 import json
 
 from mirrordimensions.network.payloads import models as m
@@ -307,3 +308,139 @@ def test_azure_s_older_api_takes_its_key_in_a_header_of_its_own() -> None:
     assert not m.is_inference(azure, "POST", "/openai/deployments/another/chat/completions")
     sent = [("api-key", "placeholder"), ("accept", "*/*")]
     assert m.credential_headers(azure, sent) == [("accept", "*/*"), ("api-key", "az-real")]
+
+
+def _frame(payload: dict[str, object], kind: str = "chunk") -> bytes:
+    """One of Amazon's binary stream frames, as its documentation lays them out."""
+    name, value = b":event-type", kind.encode()
+    headers = bytes([len(name)]) + name + b"\x07" + len(value).to_bytes(2, "big") + value
+    body = json.dumps(payload).encode()
+    total = 12 + len(headers) + len(body) + 4
+    prelude = total.to_bytes(4, "big") + len(headers).to_bytes(4, "big")
+    return prelude + b"\x00" * 4 + headers + body + b"\x00" * 4
+
+
+def test_bedrock_s_own_api_is_inference_only_and_takes_a_bearer_key() -> None:
+    route = m.route_from(
+        {
+            "provider": "openai",
+            "base_path": "/openai/v1",
+            "credential": "bedrock-key",
+            "also": [
+                {"provider": "anthropic", "base_path": "/anthropic/v1"},
+                {"provider": "aws-bedrock"},
+            ],
+        }
+    )
+    model = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    for operation in ("invoke", "invoke-with-response-stream", "converse", "converse-stream"):
+        shape = m.shape_for(route, "POST", f"/model/{model}/{operation}")
+        assert shape is not None and shape.provider == "aws-bedrock", operation
+        assert m.credential_headers(shape, []) == [("authorization", "Bearer bedrock-key")]
+    named = "/model/arn%3Aaws%3Abedrock%3Aus-east-1%3A111122223333%3Ainference-profile%2Fx/converse"
+    assert m.shape_for(route, "POST", named) is not None
+    # Nothing else of Bedrock's is forwarded: not other operations, not other methods.
+    for method, path in (
+        ("POST", f"/model/{model}/invoke-with-bidirectional-stream"),
+        ("POST", "/guardrail/abc/version/1/apply"),
+        ("POST", "/async-invoke"),
+        ("GET", f"/model/{model}/converse"),
+        ("POST", f"/model/{model}/converse/more"),
+        ("POST", "/model/a/b/converse"),
+    ):
+        assert m.shape_for(route, method, path) is None, path
+    status, headers, body = m.not_inference("aws-bedrock", "POST", "/async-invoke")
+    assert status == 404 and json.loads(body) == {"message": "Unknown operation"}
+    assert ["x-amzn-ErrorType", "UnknownOperationException"] in headers
+
+
+def test_bedrock_s_hosted_tools_are_seen_in_both_request_shapes() -> None:
+    own = {"toolSpec": {"name": "lookup", "inputSchema": {"json": {}}}}
+    converse = {"messages": [], "toolConfig": {"tools": [own, {"cachePoint": {"type": "default"}}]}}
+    assert m.hosted_tools_in("aws-bedrock", json.dumps(converse).encode()) == []
+    converse["toolConfig"]["tools"].append({"systemTool": {"name": "nova_grounding"}})  # type: ignore[index]
+    assert m.hosted_tools_in("aws-bedrock", json.dumps(converse).encode()) == ["systemTool"]
+    # A Claude model through invoke takes Anthropic's request.
+    invoke = {
+        "anthropic_version": "bedrock-2023-05-31",
+        "tools": [{"type": "web_search_20250305", "name": "web_search"}, {"name": "lookup"}],
+    }
+    assert m.hosted_tools_in("aws-bedrock", json.dumps(invoke).encode()) == ["web_search_20250305"]
+    status, _, body = m.refuse_hosted("aws-bedrock", ["systemTool"])
+    assert status == 400 and "systemTool" in json.loads(body)["message"]
+
+
+def test_usage_is_read_from_bedrock_s_answers_whole_and_streamed() -> None:
+    whole = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Booked."}]}},
+        "usage": {
+            "inputTokens": 31,
+            "outputTokens": 7,
+            "totalTokens": 38,
+            "cacheReadInputTokens": 4,
+        },
+    }
+    assert m.usage("aws-bedrock", json.dumps(whole).encode(), False) == {
+        "input_tokens": 31,
+        "output_tokens": 7,
+        "cache_read_tokens": 4,
+    }
+    assert m.answer_text(json.dumps(whole).encode(), False) == "Booked."
+    # converse-stream: frames that hold the events themselves.
+    stream = (
+        _frame({"role": "assistant"}, "messageStart")
+        + _frame({"contentBlockIndex": 0, "delta": {"text": "Boo"}}, "contentBlockDelta")
+        + _frame({"contentBlockIndex": 0, "delta": {"text": "ked."}}, "contentBlockDelta")
+        + _frame({"usage": {"inputTokens": 31, "outputTokens": 7}, "metrics": {}}, "metadata")
+    )
+    assert m.usage("aws-bedrock", stream, True) == {"input_tokens": 31, "output_tokens": 7}
+    assert m.answer_text(stream, True) == "Booked."
+    # invoke-with-response-stream: each frame wraps one of the model's own events.
+    wrap = lambda event: _frame({"bytes": base64.b64encode(json.dumps(event).encode()).decode()})  # noqa: E731
+    start = {"type": "message_start", "message": {"model": "claude", "usage": {"input_tokens": 12}}}
+    invoked = (
+        wrap(start)
+        + wrap({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Done"}})
+        + wrap({"type": "message_delta", "usage": {"output_tokens": 3}})
+    )
+    assert m.usage("aws-bedrock", invoked, True) == {
+        "model": "claude",
+        "input_tokens": 12,
+        "output_tokens": 3,
+    }
+    # A stream cut short, or bytes that are not frames at all, reads as nothing more.
+    assert m.usage("aws-bedrock", stream[:-9], True) == {}
+    assert m.usage("aws-bedrock", b"\x00\x00\x00\x05junk", True) == {}
+    assert m.usage("aws-bedrock", b"\xff" * 64, True) == {}
+
+
+def test_claude_on_vertex_is_anthropic_s_request_under_google_s_path() -> None:
+    route = m.route_from(
+        {
+            "provider": "openai",
+            "base_path": "/v1/projects/northfield-ops/locations/global/endpoints/openapi",
+            "credential": "ya29.token",
+            "also": [{"provider": "google-vertex"}],
+        }
+    )
+    base = "/v1/projects/northfield-ops/locations/global/publishers/anthropic/models/"
+    for call in ("claude-sonnet-4-5@20250929:rawPredict", "claude-opus-4-1:streamRawPredict"):
+        shape = m.shape_for(route, "POST", base + call)
+        assert shape is not None and shape.provider == "google-vertex", call
+        assert m.credential_headers(shape, [])[0] == ("authorization", "Bearer ya29.token")
+    chat = m.shape_for(route, "POST", route.base_path + "/chat/completions")  # type: ignore[operator]
+    assert chat is not None and chat.provider == "openai"
+    for path in (
+        base + "claude-opus-4-1:predict",
+        base.replace("anthropic", "google") + "gemini-2.5-flash:generateContent",
+        "/v1/projects/northfield-ops/locations/global/endpoints",
+        "/v1/projects/northfield-ops/locations/global/batchPredictionJobs",
+        base + "claude-opus-4-1:rawPredict/more",
+    ):
+        assert m.shape_for(route, "POST", path) is None, path
+    body = {"anthropic_version": "vertex-2023-10-16", "tools": [{"type": "web_search_20250305"}]}
+    assert m.hosted_tools_in("google-vertex", json.dumps(body).encode()) == ["web_search_20250305"]
+    status, _, refused = m.not_inference("google-vertex", "POST", "/v1/x")
+    assert status == 404 and json.loads(refused)["error"]["status"] == "NOT_FOUND"
+    sse = b'event: message_start\ndata: {"type":"message_start","message":{"model":"claude","usage":{"input_tokens":9}}}\n\n'
+    assert m.usage("google-vertex", sse, True) == {"model": "claude", "input_tokens": 9}
