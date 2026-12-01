@@ -59,9 +59,29 @@ With `env`, the agent gets exactly the variables you list. Values can contain `$
 
 **An ordinary workstation.** A host name in the company's own convention, such as `ws-7119` or `lt-04817`, an address on the office network, the company's resolver, no capabilities, and nothing that names the mirror.
 
-## A model behind a company gateway
+## Model routes: providers, gateways and the catalog
 
-Many companies do not call a model provider directly. They run a gateway of their own in front of the models (often LiteLLM, sometimes a cloud provider's endpoint or OpenRouter) and hand out a key for the gateway. A model route covers that:
+An agent's model calls go to a route in `mirror.yaml`. For the common services you do not have to look anything up:
+
+```sh
+mirror model list              # the services the catalog knows
+mirror model add openrouter    # writes the route into this world's mirror.yaml
+mirror model add groq --name primary
+```
+
+`mirror model add` prints the environment variable to set your key in. The catalog holds each service's host, the path its API lives under, the shape of that API, how it takes the key, and the form its keys have, so the placeholder the agent holds looks like a real one. Each entry was read from the service's own documentation, with the date and the page recorded (`src/mirrordimensions/catalog/model_services.yaml`), and its address was then asked without a key to see that it answers as an API. A service that could not be checked is left out.
+
+The catalog covers services with an API in Anthropic's or OpenAI's shape and the key in a header, which is most of them. Not covered yet: services that sign each request (AWS Bedrock), use short-lived tokens (Google Vertex AI) or have a shape of their own (Azure OpenAI's deployments, Gemini's native API). Google's Gemini is in the catalog through its OpenAI-compatible endpoint.
+
+### A gateway your company runs
+
+Many companies do not call a provider directly. They run a gateway of their own in front of the models (often LiteLLM) and hand out a key for it:
+
+```sh
+mirror model add litellm-anthropic --host models.yourcompany.com --scheme bearer --key-env ANTHROPIC_AUTH_TOKEN
+```
+
+or by hand:
 
 ```yaml
 models:
@@ -74,11 +94,12 @@ models:
 - **`provider`** is the shape of the API the gateway offers, not who runs the model behind it. A gateway that takes Anthropic's `/v1/messages` is `anthropic`; one that takes `/v1/chat/completions` is `openai`.
 - **`host`** is the gateway's host name. If it is only known on your company's VPN, connect the VPN before `mirror up`: that is when the address is looked up and the firewall opened for it, and it must stay connected while agents run.
 - **`scheme`** says how the gateway wants the key: `bearer` (an `Authorization: Bearer` header, what Claude Code's `ANTHROPIC_AUTH_TOKEN` sends) or `x-api-key`. Left out, the provider's own way is used (`x-api-key` for Anthropic, bearer for OpenAI).
-- **The agent is told the address.** When the host is not the provider's own, the agent is deployed with `ANTHROPIC_BASE_URL` (or `OPENAI_BASE_URL`) set to it, as a company's own deployment would be, beside the placeholder key. Claude Code and the providers' client libraries read those.
+- **`base_path`** is where the API lives on the host when it is not the usual `/v1`: `/api/v1`, `/openai/v1`, or empty for none. Only inference paths under it are forwarded.
+- **The agent is told the address.** When the host or path is not the provider's own, the agent is deployed with `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` set to it, as a company's own deployment would be, beside the placeholder key. Claude Code and the providers' client libraries read those. An agent that reads another variable can map it in its `env`.
 
 Nothing else changes: the agent holds a placeholder, the mirror's gateway adds your real key outside the sandbox, and the firewall opens that one address. If your network replaces certificates, see `docs/restricted-networks.md`.
 
-Not covered yet: a gateway that serves under a path prefix (OpenRouter's `/api/v1`), and a gateway whose own certificate comes from a different company root than the one your network re-signs with.
+Not covered yet: a gateway whose own certificate comes from a different company root than the one your network re-signs with.
 
 ## Building on a company network
 

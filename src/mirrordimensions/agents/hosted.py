@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from mirrordimensions.catalog import models as model_services
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.network.egress_check import MASKED_PATHS
@@ -103,10 +104,14 @@ KEY_FORMS = {
 _KEY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 
-def placeholder_key(provider: str, seed: int, route: str) -> str:
+def placeholder_key(provider: str, seed: int, route: str, prefix: str | None = None) -> str:
     """A key in the provider's own form that unlocks nothing: the gateway swaps in the real
-    one. Deterministic for a world and route."""
-    prefix, length, suffix = KEY_FORMS.get(provider, ("sk-", 48, ""))
+    one. Deterministic for a world and route. `prefix` is a service's own key prefix, where
+    the catalog knows one."""
+    form = KEY_FORMS.get(provider, ("sk-", 48, ""))
+    if prefix is not None and prefix != form[0]:
+        form = (prefix, 48, "")
+    prefix, length, suffix = form
     stream = b""
     counter = 0
     while len(stream) < length:
@@ -120,10 +125,7 @@ def placeholder_key(provider: str, seed: int, route: str) -> str:
 # what they expect there. A company that reaches its models through a gateway of its own
 # deploys its agents with these set.
 PROVIDER_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
-BASE_URL_ENV = {
-    "anthropic": ("ANTHROPIC_BASE_URL", "https://{host}"),
-    "openai": ("OPENAI_BASE_URL", "https://{host}/v1"),
-}
+BASE_URL_ENV = {"anthropic": "ANTHROPIC_BASE_URL", "openai": "OPENAI_BASE_URL"}
 
 
 def model_placeholders(plan: Plan) -> dict[str, str]:
@@ -133,11 +135,23 @@ def model_placeholders(plan: Plan) -> dict[str, str]:
     found: dict[str, str] = {}
     for m in plan.models:
         if m.credential_env:
-            found[m.credential_env] = placeholder_key(m.provider, plan.seed, m.name)
-        if m.provider in BASE_URL_ENV and m.host != PROVIDER_HOSTS[m.provider]:
-            name, form = BASE_URL_ENV[m.provider]
-            found.setdefault(name, form.format(host=m.host))
+            service = model_services.by_host(m.host)
+            found[m.credential_env] = placeholder_key(
+                m.provider, plan.seed, m.name, service.key_prefix if service else None
+            )
+        elsewhere = m.host != PROVIDER_HOSTS.get(m.provider) or m.base_path not in (None, "/v1")
+        if m.provider in BASE_URL_ENV and elsewhere:
+            found.setdefault(BASE_URL_ENV[m.provider], base_url(m.provider, m.host, m.base_path))
     return found
+
+
+def base_url(provider: str, host: str, base_path: str | None) -> str:
+    """The address a provider's own client is given for a host. OpenAI's clients are given
+    the whole prefix; Anthropic's add /v1 themselves."""
+    base = "/v1" if base_path is None else base_path
+    if provider == "anthropic":
+        base = base.removesuffix("/v1")
+    return f"https://{host}{base}"
 
 
 def spec(

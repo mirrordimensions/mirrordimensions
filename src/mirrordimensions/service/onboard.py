@@ -326,6 +326,50 @@ def add_model_route(
     return str(route["name"])
 
 
+def add_service_route(
+    project: Project,
+    service_id: str,
+    *,
+    name: str | None = None,
+    host: str | None = None,
+    key_env: str | None = None,
+    scheme: str | None = None,
+    base_path: str | None = None,
+) -> dict[str, Any]:
+    """Add a model route for a service in the catalog (catalog/models.py) to mirror.yaml,
+    and return the route as written."""
+    from mirrordimensions.catalog import models as model_services
+    from mirrordimensions.service.systems import edit_manifest  # pyright: ignore[reportPrivateUsage]
+
+    service = model_services.get(service_id)
+    route = service.route(name, host, key_env, scheme, base_path)
+    try:
+        ModelRoute.model_validate(route)
+    except ValueError as exc:
+        raise MirrorError(
+            "That does not make a valid model route.",
+            str(exc).splitlines()[-1].strip() if str(exc) else "",
+            "Check --host (a host name, without https://) and --base-path (like /api/v1).",
+        ) from exc
+    for existing in _manifest(project).models:
+        if existing.name == route["name"] or existing.host == route["host"]:
+            same = "name" if existing.name == route["name"] else "host"
+            raise MirrorError(
+                f"mirror.yaml already has a model route with that {same}: {existing.name} "
+                f"({existing.host}).",
+                "Each route has its own name and its own host.",
+                "Give another name with --name, or remove the route from mirror.yaml first.",
+            )
+
+    def edit(data: Any) -> None:
+        if not data.get("models"):
+            data["models"] = []
+        data["models"].append(route)
+
+    edit_manifest(project, edit)
+    return route
+
+
 # -- identity and access ------------------------------------------------------------------
 
 

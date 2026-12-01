@@ -135,6 +135,7 @@ class ModelPlan:
     hosted_tools: str
     credential_env: str | None = None
     key_scheme: str | None = None  # bearer | x-api-key: how a gateway wants the key sent
+    base_path: str | None = None  # where the API lives on the host, when not /v1
     upstream: str | None = None  # self-hosted: address:port
     ip: str = ""
     port: int = 0
@@ -271,6 +272,7 @@ def plan_from(manifest: Manifest, root: Path | None = None) -> Plan:
                 provider=m.provider,
                 host=m.host,
                 hosted_tools=m.hosted_tools,
+                base_path=m.base_path,
                 credential_env=m.credential.from_env if m.credential else None,
                 key_scheme=m.credential.scheme if m.credential else None,
                 upstream=m.upstream,
@@ -323,6 +325,7 @@ def routes_json(plan: Plan, secrets: list[str]) -> bytes:
                 "hosted_tools": model.hosted_tools,
                 "credential": model.credential,
                 **({"scheme": model.key_scheme} if model.key_scheme else {}),
+                **({"base_path": model.base_path} if model.base_path is not None else {}),
                 "sni": model.host,
             },
         }
