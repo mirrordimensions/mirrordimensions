@@ -685,10 +685,7 @@ def test_the_command_finds_the_root_and_still_asks(
 
 def test_this_computer_s_trust_store_can_be_listed() -> None:
     held = trust.held_certificates()
-    if sys.platform == "win32":
-        assert held == []
-    else:
-        assert any(not item.added for item in held)
+    assert any(not item.added for item in held)
 
 
 def test_a_company_with_two_roots_gives_both_everywhere(tmp_path: Path) -> None:
