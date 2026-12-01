@@ -1519,6 +1519,90 @@ def agent_check(
         st.out.next_step(f"{name} is ready.")
 
 
+model_app = typer.Typer(
+    help="Model routes: the services an agent's model calls can go to.", no_args_is_help=True
+)
+app.add_typer(model_app, name="model")
+
+
+@model_app.command("list")
+def model_list(ctx: typer.Context) -> None:
+    """The model services the catalog knows: where each API lives and how it takes a key."""
+    from mirrordimensions.catalog import models as model_services
+
+    st = _state(ctx)
+    found = model_services.services()
+    if st.out.json_mode:
+        st.out.document([s.model_dump() for s in found])
+        return
+    width = max(len(s.id) for s in found)
+    for s in found:
+        where = f"{s.host}{s.base_path}" if s.host else "your own host"
+        st.out.line(f"{s.id:<{width}}  {s.name}  ({s.api} API at {where}, key in {s.key_env})")
+    st.out.line()
+    st.out.line(
+        "Each was read from the service's own documentation. A service that is not here can "
+        "be written by hand in mirror.yaml: docs/agent-file.md."
+    )
+    st.out.next_step("Next: mirror model add <service>")
+
+
+@model_app.command("add")
+def model_add(
+    ctx: typer.Context,
+    service_id: Annotated[
+        str, typer.Argument(metavar="service", help="A service from mirror model list.")
+    ],
+    name: Annotated[
+        str | None, typer.Option(help="The route's name (default: the service's id).")
+    ] = None,
+    host: Annotated[
+        str | None,
+        typer.Option(help="The host name, for a gateway you host or a regional endpoint."),
+    ] = None,
+    key_env: Annotated[
+        str | None,
+        typer.Option("--key-env", help="The environment variable that holds your key."),
+    ] = None,
+    scheme: Annotated[
+        str | None, typer.Option(help="How the key is sent: bearer or x-api-key.")
+    ] = None,
+    base_path: Annotated[
+        str | None,
+        typer.Option("--base-path", help="Where the API lives on the host, like /api/v1."),
+    ] = None,
+) -> None:
+    """Add a model route for a service to this world's mirror.yaml."""
+    from mirrordimensions.catalog import models as model_services
+    from mirrordimensions.service import onboard
+
+    st = _state(ctx)
+    if scheme not in (None, "bearer", "x-api-key"):
+        raise MirrorError(
+            f"Unknown scheme {scheme!r}.", "A key is sent as bearer or x-api-key.", "Give one."
+        )
+    project = service.load_project(st.start())
+    entry = model_services.get(service_id)
+    route = onboard.add_service_route(
+        project,
+        service_id,
+        name=name,
+        host=host,
+        key_env=key_env,
+        scheme=scheme,
+        base_path=base_path,
+    )
+    if st.out.json_mode:
+        st.out.document(route)
+        return
+    variable = route["credential"]["from_env"]  # type: ignore[index]
+    st.out.ok(f"Model route {route['name']} added: {entry.name} at {route['host']}")
+    st.out.line(f"Set your key before the world comes up: export {variable}=<your key>")
+    if entry.notes:
+        st.out.note(entry.notes)
+    st.out.next_step("Next: mirror up (or mirror down first, if the world is running)")
+
+
 system_app = typer.Typer(help="Systems: surfaces, settings, data and rules.", no_args_is_help=True)
 app.add_typer(system_app, name="system")
 set_app = typer.Typer(help="Edit mirror.yaml and agent files.", no_args_is_help=True)

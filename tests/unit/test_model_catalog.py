@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The model services catalog: each entry says where it was read, and makes a route the
+manifest accepts and the gateway forwards."""
+
+from __future__ import annotations
+
+import datetime
+import json
+from pathlib import Path
+
+import pytest
+from ruamel.yaml import YAML
+from typer.testing import CliRunner
+
+from mirrordimensions.agents import hosted
+from mirrordimensions.catalog import models as catalog
+from mirrordimensions.cli.app import app
+from mirrordimensions.config.manifest import Manifest, ModelRoute
+from mirrordimensions.errors import MirrorError
+from mirrordimensions.network import sandbox
+from mirrordimensions.network.payloads import models as rules
+from mirrordimensions.service import init_project, load_project, onboard
+
+
+def test_every_entry_says_where_and_when_it_was_read() -> None:
+    found = catalog.services()
+    assert len(found) >= 20
+    assert len({s.id for s in found}) == len(found)
+    hosts = [s.host for s in found if s.host]
+    assert len(set(hosts)) == len(hosts)  # a host names one service, so by_host is plain
+    for s in found:
+        assert datetime.date.fromisoformat(s.checked) <= datetime.date(2100, 1, 1), s.id
+        assert all(url.startswith("https://") for url in s.sources), s.id
+        # A gateway someone hosts has no address of its own; every other service has one.
+        assert s.host or "--host" in s.notes, s.id
+
+
+def test_every_entry_makes_a_route_the_manifest_accepts() -> None:
+    for s in catalog.services():
+        route = s.route(host=None if s.host else "models.northfield-logistics.com")
+        made = ModelRoute.model_validate(route)
+        assert made.provider == s.api and made.credential is not None
+        # Only what differs from the provider's own way is written.
+        assert ("base_path" in route) == (s.base_path != "/v1"), s.id
+        differs = s.scheme != catalog.DEFAULT_SCHEME[s.api]
+        assert ("scheme" in route["credential"]) == differs, s.id  # type: ignore[operator]
+
+
+def test_a_service_is_found_by_id_and_by_host() -> None:
+    assert catalog.get(" OpenRouter ").host == "openrouter.ai"
+    found = catalog.by_host("api.groq.com")
+    assert found is not None and found.id == "groq"
+    assert catalog.by_host("models.northfield-logistics.com") is None
+    with pytest.raises(MirrorError, match="No model service called") as caught:
+        catalog.get("opnrouter")
+    assert "mirror model list" in caught.value.fix
+    with pytest.raises(MirrorError, match="has no fixed address"):
+        catalog.get("litellm").route()
+
+
+def test_only_paths_under_a_service_s_own_prefix_are_forwarded() -> None:
+    router = rules.Route(provider="openai", base_path="/api/v1")
+    assert rules.is_inference(router, "POST", "/api/v1/chat/completions")
+    assert rules.is_inference(router, "POST", "/api/v1/responses?stream=true")
+    # The provider's usual path is not this service's, and nothing else under the prefix is.
+    assert not rules.is_inference(router, "POST", "/v1/chat/completions")
+    assert not rules.is_inference(router, "POST", "/api/v1/files")
+    assert not rules.is_inference(router, "GET", "/api/v1/chat/completions")
+    assert not rules.is_inference(router, "POST", "/api/v1x/chat/completions")
+    # No prefix at all (the API at the top of the host).
+    bare = rules.Route(provider="openai", base_path="")
+    assert rules.is_inference(bare, "POST", "/chat/completions")
+    assert not rules.is_inference(bare, "POST", "/v1/chat/completions")
+    # A longer prefix, and Anthropic's shape behind one.
+    assert rules.is_inference(
+        rules.Route(provider="openai", base_path="/v1beta/openai"),
+        "POST",
+        "/v1beta/openai/chat/completions",
+    )
+    behind = rules.Route(provider="anthropic", base_path="/inference/v1")
+    assert rules.is_inference(behind, "POST", "/inference/v1/messages")
+    assert not rules.is_inference(behind, "POST", "/v1/messages")
+    # Left out, or the usual one: as before.
+    for usual in (None, "/v1"):
+        plain = rules.Route(provider="openai", base_path=usual)
+        assert rules.is_inference(plain, "POST", "/v1/chat/completions")
+        assert not rules.is_inference(plain, "POST", "/api/v1/chat/completions")
+
+
+def test_a_client_is_given_the_address_in_the_form_it_expects() -> None:
+    assert hosted.base_url("openai", "openrouter.ai", "/api/v1") == "https://openrouter.ai/api/v1"
+    assert hosted.base_url("openai", "api.deepseek.com", "") == "https://api.deepseek.com"
+    assert hosted.base_url("openai", "models.northfield-logistics.com", None) == (
+        "https://models.northfield-logistics.com/v1"
+    )
+    # Anthropic's clients add /v1 themselves.
+    assert hosted.base_url("anthropic", "models.northfield-logistics.com", None) == (
+        "https://models.northfield-logistics.com"
+    )
+    assert hosted.base_url("anthropic", "api.fireworks.ai", "/inference/v1") == (
+        "https://api.fireworks.ai/inference"
+    )
+
+
+def _world(tmp_path: Path) -> Path:
+    root = tmp_path / "northfield-ops"
+    init_project(root, seed=48213)
+    return root
+
+
+def _models(root: Path) -> list[dict[str, object]]:
+    data = YAML(typ="safe").load((root / "mirror.yaml").read_text(encoding="utf-8"))  # pyright: ignore[reportUnknownMemberType]
+    return list(data["models"])
+
+
+def test_a_route_is_added_from_the_catalog_and_reaches_the_gateway_and_the_agent(
+    tmp_path: Path,
+) -> None:
+    root = _world(tmp_path)
+    project = load_project(root)
+    onboard.add_service_route(project, "groq", name="primary")
+    assert _models(root) == [
+        {
+            "name": "primary",
+            "provider": "openai",
+            "host": "api.groq.com",
+            "credential": {"from_env": "GROQ_API_KEY"},
+            "base_path": "/openai/v1",
+        }
+    ]
+    manifest = Manifest.model_validate(
+        YAML(typ="safe").load((root / "mirror.yaml").read_text(encoding="utf-8"))  # pyright: ignore[reportUnknownMemberType]
+    )
+    plan = sandbox.plan_from(manifest)
+    plan.models[0].ip, plan.models[0].port, plan.models[0].credential = "203.0.113.9", 443, "k"
+    route = json.loads(sandbox.routes_json(plan, []))["routes"]["api.groq.com"]
+    assert route["model"]["base_path"] == "/openai/v1"
+    deployed = hosted.model_placeholders(plan)
+    assert deployed["OPENAI_BASE_URL"] == "https://api.groq.com/openai/v1"
+    assert set(deployed) == {"GROQ_API_KEY", "OPENAI_BASE_URL"}
+    # A second route with the same name or host is refused, and the file is left alone.
+    for again in ({"name": "primary"}, {}):
+        with pytest.raises(MirrorError, match="already has a model route"):
+            onboard.add_service_route(project, "openrouter" if again else "groq", **again)
+    assert len(_models(root)) == 1
+    # A gateway someone hosts: its host is given, and how it takes the key.
+    onboard.add_service_route(
+        project,
+        "litellm-anthropic",
+        host="models.northfield-logistics.com",
+        scheme="bearer",
+        key_env="ANTHROPIC_AUTH_TOKEN",
+    )
+    assert _models(root)[1]["credential"] == {
+        "from_env": "ANTHROPIC_AUTH_TOKEN",
+        "scheme": "bearer",
+    }
+    with pytest.raises(MirrorError, match="does not make a valid model route"):
+        onboard.add_service_route(project, "litellm", host="https://models.northfield.com")
+
+
+def test_a_placeholder_key_takes_the_service_s_own_form() -> None:
+    usual = hosted.placeholder_key("openai", 7, "primary")
+    assert usual.startswith("sk-proj-")
+    theirs = hosted.placeholder_key("openai", 7, "primary", "sk-or-v1-")
+    assert theirs.startswith("sk-or-v1-") and theirs != usual
+    assert theirs == hosted.placeholder_key("openai", 7, "primary", "sk-or-v1-")
+
+
+def test_the_commands_list_the_catalog_and_add_a_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _world(tmp_path)
+    monkeypatch.chdir(root)
+    run = CliRunner()
+    listed = run.invoke(app, ["--no-color", "model", "list"])
+    assert (
+        listed.exit_code == 0
+        and "openrouter" in listed.output
+        and "OPENROUTER_API_KEY" in listed.output
+    )
+    document = json.loads(run.invoke(app, ["--json", "model", "list"]).output)
+    assert {entry["id"] for entry in document} >= {"anthropic", "openai", "groq", "litellm"}
+    added = run.invoke(app, ["--no-color", "model", "add", "openrouter", "--name", "primary"])
+    assert added.exit_code == 0 and "export OPENROUTER_API_KEY=" in added.output
+    assert _models(root)[0]["base_path"] == "/api/v1"
+    assert run.invoke(app, ["model", "add", "nosuch"]).exit_code != 0
+    assert run.invoke(app, ["model", "add", "groq", "--scheme", "basic"]).exit_code != 0
+    assert len(_models(root)) == 1

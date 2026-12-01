@@ -149,6 +149,7 @@ class Edge:
                     hosted_tools=spec.get("hosted_tools", "block"),
                     credential=spec.get("credential"),
                     scheme=spec.get("scheme"),
+                    base_path=spec.get("base_path"),
                 )
                 upstream = urlsplit(route["upstream"])
                 self.sni_by_addr[(upstream.hostname, upstream.port)] = spec.get("sni", host)

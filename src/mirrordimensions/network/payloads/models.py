@@ -68,11 +68,19 @@ class Route:
     scheme: str | None = (
         None  # bearer | x-api-key, when a gateway wants another than the provider's
     )
+    base_path: str | None = None  # where the API lives on the host, when not /v1
     extra_paths: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
 
 
 def is_inference(route: Route, method: str, path: str) -> bool:
     bare = path.split("?", 1)[0].rstrip("/") or "/"
+    base = route.base_path
+    if base is not None and base != "/v1":
+        # A service that serves the same API under another prefix (/api/v1, /openai/v1,
+        # none): only paths under that prefix, read as the provider's own.
+        if not bare.startswith(base + "/"):
+            return False
+        bare = "/v1" + bare[len(base) :]
     return (method.upper(), bare) in INFERENCE.get(route.provider, set()) | route.extra_paths
 
 

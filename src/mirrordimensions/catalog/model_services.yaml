@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: Apache-2.0
+# Model services a route can reach: an API in Anthropic's or OpenAI's shape, key in a header.
+# Each entry was read from the service's own documentation on the date in `checked`, and its
+# address was then asked without a key: it answered as an API that wants one (400, 401 or 403).
+# base_path is what comes before /chat/completions (openai) or /messages (anthropic).
+services:
+  - id: anthropic
+    name: "Anthropic"
+    api: anthropic
+    host: "api.anthropic.com"
+    base_path: "/v1"
+    scheme: x-api-key
+    key_env: ANTHROPIC_API_KEY
+    key_prefix: sk-ant-api03-
+    checked: "2026-11-30"
+    sources: ["https://platform.claude.com/docs/en/api/overview"]
+    notes: "Needs the anthropic-version header, which Anthropic's clients send."
+  - id: openai
+    name: "OpenAI"
+    api: openai
+    host: "api.openai.com"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: OPENAI_API_KEY
+    key_prefix: sk-proj-
+    checked: "2026-11-30"
+    sources: ["https://developers.openai.com/api/reference/overview"]
+  - id: gemini
+    name: "Google Gemini API (OpenAI compatibility)"
+    api: openai
+    host: "generativelanguage.googleapis.com"
+    base_path: "/v1beta/openai"
+    scheme: bearer
+    key_env: GEMINI_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://aistudio.google.com/docs/openai"]
+    notes: "Google calls this endpoint beta. Gemini's own API shape is not covered."
+  - id: mistral
+    name: "Mistral AI"
+    api: openai
+    host: "api.mistral.ai"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: MISTRAL_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.mistral.ai/inference/quickstarts/send-your-first-request"]
+  - id: cohere
+    name: "Cohere (compatibility API)"
+    api: openai
+    host: "api.cohere.ai"
+    base_path: "/compatibility/v1"
+    scheme: bearer
+    key_env: COHERE_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.cohere.com/docs/compatibility-api"]
+    notes: "The variable name is this catalog's choice: Cohere's page names none."
+  - id: xai
+    name: "xAI (Grok)"
+    api: openai
+    host: "api.x.ai"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: XAI_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.grok.com/docs/api-reference"]
+    notes: "xAI calls chat completions deprecated in favour of /v1/responses; both are forwarded."
+  - id: deepseek
+    name: "DeepSeek"
+    api: openai
+    host: "api.deepseek.com"
+    base_path: ""
+    scheme: bearer
+    key_env: DEEPSEEK_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://api-docs.deepseek.com/"]
+    notes: "No path prefix: the API is at the top of the host."
+  - id: openrouter
+    name: "OpenRouter"
+    api: openai
+    host: "openrouter.ai"
+    base_path: "/api/v1"
+    scheme: bearer
+    key_env: OPENROUTER_API_KEY
+    key_prefix: sk-or-v1-
+    checked: "2026-11-30"
+    sources: ["https://openrouter.ai/docs/api-reference/overview", "https://openrouter.ai/docs/api-reference/authentication"]
+  - id: groq
+    name: "Groq"
+    api: openai
+    host: "api.groq.com"
+    base_path: "/openai/v1"
+    scheme: bearer
+    key_env: GROQ_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://console.groq.com/docs/openai"]
+  - id: together
+    name: "Together AI"
+    api: openai
+    host: "api.together.ai"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: TOGETHER_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.together.ai/docs/openai-api-compatibility"]
+  - id: fireworks
+    name: "Fireworks AI"
+    api: openai
+    host: "api.fireworks.ai"
+    base_path: "/inference/v1"
+    scheme: bearer
+    key_env: FIREWORKS_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.fireworks.ai/tools-sdks/openai-compatibility"]
+  - id: cerebras
+    name: "Cerebras"
+    api: openai
+    host: "api.cerebras.ai"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: CEREBRAS_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://inference-docs.cerebras.ai/resources/openai"]
+    notes: "The page names no header: OpenAI's clients, which it documents, send a bearer key."
+  - id: perplexity
+    name: "Perplexity"
+    api: openai
+    host: "api.perplexity.ai"
+    base_path: "/orchestrator/v1"
+    scheme: bearer
+    key_env: PERPLEXITY_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.perplexity.ai/docs/getting-started/quickstart"]
+    notes: "Perplexity's paths have been changing; this is the one its quickstart gives."
+  - id: deepinfra
+    name: "DeepInfra"
+    api: openai
+    host: "api.deepinfra.com"
+    base_path: "/v1/openai"
+    scheme: bearer
+    key_env: DEEPINFRA_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.deepinfra.com/chat/overview"]
+  - id: huggingface
+    name: "Hugging Face Inference Providers"
+    api: openai
+    host: "router.huggingface.co"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: HF_TOKEN
+    checked: "2026-11-30"
+    sources: ["https://huggingface.co/docs/inference-providers/index"]
+    notes: "Chat completions only."
+  - id: novita
+    name: "Novita AI"
+    api: openai
+    host: "api.novita.ai"
+    base_path: "/openai/v1"
+    scheme: bearer
+    key_env: NOVITA_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.novita.ai/guides/llm-api"]
+    notes: "The variable name is this catalog's choice: Novita's page names none."
+  - id: hyperbolic
+    name: "Hyperbolic"
+    api: openai
+    host: "api.hyperbolic.ai"
+    base_path: "/inference/v1"
+    scheme: bearer
+    key_env: HYPERBOLIC_API_KEY
+    key_prefix: sk_live_
+    checked: "2026-11-30"
+    sources: ["https://hyperbolic.ai/docs/inference/quickstart.md"]
+    notes: "The variable name is this catalog's choice: Hyperbolic's page names none."
+  - id: moonshot
+    name: "Moonshot AI (Kimi)"
+    api: openai
+    host: "api.moonshot.ai"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: MOONSHOT_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://platform.kimi.ai/docs/api/chat"]
+    notes: "The international platform."
+  - id: litellm
+    name: "LiteLLM proxy (OpenAI shape)"
+    api: openai
+    host: ""
+    base_path: "/v1"
+    scheme: bearer
+    key_env: LITELLM_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.litellm.ai/docs/proxy/user_keys"]
+    notes: "A gateway a company hosts itself: give its host with --host."
+  - id: litellm-anthropic
+    name: "LiteLLM proxy (Anthropic shape)"
+    api: anthropic
+    host: ""
+    base_path: "/v1"
+    scheme: x-api-key
+    key_env: LITELLM_API_KEY
+    checked: "2026-11-30"
+    sources: ["https://docs.litellm.ai/docs/anthropic_unified"]
+    notes: "A gateway a company hosts itself: give its host with --host. If yours takes the key as a bearer token, add --scheme bearer."

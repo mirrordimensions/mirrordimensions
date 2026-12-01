@@ -622,7 +622,8 @@ def _model_checks(add: Any, docker: Docker, plan: sandbox.Plan, agent: Agent) ->
         add(name, False, exc.what, exc.fix)
         return
     for route in routes:
-        path = "/v1/messages" if route.provider == "anthropic" else "/v1/chat/completions"
+        base = "/v1" if route.base_path is None else route.base_path
+        path = base + ("/messages" if route.provider == "anthropic" else "/chat/completions")
         probe = docker.run(
             sandbox.IMAGES["probe"],
             [
