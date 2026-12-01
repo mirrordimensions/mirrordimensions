@@ -144,13 +144,7 @@ class Edge:
         for host, route in self.routes.items():
             spec = route.get("model")
             if spec:
-                self.model_routes[host] = models.Route(
-                    provider=spec["provider"],
-                    hosted_tools=spec.get("hosted_tools", "block"),
-                    credential=spec.get("credential"),
-                    scheme=spec.get("scheme"),
-                    base_path=spec.get("base_path"),
-                )
+                self.model_routes[host] = models.route_from(spec)
                 upstream = urlsplit(route["upstream"])
                 self.sni_by_addr[(upstream.hostname, upstream.port)] = spec.get("sni", host)
         self.loaded = stamp  # only once all of it loaded: a failed read is tried again
@@ -286,10 +280,14 @@ class Edge:
     def _model_request(self, flow: http.HTTPFlow, host: str, route: dict) -> None:
         """A call to the model: inference only, hosted tools as configured, the real
         credential added here. The prompt and parameters pass through untouched."""
-        mr = self.model_routes[host]
+        whole = self.model_routes[host]
         flow.metadata["edge_model"] = route["model"]["name"]
         method, path = flow.request.method, flow.request.path
-        if not models.is_inference(mr, method, path):
+        # A host may serve several APIs (a gateway in front of many models). The request's
+        # path says which one this is, and that API's rules apply from here on.
+        mr = models.shape_for(whole, method, path)
+        if mr is None:
+            mr = whole
             _emit(
                 "model.refused",
                 {"host": host, "path": path.split("?")[0], "reason": "not an inference path"},
@@ -297,6 +295,7 @@ class Edge:
             flow.metadata["edge_refused"] = True
             self._respond(flow, host, models.not_inference(mr.provider, method, path))
             return
+        flow.metadata["edge_shape"] = mr.provider
         hosted = models.hosted_tools_in(mr.provider, flow.request.raw_content or b"")
         if hosted:
             action = {"block": "blocked", "flag": "flagged", "allow": "allowed"}[mr.hosted_tools]
@@ -358,7 +357,8 @@ class Edge:
         mr = self.model_routes.get(host)
         if mr is None or flow.response is None:
             return
-        found = models.usage(mr.provider, body, streamed)
+        shape = flow.metadata.get("edge_shape", mr.provider)
+        found = models.usage(shape, body, streamed)
         answer = models.answer_text(body, streamed)
         _emit(
             "model.exchange",
@@ -366,7 +366,7 @@ class Edge:
                 "exchange": seq,
                 "client": self._client(flow.client_conn),
                 "route": mr_name,
-                "provider": mr.provider,
+                "provider": shape,
                 "host": host,
                 "path": flow.request.path.split("?")[0],
                 "status": flow.response.status_code,

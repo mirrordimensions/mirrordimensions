@@ -31,6 +31,14 @@ Api = Literal["anthropic", "openai", "gemini"]
 DEFAULT_SCHEME = {"anthropic": "x-api-key", "openai": "bearer", "gemini": "x-goog-api-key"}
 
 
+class Also(BaseModel, extra="forbid"):
+    """Another API the same service offers on the same host."""
+
+    api: Api
+    base_path: str = Field("/v1", pattern=r"^(/[A-Za-z0-9._~-]+)*$")
+    scheme: Literal["bearer", "x-api-key", "x-goog-api-key"] | None = None
+
+
 class Service(BaseModel, extra="forbid"):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     name: str
@@ -47,6 +55,8 @@ class Service(BaseModel, extra="forbid"):
     path_form: str = ""
     key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     key_prefix: str | None = None
+    # Other APIs on the same host: one route then serves a client of either kind.
+    also: list[Also] = Field(default_factory=list[Also])
     checked: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     sources: list[str] = Field(min_length=1)
     notes: str = ""
@@ -71,7 +81,9 @@ class Service(BaseModel, extra="forbid"):
                 f"Run: mirror model add {self.id} --host <your host name>",
             )
         credential: dict[str, str] = {"from_env": key_env or self.key_env}
-        if (scheme or self.scheme) != DEFAULT_SCHEME[self.api]:
+        if (scheme or self.scheme) != DEFAULT_SCHEME[self.api] or (scheme and self.also):
+            # Written too when a scheme is asked for on a host with several APIs: it then
+            # holds for each of them, where each would otherwise use its own.
             credential["scheme"] = scheme or self.scheme
         route: dict[str, object] = {
             "name": name or self.id,
@@ -88,6 +100,17 @@ class Service(BaseModel, extra="forbid"):
         path = self.base_path if base_path is None else base_path
         if path != "/v1":
             route["base_path"] = path
+        others: list[dict[str, str]] = []
+        for other in self.also:
+            entry: dict[str, str] = {"provider": other.api}
+            if other.base_path != "/v1":
+                entry["base_path"] = other.base_path
+            # A scheme given for the whole route holds for every API on it.
+            if scheme is None and other.scheme and other.scheme != DEFAULT_SCHEME[other.api]:
+                entry["scheme"] = other.scheme
+            others.append(entry)
+        if others:
+            route["also"] = others
         return route
 
 

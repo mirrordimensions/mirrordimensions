@@ -1539,7 +1539,9 @@ def model_list(ctx: typer.Context) -> None:
     width = max(len(s.id) for s in found)
     for s in found:
         where = f"{s.host}{s.base_path}" if s.host else "your own host"
-        st.out.line(f"{s.id:<{width}}  {s.name}  ({s.api} API at {where}, key in {s.key_env})")
+        shapes = [s.api, *(a.api for a in s.also)]
+        apis = " and ".join(shapes) + (" APIs" if len(shapes) > 1 else " API")
+        st.out.line(f"{s.id:<{width}}  {s.name}  ({apis} at {where}, key in {s.key_env})")
     st.out.line()
     st.out.line(
         "Each was read from the service's own documentation. A service that is not here can "
@@ -1626,9 +1628,10 @@ def model_routes(ctx: typer.Context) -> None:
         known = model_services.by_host(r.host)
         where = r.host + (r.base_path if r.base_path is not None else "")
         key = r.credential.from_env if r.credential else "no key"
+        shapes = [r.provider, *(a.provider for a in r.also)]
+        apis = " and ".join(shapes) + (" APIs" if len(shapes) > 1 else " API")
         st.out.line(
-            f"{r.name}  {r.provider} API at {where}, key in {key}"
-            + (f"  ({known.name})" if known else "")
+            f"{r.name}  {apis} at {where}, key in {key}" + (f"  ({known.name})" if known else "")
         )
     st.out.next_step("To remove one: mirror model remove <name>")
 

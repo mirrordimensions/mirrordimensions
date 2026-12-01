@@ -121,6 +121,14 @@ Provider = Literal[
 ]
 
 
+class AlsoApi(StrictModel):
+    """Another API the same host serves, beside the route's own."""
+
+    provider: Literal["anthropic", "openai", "gemini"]
+    base_path: str | None = Field(None, pattern=r"^(/[A-Za-z0-9._~-]+)*$")
+    scheme: Literal["bearer", "x-api-key"] | None = None
+
+
 class ModelRoute(StrictModel):
     name: Id
     provider: Provider
@@ -133,6 +141,13 @@ class ModelRoute(StrictModel):
         description="Where the API lives on the host when it is not the provider's usual "
         "/v1: for example /api/v1, /openai/v1, or empty for none. The path that comes "
         "before /chat/completions or /messages.",
+    )
+    also: list[AlsoApi] = Field(
+        default_factory=list[AlsoApi],
+        description="Other APIs the same host serves. A gateway in front of many models "
+        "often takes Anthropic's and OpenAI's shapes side by side: the route's own "
+        "provider is one, and each entry here is another, with its own base_path where "
+        "it differs.",
     )
     upstream: str | None = Field(
         None,

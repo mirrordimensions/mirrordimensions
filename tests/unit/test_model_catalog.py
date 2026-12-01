@@ -24,12 +24,10 @@ from mirrordimensions.service import init_project, load_project, onboard
 
 def test_every_entry_says_where_and_when_it_was_read() -> None:
     found = catalog.services()
-    assert len(found) >= 45
+    assert len(found) >= 44
     assert len({s.id for s in found}) == len(found)
-    # A host names one service, so by_host is plain. Two services share a host only when
-    # they are two APIs of one provider, and then they say so in their ids.
-    shared = {"generativelanguage.googleapis.com"}
-    hosts = [s.host for s in found if s.host and s.host not in shared]
+    # A host names one service: the APIs it offers there are listed on its one entry.
+    hosts = [s.host for s in found if s.host]
     assert len(set(hosts)) == len(hosts)
     for s in found:
         assert datetime.date.fromisoformat(s.checked) <= datetime.date(2100, 1, 1), s.id
@@ -154,7 +152,7 @@ def test_a_route_is_added_from_the_catalog_and_reaches_the_gateway_and_the_agent
     # A gateway someone hosts: its host is given, and how it takes the key.
     onboard.add_service_route(
         project,
-        "litellm-anthropic",
+        "litellm",
         host="models.northfield-logistics.com",
         scheme="bearer",
         key_env="ANTHROPIC_AUTH_TOKEN",
@@ -213,13 +211,14 @@ def test_a_service_with_the_customer_s_own_host_or_path_asks_for_it() -> None:
 
 
 def test_the_cloud_platforms_are_reached_through_their_key_endpoints() -> None:
-    claude = catalog.get("bedrock-anthropic").route(host="bedrock-runtime.us-east-1.amazonaws.com")
+    claude = catalog.get("bedrock").route(host="bedrock-runtime.us-east-1.amazonaws.com")
     assert claude == {
-        "name": "bedrock-anthropic",
-        "provider": "anthropic",
+        "name": "bedrock",
+        "provider": "openai",
         "host": "bedrock-runtime.us-east-1.amazonaws.com",
         "credential": {"from_env": "AWS_BEARER_TOKEN_BEDROCK"},
-        "base_path": "/anthropic/v1",
+        "base_path": "/openai/v1",
+        "also": [{"provider": "anthropic", "base_path": "/anthropic/v1"}],
     }
     # Anthropic's clients add /v1 themselves, so they are given the address without it.
     assert hosted.base_url("anthropic", str(claude["host"]), "/anthropic/v1") == (
@@ -228,7 +227,7 @@ def test_the_cloud_platforms_are_reached_through_their_key_endpoints() -> None:
     behind = rules.Route(provider="anthropic", base_path="/anthropic/v1")
     assert rules.is_inference(behind, "POST", "/anthropic/v1/messages")
     assert not rules.is_inference(behind, "POST", "/model/anthropic.claude/invoke")
-    native = catalog.get("gemini-native").route()
+    native = catalog.get("gemini").route()
     assert native["provider"] == "gemini" and native["base_path"] == "/v1beta"
     assert "scheme" not in native["credential"]  # type: ignore[operator]
     made = ModelRoute.model_validate(native)
@@ -245,11 +244,11 @@ def test_a_world_s_routes_are_shown_and_removed_by_name(
     none = run.invoke(app, ["--no-color", "model", "routes"])
     assert none.exit_code == 0 and "no model routes" in none.output
     run.invoke(app, ["model", "add", "groq"])
-    gateway = ["model", "add", "litellm-anthropic", "--name", "primary", "--scheme", "bearer"]
+    gateway = ["model", "add", "litellm", "--name", "primary", "--scheme", "bearer"]
     run.invoke(app, [*gateway, "--host", "models.northfield-logistics.com"])
     shown = run.invoke(app, ["--no-color", "model", "routes"])
     assert "groq  openai API at api.groq.com/openai/v1, key in GROQ_API_KEY  (Groq)" in shown.output
-    assert "primary  anthropic API at models.northfield-logistics.com" in shown.output
+    assert "primary  openai and anthropic APIs at models.northfield-logistics.com" in shown.output
     # A name that is not there, and no name at all, change nothing.
     assert run.invoke(app, ["model", "remove", "nosuch"]).exit_code != 0
     assert run.invoke(app, ["model", "remove"]).exit_code != 0
@@ -263,3 +262,31 @@ def test_a_world_s_routes_are_shown_and_removed_by_name(
     assert run.invoke(app, ["model", "remove", "--all"]).exit_code == 0
     assert _models(root) == []
     assert run.invoke(app, ["model", "remove", "--all"]).exit_code == 0
+
+
+def test_one_route_serves_every_api_a_gateway_offers(tmp_path: Path) -> None:
+    root = _world(tmp_path)
+    project = load_project(root)
+    onboard.add_service_route(
+        project, "litellm", name="primary", host="models.northfield-logistics.com"
+    )
+    (route,) = _models(root)
+    assert route["provider"] == "openai" and route["also"] == [{"provider": "anthropic"}]
+    manifest = Manifest.model_validate(
+        YAML(typ="safe").load((root / "mirror.yaml").read_text(encoding="utf-8"))  # pyright: ignore[reportUnknownMemberType]
+    )
+    plan = sandbox.plan_from(manifest)
+    plan.models[0].ip, plan.models[0].port, plan.models[0].credential = "10.20.30.40", 443, "k"
+    written = json.loads(sandbox.routes_json(plan, []))["routes"]["models.northfield-logistics.com"]
+    made = rules.route_from(written["model"])
+    assert [made.provider, *(a.provider for a in made.also)] == ["openai", "anthropic"]
+    # An agent of either kind is told where to go, and holds one placeholder key.
+    deployed = hosted.model_placeholders(plan)
+    assert deployed["OPENAI_BASE_URL"] == "https://models.northfield-logistics.com/v1"
+    assert deployed["ANTHROPIC_BASE_URL"] == "https://models.northfield-logistics.com"
+    assert set(deployed) == {"LITELLM_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"}
+    # Asked for one kind of key, it is written so that it holds for both APIs.
+    forced = catalog.get("litellm").route(host="models.northfield-logistics.com", scheme="bearer")
+    assert forced["credential"] == {"from_env": "LITELLM_API_KEY", "scheme": "bearer"}
+    for one in ("litellm", "bedrock", "gemini", "fireworks"):
+        assert catalog.get(one).also, one

@@ -87,6 +87,43 @@ class Route:
     )
     base_path: str | None = None  # where the API lives on the host, when not /v1
     extra_paths: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    # Other APIs the same host serves (a gateway that takes several shapes): each is a
+    # Route of its own shape, sharing this one's credential and hosted-tools setting.
+    also: list[Route] = field(default_factory=list["Route"])
+
+
+def route_from(spec: dict[str, Any]) -> Route:
+    """A route as the control plane wrote it, with the other APIs its host serves."""
+    shared = {
+        "hosted_tools": spec.get("hosted_tools", "block"),
+        "credential": spec.get("credential"),
+    }
+    return Route(
+        provider=spec["provider"],
+        scheme=spec.get("scheme"),
+        base_path=spec.get("base_path"),
+        also=[
+            Route(
+                provider=other["provider"],
+                # A scheme set for the whole route (a gateway that takes one kind of key
+                # everywhere) holds for each API unless that API names its own.
+                scheme=other.get("scheme") or spec.get("scheme"),
+                base_path=other.get("base_path"),
+                **shared,
+            )
+            for other in spec.get("also") or []
+        ],
+        **shared,
+    )
+
+
+def shape_for(route: Route, method: str, path: str) -> Route | None:
+    """Which of a route's APIs a request is for: the first whose inference paths hold it,
+    the route's own first. None when it is an inference path of none of them."""
+    for shape in (route, *route.also):
+        if is_inference(shape, method, path):
+            return shape
+    return None
 
 
 def is_inference(route: Route, method: str, path: str) -> bool:
