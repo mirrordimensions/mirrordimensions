@@ -20,6 +20,8 @@ The build spec ("Rules for the model gateway") requires the following:
 
 On a computer set up for a company network, decision 0032 changes "One upstream per route": the gateway also trusts the company's root, and a cloud route's one firewall entry is the company proxy's address.
 
+A route may also go to a company's own gateway in front of the models (owner, 2026-11-30): `host` is then the gateway's, `credential.scheme` says how it wants the key (`bearer` or `x-api-key`), and the agent is deployed with the provider's address variable (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) as a company's deployment behind a gateway is. One upstream per route, the key added outside the sandbox and inference paths only all hold as below.
+
 - **Names.** Model hosts resolve to the gateway, as every world hostname does. They get leaf certificates from the company's root, the way a corporate TLS-inspecting proxy presents them.
 - **One upstream per route.**
   - At `mirror up`, the control plane resolves each route's upstream on the host. It never resolves from inside the sandbox.

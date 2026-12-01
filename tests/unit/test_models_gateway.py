@@ -124,3 +124,22 @@ def test_usage_from_a_whole_answer_and_from_a_stream() -> None:
         "input_tokens": 5,
         "output_tokens": 9,
     }
+
+
+def test_a_gateway_can_want_the_key_sent_another_way_than_the_provider() -> None:
+    sent = [
+        ("x-api-key", "placeholder"),
+        ("Authorization", "Bearer placeholder"),
+        ("accept", "*/*"),
+    ]
+    # A company's gateway in front of Anthropic's models that takes a bearer token.
+    bearer = m.Route(provider="anthropic", credential="sk-real", scheme="bearer")
+    assert m.credential_headers(bearer, sent) == [
+        ("accept", "*/*"),
+        ("authorization", "Bearer sk-real"),
+    ]
+    # One in front of an OpenAI-style API that takes x-api-key.
+    keyed = m.Route(provider="openai", credential="sk-real", scheme="x-api-key")
+    assert m.credential_headers(keyed, sent) == [("accept", "*/*"), ("x-api-key", "sk-real")]
+    # Left out, the provider's own way; whatever the agent sent never goes on.
+    assert m.credential_headers(ANTHROPIC, sent) == [("accept", "*/*"), ("x-api-key", "sk-real")]
