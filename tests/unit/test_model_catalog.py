@@ -234,3 +234,32 @@ def test_the_cloud_platforms_are_reached_through_their_key_endpoints() -> None:
     made = ModelRoute.model_validate(native)
     plain = rules.Route(provider=made.provider, base_path=made.base_path)
     assert rules.is_inference(plain, "POST", "/v1beta/models/gemini-2.5-flash:generateContent")
+
+
+def test_a_world_s_routes_are_shown_and_removed_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _world(tmp_path)
+    monkeypatch.chdir(root)
+    run = CliRunner()
+    none = run.invoke(app, ["--no-color", "model", "routes"])
+    assert none.exit_code == 0 and "no model routes" in none.output
+    run.invoke(app, ["model", "add", "groq"])
+    gateway = ["model", "add", "litellm-anthropic", "--name", "primary", "--scheme", "bearer"]
+    run.invoke(app, [*gateway, "--host", "models.northfield-logistics.com"])
+    shown = run.invoke(app, ["--no-color", "model", "routes"])
+    assert "groq  openai API at api.groq.com/openai/v1, key in GROQ_API_KEY  (Groq)" in shown.output
+    assert "primary  anthropic API at models.northfield-logistics.com" in shown.output
+    # A name that is not there, and no name at all, change nothing.
+    assert run.invoke(app, ["model", "remove", "nosuch"]).exit_code != 0
+    assert run.invoke(app, ["model", "remove"]).exit_code != 0
+    assert run.invoke(app, ["model", "remove", "groq", "--all"]).exit_code != 0
+    assert [m["name"] for m in _models(root)] == ["groq", "primary"]
+    removed = run.invoke(app, ["--no-color", "model", "remove", "primary"])
+    assert removed.exit_code == 0 and "Removed: primary" in removed.output
+    assert [m["name"] for m in _models(root)] == ["groq"]
+    # The same route can be added again, which is how a set-up is tried from the start.
+    assert run.invoke(app, [*gateway, "--host", "models.northfield-logistics.com"]).exit_code == 0
+    assert run.invoke(app, ["model", "remove", "--all"]).exit_code == 0
+    assert _models(root) == []
+    assert run.invoke(app, ["model", "remove", "--all"]).exit_code == 0

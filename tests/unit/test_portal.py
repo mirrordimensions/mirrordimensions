@@ -188,7 +188,9 @@ def test_a_source_checkout_without_built_files_says_how_to_build_them(
     app = server.create_app(load_project(root), portal_fixture.TOKEN, PORT, tmp_path / "none")
     with TestClient(app, base_url=BASE) as c:
         page = c.get("/environment", headers=AUTH)
-    assert page.status_code == 503 and "npm --prefix src/mirrordimensions/portal/web" in page.text
+    # The whole path, so the command works from any folder.
+    web = Path(server.__file__).resolve().parent / "web"
+    assert page.status_code == 503 and f"npm --prefix {web} ci" in page.text
 
 
 def test_a_body_name_cannot_leave_the_runs_folder(root: Path) -> None:

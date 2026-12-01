@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import html
 import json
 import os
 import secrets
@@ -358,8 +359,10 @@ _NOT_BUILT = (
 <body style="font-family:system-ui,sans-serif;margin:48px;color:#111827">
 <h1 style="font-size:20px">The portal's web files are not built</h1>
 <p>This is a source checkout. Build them once with
-<code>npm --prefix src/mirrordimensions/portal/web ci &amp;&amp;
-npm --prefix src/mirrordimensions/portal/web run build</code>, then reload.
+<code>npm --prefix __WEB__ ci &amp;&amp;
+npm --prefix __WEB__ run build</code>, then reload.
+On a network that replaces certificates, see "Building the portal" in
+docs/restricted-networks.md.
 The API works without them: <a href="/api/v1/project">/api/v1/project</a>.</p></body></html>"""
 )
 
@@ -792,7 +795,8 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
             )
         index = static / "index.html"
         if not index.is_file():
-            return HTMLResponse(_NOT_BUILT, status_code=503)
+            web = Path(__file__).resolve().parent / "web"
+            return HTMLResponse(_NOT_BUILT.replace("__WEB__", html.escape(str(web))), 503)
         candidate = (static / path).resolve()
         if path and candidate.is_file() and candidate.is_relative_to(static.resolve()):
             return FileResponse(candidate)

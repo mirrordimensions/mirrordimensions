@@ -47,7 +47,7 @@ def test_errors_have_three_parts_and_exit_2(tmp_path: Path) -> None:
     assert done.stdout == ""
     lines = done.stderr.strip().splitlines()
     assert lines[0] == "No project here."
-    assert lines[2].startswith("Run: mirror init")
+    assert lines[2].startswith("Change to a world's folder") and "mirror world new" in lines[2]
 
 
 def test_failed_validation_exits_1(project_dir: Path) -> None:
