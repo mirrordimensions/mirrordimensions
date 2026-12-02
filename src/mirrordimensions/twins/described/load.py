@@ -8,6 +8,8 @@ description, and any records the admin supplied. Only files inside the folder ar
 from __future__ import annotations
 
 import json
+import threading
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -62,10 +64,27 @@ def read_document(path: Path) -> Any:
         ) from exc
 
 
+@lru_cache(maxsize=16)
+def _parsed(path: str, changed: int, size: int) -> Any:
+    return read_document(Path(path))
+
+
+_READING = threading.Lock()
+
+
+def _description(path: Path) -> Any:
+    """A description as data, read once for each version of the file. A large one takes
+    seconds to read, and a world's definition is checked on every page the portal shows.
+    What is returned is shared: it is compiled from, and never changed."""
+    at = path.stat()
+    with _READING:  # two pages asking at once wait for one reading, not one each
+        return _parsed(str(path), at.st_mtime_ns, at.st_size)
+
+
 def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
     """A described system as compiled, with what its records are to be made from."""
     name = str(described["spec"])
-    compiled = compile_spec(read_document(_inside(root, name, app_id)), name)
+    compiled = compile_spec(_description(_inside(root, name, app_id)), name)
     apply_behavior(compiled, list(described.get("behavior") or []), app_id)
     known = sorted(compiled["collections"])
     given: dict[str, list[dict[str, Any]]] = {}

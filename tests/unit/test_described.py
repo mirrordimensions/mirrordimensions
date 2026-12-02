@@ -706,3 +706,104 @@ def test_a_first_record_in_an_empty_collection_gets_an_id_in_the_described_form(
     service.records["tickets"].append({"id": "HD-1001"})
     assert service.new_id("tickets") == "HD-1002"
     assert service.new_id("comments") == 1
+
+
+def test_a_path_parameter_may_have_any_name_a_description_gives_it() -> None:
+    # `session-id` cannot name a group in a pattern, and a service that built one with it
+    # stopped as it started; nor can one name be used twice.
+    doc = _doc()
+    shape = {"type": "object", "properties": {"id": {"type": "string"}}}
+    doc["paths"]["/sessions/{session-id}/notes/{session-id}"] = {
+        "get": {
+            "security": [],
+            "parameters": [
+                {"name": "session-id", "in": "path", "required": True, "schema": {"type": "string"}}
+            ],
+            "responses": {
+                "200": {"description": "ok", "content": {"application/json": {"schema": shape}}}
+            },
+        }
+    }
+    config = {**spec.compile_spec(doc, "helpdesk.yaml"), "records": {}, "seed": 7}
+    service = server.Service(config)
+    at = f"{service.base}/sessions"
+    status, _, _ = server.answer(service, "GET", f"{at}/a%20b/notes/c", {}, b"")
+    assert status == 200
+    with pytest.raises(server.Refused):
+        server.answer(service, "GET", f"{at}/only", {}, b"")
+    # A parameter is one part of the path, and no more.
+    with pytest.raises(server.Refused):
+        server.answer(service, "GET", f"{at}/a/b/notes/c", {}, b"")
+
+
+def test_a_description_with_hundreds_of_operations_is_read_whole() -> None:
+    doc = _doc()
+    answer = {"200": {"description": "ok"}}
+    for n in range(450):
+        doc["paths"][f"/reports/kind-{n}"] = {"get": {"responses": answer}}
+    made = spec.compile_spec(doc, "helpdesk.yaml")
+    assert len(made["operations"]) > 450
+
+
+def test_a_build_stops_waiting_for_a_system_that_has_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from mirrordimensions.network import sandbox as net
+
+    waits: list[float] = []
+
+    class _Twin:
+        def wait_ready(self, relay: Any, ctx: Any, timeout_s: float) -> None:
+            waits.append(timeout_s)
+            raise MirrorError("it did not become ready", "no answer", "")
+
+    class _Docker:
+        running = True
+
+        def is_running(self, name: str) -> bool:
+            return self.running
+
+        def logs(self, name: str, tail: int | None = None, stdout: bool = True) -> str:
+            assert stdout is False  # what it said in complaint, not what it served
+            return "Traceback\n  somewhere\nre.PatternError: bad character in group name\n\n"
+
+    app = SimpleNamespace(id="crm", product="described", hostname="crm.kestrel-cable.com")
+    monkeypatch.setattr(net, "get_twin", lambda product: _Twin())
+    monkeypatch.setattr(net, "twin_context", lambda plan, app, secrets: None)
+    monkeypatch.setattr(net, "containers_of", lambda plan, app: ["app-06"])
+    docker = _Docker()
+    docker.running = False
+    with pytest.raises(MirrorError) as stopped:
+        net.wait_twin(docker, None, None, app, timeout_s=300, secrets={})  # pyright: ignore[reportArgumentType]
+    # One short wait, not five minutes; and the reason is the system's own last words.
+    assert waits == [10.0]
+    assert "crm (crm.kestrel-cable.com) stopped as it started" in stopped.value.what
+    assert stopped.value.why == "It ended with: re.PatternError: bad character in group name"
+    assert "mirror logs crm" in stopped.value.fix
+    # One still running is waited for as long as it was given, in short waits.
+    waits.clear()
+    docker.running = True
+    with pytest.raises(MirrorError) as slow:
+        net.wait_twin(docker, None, None, app, timeout_s=12, secrets={})  # pyright: ignore[reportArgumentType]
+    assert slow.value.what == "it did not become ready" and len(waits) >= 1
+    assert all(w <= 10.0 for w in waits)
+
+
+def test_a_description_is_read_once_for_each_version_of_its_file(tmp_path: Path) -> None:
+    from mirrordimensions.twins.described import load as loading
+
+    path = tmp_path / "helpdesk.json"
+    path.write_text(json.dumps(_doc()), encoding="utf-8")
+    first = loading._description(path)  # pyright: ignore[reportPrivateUsage]
+    assert loading._description(path) is first  # pyright: ignore[reportPrivateUsage]
+    # Compiling reads it and leaves it as it was, so the one copy can be shared.
+    before = json.dumps(first, sort_keys=True)
+    spec.compile_spec(first, path.name)
+    assert json.dumps(first, sort_keys=True) == before
+    # A file that has changed is read again.
+    changed = _doc()
+    changed["info"]["title"] = "Another desk entirely"
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    assert loading._description(path)["info"]["title"] == "Another desk entirely"  # pyright: ignore[reportPrivateUsage]

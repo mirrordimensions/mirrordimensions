@@ -203,6 +203,10 @@ class Draft(BaseModel):
     company: CompanySuggestion | None = None
     template: str | None = None
     systems: list[str] | None = None
+    industry: str | None = Field(
+        default=None,
+        description="The industry the world was started from, when its systems came from it",
+    )
     people: int | None = None
     history: int | None = None
     tidiness: Tidiness = "realistic"
@@ -675,6 +679,38 @@ class Proposal(BaseModel):
     lines: list[str]
 
 
+class SystemPlan(BaseModel):
+    """One system an industry names, and how a world defined now would hold it."""
+
+    name: str
+    how: str
+    runs: bool = Field(description="A twin runs for it; false when it is recorded and left out")
+
+
+def system_plan(systems: list[str], substitute: bool = True) -> list[SystemPlan]:
+    found: list[SystemPlan] = []
+    running: set[str] = set()
+    for m in match_systems(systems):
+        if m.entry is None:
+            continue
+        if m.buildable:
+            found.append(SystemPlan(name=m.entry.name, how="runs as itself", runs=True))
+            running.add(m.entry.slug)
+        elif substitute and m.instead and m.instead.slug not in running:
+            how = f"{m.instead.name} runs in its place"
+            found.append(SystemPlan(name=m.entry.name, how=how, runs=True))
+            running.add(m.instead.slug)
+        else:
+            how = "no twin yet, recorded and left out"
+            found.append(SystemPlan(name=m.entry.name, how=how, runs=False))
+    return found
+
+
+def system_lines(systems: list[str], substitute: bool = True) -> list[str]:
+    """Each system named, with how a world would run it."""
+    return [f"{s.name}: {s.how}" for s in system_plan(systems, substitute)]
+
+
 def propose(industry: str | None, substitute: bool = True) -> Proposal | None:
     """What a company in this industry usually runs (decision 0028, point 3), or None when
     the industry matches no profile or the profile names no systems."""
@@ -685,19 +721,7 @@ def propose(industry: str | None, substitute: bool = True) -> Proposal | None:
     found = profiles.match(industry)
     if found is None or not found.systems.typical:
         return None
-    lines: list[str] = []
-    running: set[str] = set()
-    for m in match_systems(found.systems.typical):
-        if m.entry is None:
-            continue
-        if m.buildable:
-            lines.append(f"{m.entry.name}: runs as itself")
-            running.add(m.entry.slug)
-        elif substitute and m.instead and m.instead.slug not in running:
-            lines.append(f"{m.entry.name}: {m.instead.name} runs in its place")
-            running.add(m.instead.slug)
-        else:
-            lines.append(f"{m.entry.name}: no twin yet, recorded and left out")
+    lines = system_lines(found.systems.typical, substitute)
     return Proposal(
         profile=found.name, industry=industry, systems=list(found.systems.typical), lines=lines
     )
@@ -741,14 +765,25 @@ def add_systems(project: Project, systems: list[str], substitute: bool = True) -
             "The file was changed by hand in a way this command cannot follow.",
             "Add the system under apps: yourself; mirror schema world shows the format.",
         ) from None
+    # The list ends at the next top-level key. Its items may be written at the margin
+    # (`- id:`), as the file is after the portal has saved it, or indented.
     end = at + 1
-    while end < len(lines) and (lines[end].startswith((" ", "#")) or not lines[end].strip()):
+    while end < len(lines) and (lines[end].startswith((" ", "#", "-")) or not lines[end].strip()):
         end += 1
     while end > at + 1 and not lines[end - 1].strip():
         end -= 1
     added = "".join(built.lines).rstrip("\n").split("\n")
+    # Written as the file's other systems are: some files indent the list, some do not.
+    first = next((ln for ln in lines[at + 1 : end] if ln.lstrip().startswith("- ")), None)
+    if first is not None:
+        theirs = len(first) - len(first.lstrip())
+        ours = min(len(ln) - len(ln.lstrip()) for ln in added if ln.strip())
+        added = [(" " * theirs + ln[ours:]) if ln.strip() else ln for ln in added]
     updated = "\n".join(lines[:end] + added + lines[end:])
-    candidate, problems = _validate_text(updated)
+    try:
+        candidate, problems = _validate_text(updated)
+    except Exception as exc:  # noqa: BLE001  # the YAML reader's errors, reported to the user
+        candidate, problems = None, [str(exc).splitlines()[0][:200]]
     if candidate is None:
         raise MirrorError(
             "Adding these systems would make mirror.yaml invalid, so nothing was changed.",

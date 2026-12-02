@@ -166,14 +166,17 @@ class Service:
             name: [resolve_ago(r, self.epoch) for r in (config.get("records") or {}).get(name, [])]
             for name in self.collections
         }
-        self.operations: list[tuple[re.Pattern[str], dict[str, Any]]] = []
+        # Each operation's path as a pattern, with its parameters' names beside it. The
+        # names stay out of the pattern: a description may call one `session-id`, and a
+        # pattern's group cannot be called that.
+        self.operations: list[tuple[re.Pattern[str], tuple[str, ...], dict[str, Any]]] = []
         for op in config["operations"]:
+            segments = [seg for seg in op["path"].split("/") if seg]
             pattern = "".join(
-                f"/(?P<{seg[1:-1]}>[^/]+)" if seg.startswith("{") else "/" + re.escape(seg)
-                for seg in op["path"].split("/")
-                if seg
+                "/([^/]+)" if seg.startswith("{") else "/" + re.escape(seg) for seg in segments
             )
-            self.operations.append((re.compile(f"^{re.escape(self.base)}{pattern}/?$"), op))
+            names = tuple(seg[1:-1] for seg in segments if seg.startswith("{"))
+            self.operations.append((re.compile(f"^{re.escape(self.base)}{pattern}/?$"), names, op))
 
     # -- accounts ---------------------------------------------------------------------
 
@@ -396,12 +399,13 @@ def answer(
     query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
     allowed: list[str] = []
     found: tuple[dict[str, Any], dict[str, str]] | None = None
-    for pattern, op in service.operations:
+    for pattern, names, op in service.operations:
         match = pattern.match(url.path)
         if not match:
             continue
         if op["method"] == method:
-            found = (op, {k: urllib.parse.unquote(v) for k, v in match.groupdict().items()})
+            given = zip(names, match.groups(), strict=True)
+            found = (op, {k: urllib.parse.unquote(v) for k, v in given})
             break
         allowed.append(op["method"])
     if found is None:

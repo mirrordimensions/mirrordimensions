@@ -409,3 +409,13 @@ def test_a_rehearsal_says_what_it_found(
     assert says in found.verdict
     if results == [("success", True), ("success", False)]:
         assert "guards something" in found.advice
+
+
+def test_an_id_is_made_from_the_name_and_never_one_taken(project: Project) -> None:  # noqa: F811
+    assert authoring.id_for(project, "Rotate the payments key!") == "rotate-the-payments-key"
+    assert authoring.id_for(project, "2 factor reset") == "scenario-2-factor-reset"
+    assert authoring.id_for(project, "???") == "scenario"
+    taken = next(iter(scenario_mod.available(project.scenarios_dir)))
+    assert authoring.id_for(project, taken.replace("-", " ")) == f"{taken}-2"
+    authoring.save(project, authoring.blank("scenario", title="One"))
+    assert authoring.id_for(project, "???") == "scenario-2"

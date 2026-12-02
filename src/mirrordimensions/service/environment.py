@@ -39,6 +39,11 @@ class Node(BaseModel):
     product: str | None = None
     visibility: str | None = None  # granted, denied, present, absent (systems only)
     built_as: str | None = None  # real software, stand-in page, unavailable
+    group: str | None = Field(
+        default=None,
+        description="Systems: software, described, tools, page or unbuilt; how the map groups it",
+    )
+    mode: str | None = Field(default=None, description="Agents: hosted, browser or remote")
     granted_to: list[str] = Field(default_factory=list[str])  # agents with grants on it
     location: str | None = None  # devices: site, floor and room, in words
     column: int
@@ -54,6 +59,8 @@ class Edge(BaseModel):
 
 class Graph(BaseModel):
     project: str
+    company: str = ""
+    domain: str = ""
     nodes: list[Node]
     edges: list[Edge]
 
@@ -110,6 +117,7 @@ def environment_graph(project: Project) -> Graph:
                 kind="agent",
                 label=agent.name,
                 detail=f"acts as {article} {who}" if acts and acts.role else f"acts as {who}",
+                mode=agent.mode,
                 column=0,
                 row=row,
             )
@@ -135,6 +143,17 @@ def environment_graph(project: Project) -> Graph:
             if twin is not None or (app.kind == "mcp-server" and app.serves is not None)
             else "stand-in page"
         )
+        group = (
+            "unbuilt"
+            if app.build == "unavailable"
+            else "tools"
+            if app.kind == "mcp-server"
+            else "described"
+            if app.described is not None
+            else "software"
+            if twin is not None
+            else "page"
+        )
         granted_to = sorted(a.name for a in agents if app.id in a.grants)
         nodes.append(
             Node(
@@ -146,6 +165,7 @@ def environment_graph(project: Project) -> Graph:
                 product=app.product,
                 visibility=app.visibility,
                 built_as=built_as,
+                group=group,
                 granted_to=granted_to,
                 column=2,
                 row=row,
@@ -180,7 +200,13 @@ def environment_graph(project: Project) -> Graph:
             Edge(source="gateway", target=f"model:{route.name}", kind="exit", label="only exit")
         )
     nodes += _devices(manifest, edges)
-    return Graph(project=manifest.name, nodes=nodes, edges=edges)
+    return Graph(
+        project=manifest.name,
+        company=manifest.company.name,
+        domain=manifest.company.domain,
+        nodes=nodes,
+        edges=edges,
+    )
 
 
 def device_location(manifest: Manifest, at: str) -> str:

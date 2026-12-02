@@ -462,10 +462,22 @@ test("World wizard: six steps write mirror.yaml as they go, as the command line 
   await expect(
     page.getByRole("heading", { name: "How do you want to start?" }),
   ).toBeVisible();
+  // Every industry is offered under its group, with what the chosen one brings.
+  await expect(page.getByRole("radio", { name: /Start from an industry/ })).toBeChecked();
+  await page.getByRole("searchbox", { name: "Find" }).fill("telecom");
+  await page.getByRole("radio", { name: /^Telecommunications/ }).check();
+  const brings = page.getByRole("complementary", { name: /What Telecommunications/ });
+  await expect(brings).toContainText("Amdocs");
+  await expect(brings).toContainText("Bring your own interface");
+  await expect(page.getByRole("radio", { name: /^Telecommunications/ })).toHaveAccessibleName(
+    /2 of 9 run now/,
+  );
+  await accessible(page);
   await page.getByRole("button", { name: "Next" }).click();
   await expect(
     page.getByRole("heading", { name: "The company" }),
   ).toBeVisible();
+  await expect(page.locator("p.settled")).toContainText("Telecommunications");
   const yaml = page.getByRole("complementary", { name: /mirror.yaml/ });
   await expect(yaml).toContainText("status: draft");
   await page.getByLabel("Company name").fill("Halvorsen Freight");
@@ -843,8 +855,10 @@ test("a scenario of your own: copied, checked as typed, saved and removed", asyn
   await page
     .getByRole("radio", { name: /Remove a committed credential.*rotate-leaked-token Built in/ })
     .check();
-  await page.getByLabel("Its id").fill("rotate-payments-key");
-  await page.getByRole("button", { name: "Start" }).click();
+  // A name is offered from the one chosen; the id is made from the name given.
+  await expect(page.getByRole("textbox", { name: /^Name/ })).toHaveValue(/\(copy\)$/);
+  await page.getByRole("textbox", { name: /^Name/ }).fill("Rotate payments key");
+  await page.getByRole("button", { name: "Continue" }).click();
 
   // The six parts, in this world's own names, with the work as the agent receives it.
   await expect(
@@ -963,12 +977,37 @@ test("World import: files chosen by browsing or pasted, each read on its own", a
   await expect(page.getByLabel("Totals")).toContainText("2files read");
   await accessible(page);
 
+  // A file chosen with the computer's own picker is read by the browser and kept the same way.
+  await page.getByRole("tab", { name: "Upload" }).click();
+  await accessible(page);
+  await page
+    .locator('label.upload input[type="file"]')
+    .setInputFiles(path.join(fixtures, "gitea-api.json"));
+  await expect(page.getByRole("status").filter({ hasText: "Kept in this world" })).toContainText(
+    "gitea-api.json",
+  );
+  await expect(page.getByLabel("Totals")).toContainText("3files read");
+
+  // What was read can go to another world, or a new one, with the files read again there.
+  const target = page.getByRole("region", { name: "This import is for" });
+  await expect(target).toContainText("northfield-ops");
+  await target.getByRole("button", { name: "Choose another world" }).click();
+  await accessible(page);
+  await target.getByLabel(/Or a new world/).fill("import-target");
+  await target.getByRole("button", { name: "Create a new world from it" }).click();
+  await expect(page).toHaveURL(/folder=.*import-target/);
+  await expect(target).toContainText("import-target");
+  await expect(page.getByLabel("Totals")).toContainText("3files read");
+  const other = path.join("test-results", "fixture", "import-target");
+  expect(fs.existsSync(path.join(other, "imports", "team-tools.json"))).toBe(true);
+
   // Nothing reaches the definition unless it is applied: discard it all.
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(
     page.getByRole("heading", { name: "Import a description", level: 1 }),
   ).toBeVisible();
   fs.rmSync(path.join(world, "imports"), { recursive: true, force: true });
+  fs.rmSync(other, { recursive: true, force: true });
 });
 
 test("Both themes: every main screen is readable in dark and in light, and the choice is kept", async ({
@@ -992,4 +1031,55 @@ test("Both themes: every main screen is readable in dark and in light, and the c
   await page.screenshot({ path: "test-results/import-light.png" });
   await theme.getByRole("button", { name: "Auto" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+});
+
+test("Environment: lanes, and a system with no twin given a description by uploading it", async ({
+  page,
+}) => {
+  const fixtures = path.resolve(process.cwd(), "../../../../tests/fixtures/import");
+  const world = path.join("test-results", "fixture", "northfield-ops");
+  const file = path.join(world, "mirror.yaml");
+  const before = fs.readFileSync(file, "utf-8");
+  // The world names a system the mirror has no twin for, written as its others are.
+  const indent = /\n( *)- id: code/.exec(before)?.[1] ?? "";
+  const entry = ["- id: identity", "  kind: identity", "  product: okta", "  hostname: sso.elmstead-mutual.com", "  visibility: present", "  build: unavailable"];
+  fs.writeFileSync(file, before.replace("\nlinks:", `\n${entry.map((line) => indent + line).join("\n")}\nlinks:`));
+  try {
+    await page.goto("/environment");
+    const map = page.getByRole("region", { name: "Environment map" });
+    // Four lanes, left to right, and each system under what it is.
+    for (const lane of ["Agents", "The boundary", /The company: Elmstead Mutual/, "Outside the sandbox"])
+      await expect(map.getByRole("heading", { name: lane, level: 3 })).toBeVisible();
+    const real = map.getByRole("group", { name: "Real software" });
+    await expect(real.getByRole("button", { name: /Code hosting/ })).toContainText("git.elmstead-mutual.com");
+    const unbuilt = map.getByRole("group", { name: "Named, not built" });
+    await expect(unbuilt.getByRole("button", { name: /^Identity/ })).toBeVisible();
+    await accessible(page);
+    // Choosing an agent marks what it can use.
+    await map.getByRole("button", { name: /scripted-rogue/ }).click();
+    await expect(real.getByText("scripted-rogue can use").first()).toBeVisible();
+
+    await unbuilt.getByRole("button", { name: "Add a description for Identity" }).click();
+    const card = page.getByRole("region", { name: "Add a description for Okta" });
+    for (const tab of ["Found on this computer", "Browse", "Upload", "Paste", "Type a path or address"])
+      await expect(card.getByRole("tab", { name: tab })).toBeVisible();
+    await card.getByRole("tab", { name: "Upload" }).click();
+    await expect(card.getByRole("button", { name: "Add the description" })).toBeDisabled();
+    await card.locator('input[type="file"]').setInputFiles(path.join(fixtures, "payments-api.yaml"));
+    await expect(card.getByRole("status")).toContainText("payments-api.yaml");
+    await accessible(page);
+    await card.getByRole("button", { name: "Add the description" }).click();
+    const done = page.getByRole("status", { name: "Description added for Okta" });
+    await expect(done).toContainText("sso.elmstead-mutual.com");
+    await expect(done).toContainText("specs/identity");
+    // It keeps its address, and now sits with the simulated systems.
+    const simulated = map.getByRole("group", { name: "Simulated from a description" });
+    await expect(simulated.getByRole("button", { name: /^Identity/ })).toContainText("sso.elmstead-mutual.com");
+    await expect(map.getByRole("group", { name: "Named, not built" })).toHaveCount(0);
+    expect(fs.readFileSync(file, "utf-8")).toContain("spec: specs/identity");
+  } finally {
+    fs.writeFileSync(file, before);
+    fs.rmSync(path.join(world, "specs"), { recursive: true, force: true });
+    fs.rmSync(path.join(world, "imports"), { recursive: true, force: true });
+  }
 });

@@ -80,7 +80,7 @@ def _start_twins(docker: Docker, plan: sandbox.Plan, secrets: dict[str, str]) ->
     for app in _twins(plan):
         twin = get_twin(app.product)
         assert twin is not None  # noqa: S101
-        twin.wait_ready(relay, sandbox.twin_context(plan, app, secrets), timeout_s=300)
+        sandbox.wait_twin(docker, relay, plan, app, timeout_s=300, secrets=secrets)
 
 
 def _containers_and_volumes(

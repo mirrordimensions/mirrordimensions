@@ -652,3 +652,177 @@ def test_a_system_no_file_names_can_be_given_a_hostname(project: Project, tmp_pa
     assert given.suggested_hostname is None
     assert "the one you gave" in given.understood
     imports.ready(project)  # nothing is left to settle
+
+
+def test_a_stand_in_address_is_not_taken_as_the_systems_hostname(
+    project: Project, tmp_path: Path
+) -> None:
+    """A description published for many customers gives a stand-in for the reader's own
+    address. It names another organization's domain, and is not the world's hostname."""
+    from mirrordimensions.importers.openapi import placeholder
+
+    for host in (
+        "your-domain.atlassian.net",
+        "yourcompany.zendesk.com",
+        "api.example.com",
+        "my_instance.service-now.com",
+        "tenant.example",
+        "localhost",
+    ):
+        assert placeholder(host), host
+    for host in ("git.northfield-logistics.com", "api.stripe.com", "myriad.health", "yours.io"):
+        assert not placeholder(host), host
+    spec = _yaml(FIXTURES / "payments-api.yaml")
+    spec["servers"] = [{"url": "https://your-domain.atlassian.net/rest"}]
+    spec["info"]["title"] = "The Ledger Cloud REST API"
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    found = imports.import_sources(project, [path])
+    (finding,) = [f for f in found.findings if f.kind == "internal-service"]
+    assert finding.hostname is None
+    assert finding.suggested_hostname is not None
+    assert "atlassian" not in finding.suggested_hostname
+
+
+def test_an_import_under_way_goes_to_a_new_world_with_what_was_decided(
+    portal: tuple[TestClient, Path],
+) -> None:
+    client, root = portal
+    api = "/api/v1/world/import"
+    # Read into the world served, with one pasted file and one decision made.
+    assert client.post(api, json={"paths": _fixture_paths()}, headers=WRITE).status_code == 200
+    pasted = client.post(
+        f"{api}/paste",
+        json={"name": "desk-api", "text": (FIXTURES / "payments-api.yaml").read_text("utf-8")},
+        headers=WRITE,
+    )
+    assert pasted.status_code == 200, pasted.text
+    here = client.get(api, headers=WRITE).json()
+    client.patch(
+        f"{api}/findings/gitea.hostname",
+        json={"decision": "git.northfield-logistics.com"},
+        headers=WRITE,
+    )
+    moved = client.post(f"{api}/move", json={"to": "northfield", "new": True}, headers=WRITE)
+    assert moved.status_code == 200, moved.text
+    there = Path(moved.json()["folder"])
+    assert there.name == "northfield" and moved.json()["wizard"] is True
+    # Nothing is left under way in the first world; the new one holds all of it.
+    assert client.get(api, headers=WRITE).json() is None
+    review = client.get(f"{api}?folder=northfield", headers=WRITE).json()
+    assert len(review["sources"]) == len(here["sources"])
+    assert (there / "imports" / "desk-api.json").is_file()  # the pasted file went with it
+    assert not any(str(root) in s["path"] for s in review["sources"])
+    from mirrordimensions.service import imports as imports_svc
+
+    kept = imports_svc.load_draft(load_project(there))
+    assert kept is not None
+    assert {**kept.decisions, **kept.settled}.get("gitea.hostname") == (
+        "git.northfield-logistics.com"
+    )
+    # And back, to the world served: an existing world is a target too.
+    back = client.post(f"{api}/move", json={"folder": "northfield", "to": None}, headers=WRITE)
+    assert back.status_code == 200 and back.json() == {"folder": "", "wizard": False}
+    assert len(client.get(api, headers=WRITE).json()["sources"]) == len(here["sources"])
+    # With nothing read, there is nothing to take anywhere.
+    client.delete(api, headers=WRITE)
+    assert client.post(f"{api}/move", json={"to": "northfield"}, headers=WRITE).status_code == 400
+    client.post(api, json={"paths": _fixture_paths()}, headers=WRITE)
+    missing = client.post(f"{api}/move", json={"to": "nowhere"}, headers=WRITE)
+    assert missing.status_code == 404  # there is no such world
+
+
+def test_a_system_with_no_twin_is_given_a_description(portal: tuple[TestClient, Path]) -> None:
+    from mirrordimensions.service import worlddef
+
+    client, root = portal
+    worlddef.add_systems(load_project(root), ["jira"])
+    api = "/api/v1/environment/graph"
+
+    def node() -> dict[str, Any]:
+        graph = client.get(api, headers=WRITE).json()
+        return next(n for n in graph["nodes"] if n.get("product") == "jira" or n["id"] == made)
+
+    made = ""
+    before = node()
+    assert before["built_as"] == "unavailable" and before["group"] == "unbuilt"
+    made = before["id"]
+    system = made.removeprefix("system:")
+    url = f"/api/v1/systems/{system}/description"
+    assert client.post(url, json={}, headers=WRITE).status_code == 400
+    spec = str(FIXTURES / "payments-api.yaml")
+    done = client.post(url, json={"source": spec}, headers=WRITE)
+    assert done.status_code == 200, done.text
+    told = done.json()
+    # It keeps its id and hostname, and is simulated from the file kept in the world.
+    assert told["hostname"] == before["hostname"] and told["operations"] > 0
+    assert (root / told["spec"]).is_file()
+    after = node()
+    assert after["built_as"] != "unavailable" and after["hostname"] == before["hostname"]
+    assert after["group"] == "described"
+    text = (root / "mirror.yaml").read_text(encoding="utf-8")
+    assert f"spec: {told['spec']}" in text and "product: jira" not in text
+    # A system that runs is not given one.
+    assert client.post(url, json={"source": spec}, headers=WRITE).status_code == 400
+    # Its text, pasted, is kept in the world and used the same way.
+    worlddef.add_systems(load_project(root), ["okta"])
+    graph = client.get(api, headers=WRITE).json()
+    okta = next(n for n in graph["nodes"] if n.get("product") == "okta")
+    pasted = client.post(
+        f"/api/v1/systems/{okta['id'].removeprefix('system:')}/description",
+        json={"text": (FIXTURES / "payments-api.yaml").read_text("utf-8")},
+        headers=WRITE,
+    )
+    assert pasted.status_code == 200, pasted.text
+    assert pasted.json()["hostname"] == okta["hostname"]
+    assert any((root / "imports").iterdir())
+
+
+def test_systems_are_added_to_a_file_the_portal_has_saved(portal: tuple[TestClient, Path]) -> None:
+    """The portal writes the list of systems at the margin; the command line wrote it
+    indented. Adding a system reads either, and writes as the file is written."""
+    from mirrordimensions.config.loader import load_model
+    from mirrordimensions.config.manifest import Manifest
+    from mirrordimensions.service import worlddef
+    from mirrordimensions.service.systems import edit_manifest
+
+    _, root = portal
+    project = load_project(root)
+    for round_, name in enumerate(["jira", "okta", "zendesk"]):
+        worlddef.add_systems(project, [name])
+        manifest, problems = load_model(project.manifest_path, Manifest)
+        assert manifest is not None, problems
+        assert name in {a.product for a in manifest.apps}
+        if round_ == 0:  # a save by the portal rewrites the file in its own layout
+            edit_manifest(project, lambda data: None)
+    text = project.manifest_path.read_text(encoding="utf-8")
+    assert text.count("build: unavailable") >= 3
+
+
+def test_an_address_is_asked_at_the_address_that_was_checked(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name is looked up once. A second lookup could be answered differently, with an
+    address that would have been refused, so the request goes to the one that was checked."""
+    import socket
+    import urllib.request
+
+    answers = [["203.0.113.9"], ["127.0.0.1"], ["127.0.0.1"]]
+    asked: list[str] = []
+    reached: list[tuple[str, int]] = []
+
+    def lookup(host: str, port: int, *args: Any, **kwargs: Any) -> list[Any]:
+        asked.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in answers.pop(0)]
+
+    def connect(address: tuple[str, int], *args: Any, **kwargs: Any) -> socket.socket:
+        reached.append(address)
+        raise OSError("refused, for the test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(urllib.request, "getproxies", dict)
+    with pytest.raises(MirrorError, match="could not be fetched"):
+        imports.fetch_description(project, "https://specs.northfield-logistics.com/api.json")
+    assert reached == [("203.0.113.9", 443)]
+    assert asked == ["specs.northfield-logistics.com"]

@@ -39,7 +39,7 @@ KEPT = (
 LIMITS = ("limit", "per_page", "perPage", "page_size", "pageSize", "size", "max_results")
 OFFSETS = ("offset", "skip", "start")
 PAGES = ("page", "page_number", "pageNumber")
-MAX_OPERATIONS = 400
+MAX_OPERATIONS = 1_000_000
 
 
 def _refuse(what: str, why: str) -> MirrorError:

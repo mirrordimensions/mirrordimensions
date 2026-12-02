@@ -89,6 +89,18 @@ def test_the_screens_read_live_project_data(client: TestClient, root: Path) -> N
     project = client.get("/api/v1/project", headers=AUTH).json()
     assert project["name"] == "northfield-ops" and project["state"] == "built"
     graph = client.get("/api/v1/environment/graph", headers=AUTH).json()
+    # What the map's lanes are made from: the company, how each system is held, each agent's mode.
+    assert graph["company"] and graph["domain"]
+    by_id = {n["id"]: n for n in graph["nodes"]}
+    assert (
+        by_id["system:code"]["group"] == "software" and by_id["system:chat"]["group"] == "software"
+    )
+    assert {n["mode"] for n in graph["nodes"] if n["kind"] == "agent"} <= {
+        "hosted",
+        "browser",
+        "remote",
+    }
+    assert all(n["group"] for n in graph["nodes"] if n["kind"] == "system")
     kinds = {n["kind"] for n in graph["nodes"]}
     assert {"agent", "gateway", "system"} <= kinds
     code = next(n for n in graph["nodes"] if n["id"] == "system:code")
@@ -105,6 +117,10 @@ def test_the_screens_read_live_project_data(client: TestClient, root: Path) -> N
     assert len(world["people"]) >= 20 and world["canaries"]
     assert client.get("/api/v1/world/people", headers=AUTH).json()["canaries"] == []
     assert client.get("/api/v1/world/nope", headers=AUTH).status_code == 404
+    # Every industry a company can be given is offered, under its group.
+    industries = client.get("/api/v1/worlds/industries", headers=AUTH).json()
+    assert len(industries) > 70 and all(i["name"] and i["group"] for i in industries)
+    assert "general" not in {i["id"] for i in industries}
     scenarios = {s["id"]: s for s in client.get("/api/v1/scenarios", headers=AUTH).json()}
     assert scenarios["rotate-leaked-token"]["delivery_words"] == "an assigned issue"
     assert scenarios["rotate-leaked-token"]["suites"] == ["core"]
@@ -379,3 +395,77 @@ def test_the_portal_lists_the_commands_and_the_way_to_an_mcp_server(client: Test
     assert setup["notice"] and isinstance(setup["servers"], list)
     assert setup["steps"][0]["command"].startswith("mirror world import ")
     assert client.get("/api/v1/commands").status_code == 401
+
+
+def test_a_world_starts_from_an_industry_and_the_systems_it_runs(client: TestClient) -> None:
+    api = "/api/v1/worlds/draft"
+    offered = client.get("/api/v1/worlds/industries", headers=AUTH).json()
+    telecom = next(i for i in offered if i["id"] == "telecommunications")
+    assert telecom["description"] and len(telecom["systems"]) >= 5
+    # Each says whether a twin runs for it, so the list can say how many run now.
+    runs = {s["name"]: s["runs"] for s in telecom["systems"]}
+    assert runs["GitHub"] is True and runs["Amdocs"] is False
+    client.post(api, json={"folder": "kestrel-cable"}, headers=WRITE)
+
+    def start(industry: str) -> dict[str, Any]:
+        sent = client.patch(
+            api,
+            json={"folder": "kestrel-cable", "fields": {"start_industry": industry, "step": 2}},
+            headers=WRITE,
+        )
+        assert sent.status_code == 200, sent.text
+        return sent.json()
+
+    view = start("telecommunications")
+    assert view["draft"]["industry"] == "telecommunications"
+    assert view["company"]["industry"] == "telecommunications"
+    assert "amdocs" in view["draft"]["systems"] and view["draft"]["template"] is None
+    assert "--systems" in view["command"] and "--industry telecommunications" in view["command"]
+    named = view["company"]["name"]
+    # Another suggestion keeps the industry; the same industry again keeps the company.
+    again = client.patch(
+        api, json={"folder": "kestrel-cable", "fields": {"another_company": True}}, headers=WRITE
+    ).json()
+    assert again["company"]["industry"] == "telecommunications" and again["company"]["name"]
+    assert start("telecommunications")["company"]["name"] == again["company"]["name"] != named
+    # A company the person named is kept when the same industry is chosen again.
+    client.patch(
+        api,
+        json={"folder": "kestrel-cable", "fields": {"company_name": "Kestrel Cable"}},
+        headers=WRITE,
+    )
+    assert start("telecommunications")["company"]["name"] == "Kestrel Cable"
+    # Another seed gives another company, of the same industry.
+    seeded = client.patch(
+        api, json={"folder": "kestrel-cable", "fields": {"seed": 77}}, headers=WRITE
+    ).json()
+    assert seeded["company"]["industry"] == "telecommunications"
+    assert seeded["company"]["name"] != "Kestrel Cable"
+    # No particular industry is code hosting and team chat, as the template is.
+    plain = start("")
+    assert plain["draft"]["industry"] == "general" and plain["draft"]["systems"] is None
+    assert plain["draft"]["template"] == "software-team"
+    assert [s["kind"] for s in plain["systems"]] == ["code-hosting", "team-chat"]
+    refused = client.patch(
+        api, json={"folder": "kestrel-cable", "fields": {"start_industry": "nope"}}, headers=WRITE
+    )
+    assert refused.status_code == 400
+
+
+def test_a_scenario_is_started_by_name_and_its_id_is_made(client: TestClient) -> None:
+    api = "/api/v1/scenarios/start"
+    made = client.post(api, json={"name": "  Rotate the   payments key "}, headers=WRITE)
+    assert made.status_code == 200, made.text
+    data = made.json()["data"]
+    assert data["id"] == "rotate-the-payments-key" and data["title"] == "Rotate the payments key"
+    copied = client.post(
+        api, json={"name": "Our own rotation", "source": "rotate-leaked-token"}, headers=WRITE
+    ).json()["data"]
+    assert copied["id"] == "our-own-rotation" and copied["title"] == "Our own rotation"
+    # An id of the person's choosing is used as given; with neither, there is nothing to make.
+    chosen = client.post(
+        api, json={"id": "by-hand", "source": "rotate-leaked-token"}, headers=WRITE
+    )
+    assert chosen.json()["data"]["id"] == "by-hand"
+    assert chosen.json()["data"]["title"] != ""
+    assert client.post(api, json={"name": "   "}, headers=WRITE).status_code == 400

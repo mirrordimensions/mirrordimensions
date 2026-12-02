@@ -244,6 +244,71 @@ def validate_rule(app: App, rule: dict[str, Any], root: Path | None = None) -> l
     return problems
 
 
+class Described(BaseModel):
+    """What a system became when it was given a description."""
+
+    id: str
+    hostname: str
+    spec: str
+    title: str
+    operations: int
+    collections: list[str]
+
+
+def describe(project: Project, app_id: str, spec: Path) -> Described:
+    """Give a system the world names but cannot build a description (an OpenAPI 3 file),
+    so that it is simulated from it (decision 0034). It keeps its id, hostname and
+    visibility; the file is copied into the world's folder."""
+    import shutil
+
+    from mirrordimensions.config.manifest import DESCRIBED_SERVICE
+    from mirrordimensions.hostos.files import make_dir
+    from mirrordimensions.twins.base import compile_description, read_description
+
+    spec = spec.expanduser()
+    if not spec.is_file():
+        raise MirrorError(
+            f"There is no file at {spec}.",
+            "A described system is built from an OpenAPI 3 file (YAML or JSON).",
+            "Give the path to the file.",
+        )
+    compiled = compile_description(read_description(spec), spec.name)
+    kept_as = f"specs/{app_id}{spec.suffix.lower() or '.yaml'}"
+    found: dict[str, str] = {}
+
+    def edit(data: Any) -> None:
+        apps: list[dict[str, Any]] = data.get("apps") or []
+        app = next((a for a in apps if a.get("id") == app_id), None)
+        if app is None:
+            raise MirrorError(
+                f"The world has no system called {app_id}.", "", "Choose one from the map."
+            )
+        if app.get("build") != "unavailable":
+            raise MirrorError(
+                f"{app_id} already runs in this world.",
+                "A description is for a system the world names and cannot build.",
+                "To add another system from a description: mirror world add --spec <file>",
+            )
+        del app["build"]
+        app.pop("product", None)
+        app["kind"] = DESCRIBED_SERVICE
+        app["described"] = {"spec": kept_as}
+        found["hostname"] = str(app["hostname"])
+
+    edit_manifest(project, edit)
+    make_dir(project.root / "specs")
+    if (project.root / kept_as).resolve() != spec.resolve():
+        shutil.copyfile(spec, project.root / kept_as)
+    return Described(
+        id=app_id,
+        hostname=found["hostname"],
+        spec=kept_as,
+        title=str(compiled["title"]),
+        operations=len(compiled["operations"]),
+        collections=sorted(compiled["collections"]),
+    )
+
+
 def edit_manifest(project: Project, edit: Any) -> str:
     """Change mirror.yaml in place, keeping comments and key order; return the new text."""
     yaml = YAML(typ="rt")

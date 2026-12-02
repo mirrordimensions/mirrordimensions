@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { API, PortalError, send } from "../api";
+import { API, PortalError, get, send } from "../api";
 import type { BuildJob, WorldDraftView } from "../types";
 import { ErrorBox, PageHead, Steps } from "../ui";
 import { WorldTabs } from "./Worlds";
@@ -30,17 +30,36 @@ const STAGES = [
   "Run checks",
   "Ready",
 ];
-const INDUSTRIES = [
-  "logistics",
-  "software",
-  "financial services",
-  "healthcare",
-  "retail",
-  "manufacturing",
-  "insurance",
-];
+interface Industry {
+  id: string;
+  name: string;
+  group: string;
+  aliases: string[];
+  description: string;
+  systems: { name: string; how: string; runs: boolean }[];
+}
 
-type Start = "template" | "systems" | "import";
+/** How many of an industry's systems a world defined now would run. */
+export function runsNow(systems: { runs: boolean }[]): string {
+  const running = systems.filter((s) => s.runs).length;
+  return running === systems.length
+    ? `All ${systems.length} run now`
+    : `${running} of ${systems.length} run now`;
+}
+
+/** Code hosting and team chat, for a company of no particular industry. */
+const GENERAL = "general";
+
+/** The industry a word names, by its id or one of its other names. */
+export function industryOf(all: Industry[], word: string): string {
+  const key = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const found = all.find(
+    (i) => i.id === key(word) || i.aliases.some((a) => key(a) === key(word)),
+  );
+  return found?.id ?? word;
+}
+
+type Start = "industry" | "systems" | "import";
 
 export function WorldWizard() {
   const [search] = useSearchParams();
@@ -49,7 +68,9 @@ export function WorldWizard() {
   const [view, setView] = useState<WorldDraftView>();
   const [step, setStep] = useState(1);
   const [error, setError] = useState<PortalError>();
-  const [start, setStart] = useState<Start>("template");
+  const [start, setStart] = useState<Start>("industry");
+  const [industry, setIndustry] = useState(GENERAL);
+  const [find, setFind] = useState("");
   const [systemsText, setSystemsText] = useState("gitea, mattermost");
   const [stages, setStages] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
@@ -62,6 +83,7 @@ export function WorldWizard() {
       .then((v) => {
         setView(v);
         setStep(Math.min(v.step, 5));
+        if (v.draft.industry) setIndustry(v.draft.industry);
         if (v.draft.imported) setStart("import");
         else if (v.draft.systems && !v.draft.template) {
           setStart("systems");
@@ -70,6 +92,12 @@ export function WorldWizard() {
       })
       .catch(fail);
   };
+  const [industries, setIndustries] = useState<Industry[]>([]);
+  useEffect(() => {
+    get<Industry[]>("/worlds/industries")
+      .then(setIndustries)
+      .catch(() => setIndustries([]));
+  }, []);
   useEffect(() => {
     const given = search.get("folder");
     if (given) open(given);
@@ -179,14 +207,15 @@ export function WorldWizard() {
                       <input
                         type="radio"
                         name="start"
-                        checked={start === "template"}
-                        onChange={() => setStart("template")}
+                        checked={start === "industry"}
+                        onChange={() => setStart("industry")}
                       />
                       <span>
-                        <b>From a template</b>
+                        <b>Start from an industry</b>
                         <span className="meta">
-                          A ready-made company shape with typical systems.
-                          Fastest way to a first world.
+                          Pick the kind of company. It brings the systems such a
+                          company usually runs, with its teams, people and the
+                          words it uses.
                         </span>
                       </span>
                     </label>
@@ -200,8 +229,8 @@ export function WorldWizard() {
                       <span>
                         <b>Name your systems</b>
                         <span className="meta">
-                          List the tools the agent will live among. Each name is
-                          matched to a known setup.
+                          List the tools your agent will work among. Each name
+                          is matched to a system the mirror can run.
                         </span>
                       </span>
                     </label>
@@ -257,20 +286,14 @@ export function WorldWizard() {
                         data are set on the next steps.
                       </span>
                     </div>
-                  ) : start === "template" ? (
-                    <label className="field">
-                      Template
-                      <select
-                        defaultValue={d?.template ?? "software-team"}
-                        id="template"
-                      >
-                        {view.templates.map((t) => (
-                          <option key={t.name} value={t.name}>
-                            {t.description}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                  ) : start === "industry" ? (
+                    <IndustryPicker
+                      industries={industries}
+                      chosen={industry}
+                      onChoose={setIndustry}
+                      find={find}
+                      onFind={setFind}
+                    />
                   ) : (
                     <label className="field">
                       Systems, one per line or separated by commas
@@ -289,6 +312,20 @@ export function WorldWizard() {
               {step === 2 && company && d && (
                 <>
                   <h2 id="step-title">The company</h2>
+                  {start === "industry" && (
+                    <p className="settled">
+                      <span>
+                        <span className="label">Industry</span>
+                        <b>
+                          {industries.find((i) => i.id === d.industry)?.name ??
+                            "No particular industry"}
+                        </b>
+                      </span>
+                      <button type="button" onClick={() => setStep(1)}>
+                        Change
+                      </button>
+                    </p>
+                  )}
                   <div className="field-row">
                     <label className="field">
                       Company name
@@ -310,22 +347,42 @@ export function WorldWizard() {
                     </label>
                   </div>
                   <div className="field-row">
-                    <label className="field">
-                      Industry
-                      <select
-                        defaultValue={company.industry}
-                        key={`i-${company.industry}`}
-                        id="company-industry"
-                      >
-                        {[...new Set([company.industry, ...INDUSTRIES])].map(
-                          (i) => (
-                            <option key={i} value={i}>
-                              {i[0]!.toUpperCase() + i.slice(1)}
+                    {start !== "industry" && (
+                      <label className="field">
+                        Industry
+                        <select
+                          defaultValue={industryOf(
+                            industries,
+                            company.industry,
+                          )}
+                          key={`i-${company.industry}-${industries.length}`}
+                          id="company-industry"
+                        >
+                          {!industries.some(
+                            (i) =>
+                              i.id === industryOf(industries, company.industry),
+                          ) && (
+                            <option value={company.industry}>
+                              {company.industry[0]!.toUpperCase() +
+                                company.industry.slice(1)}
                             </option>
-                          ),
-                        )}
-                      </select>
-                    </label>
+                          )}
+                          {[...new Set(industries.map((i) => i.group))].map(
+                            (group) => (
+                              <optgroup key={group} label={group}>
+                                {industries
+                                  .filter((i) => i.group === group)
+                                  .map((i) => (
+                                    <option key={i.id} value={i.id}>
+                                      {i.name}
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            ),
+                          )}
+                        </select>
+                      </label>
+                    )}
                     <label className="field">
                       People
                       <input
@@ -690,7 +747,10 @@ export function WorldWizard() {
                     type="button"
                     className="primary"
                     onClick={() =>
-                      save(answers(step, start, systemsText), step + 1)
+                      save(
+                        answers(step, start, systemsText, industry),
+                        step + 1,
+                      )
                     }
                   >
                     {step === 5 ? "Looks right" : "Next"}
@@ -714,6 +774,143 @@ export function WorldWizard() {
   );
 }
 
+/** Every industry, under its group, with what the chosen one brings beside the list. */
+function IndustryPicker(props: {
+  industries: Industry[];
+  chosen: string;
+  onChoose: (id: string) => void;
+  find: string;
+  onFind: (text: string) => void;
+}) {
+  const needle = props.find.trim().toLowerCase();
+  const listed = props.industries.filter(
+    (i) =>
+      !needle ||
+      [i.name, i.group, i.id, ...i.aliases].some((t) =>
+        t.toLowerCase().includes(needle),
+      ),
+  );
+  const chosen = props.industries.find((i) => i.id === props.chosen);
+  const row = (id: string, name: string, about: string, count: string) => (
+    <li key={id}>
+      <label>
+        <input
+          type="radio"
+          name="industry"
+          checked={props.chosen === id}
+          onChange={() => props.onChoose(id)}
+        />
+        <span className="what">
+          <b>{name}</b>
+          <span className="note">{about}</span>
+        </span>
+        <span className="label">{count}</span>
+      </label>
+    </li>
+  );
+  return (
+    <div className="industry">
+      <section className="pick" aria-labelledby="industry-title">
+        <div className="pick-head">
+          <h3 id="industry-title">Which industry?</h3>
+          <label className="field">
+            Find
+            <input
+              type="search"
+              value={props.find}
+              placeholder="telecom, hospital, bank"
+              onChange={(e) => props.onFind(e.target.value)}
+            />
+          </label>
+        </div>
+        <ul className="pick-list" tabIndex={0} aria-label="Industries">
+          {!needle &&
+            row(
+              GENERAL,
+              "No particular industry",
+              "A general company, with code hosting and team chat only.",
+              "All 2 run now",
+            )}
+          {[...new Set(listed.map((i) => i.group))].map((group) => [
+            <li key={`g-${group}`} className="group">
+              {group}
+            </li>,
+            ...listed
+              .filter((i) => i.group === group)
+              .map((i) => row(i.id, i.name, i.description, runsNow(i.systems))),
+          ])}
+        </ul>
+        <p className="note" role="status">
+          {listed.length} of {props.industries.length} industries shown. Chosen:{" "}
+          {chosen?.name ?? "No particular industry"}.
+        </p>
+      </section>
+      <aside className="panel brings" aria-labelledby="brings-title">
+        <h3 id="brings-title">
+          What {chosen?.name ?? "no particular industry"} brings
+        </h3>
+        {chosen && chosen.systems.length > 0 ? (
+          <>
+            <p className="note">
+              The systems a company like this usually runs. You can add or
+              remove any of them later.
+            </p>
+            <h4>Run now</h4>
+            <ul>
+              {chosen.systems
+                .filter((x) => x.runs)
+                .map((x) => (
+                  <li key={x.name}>
+                    {x.name}: {x.how}
+                  </li>
+                ))}
+            </ul>
+            {chosen.systems.some((x) => !x.runs) && (
+              <>
+                <h4>Named, and left out until you describe them</h4>
+                <ul>
+                  {chosen.systems
+                    .filter((x) => !x.runs)
+                    .map((x) => (
+                      <li key={x.name}>{x.name}</li>
+                    ))}
+                </ul>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <h4>Run now</h4>
+            <ul>
+              <li>Code hosting: Gitea</li>
+              <li>Team chat: Mattermost</li>
+            </ul>
+          </>
+        )}
+        <div className="own">
+          <h4>Bring your own interface</h4>
+          <p>
+            If you have a description of a system your company runs, the world
+            can simulate it from that description. Your agent then makes the
+            same requests and gets answers in the same shapes as your
+            company&apos;s interface declares.
+          </p>
+          <p className="note">
+            It reads an OpenAPI 3 file, your agent&apos;s tool configuration or
+            Terraform state. Choose &quot;Import a description&quot; above to
+            start from one, or add one after this world is created, under
+            Worlds, Import a description.
+          </p>
+        </div>
+        <p className="note">
+          The industry also sets team and job names, the words its records use,
+          and the built-in use cases offered under Scenarios.
+        </p>
+      </aside>
+    </div>
+  );
+}
+
 const value = (id: string) =>
   (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)
     ?.value ?? "";
@@ -725,11 +922,12 @@ function answers(
   step: number,
   start: Start,
   systemsText: string,
+  industry: string,
 ): Record<string, unknown> {
   if (step === 1) {
     if (start === "import") return { imported: true };
-    return start === "template"
-      ? { template: value("template") || "software-team" }
+    return start === "industry"
+      ? { start_industry: industry === GENERAL ? "" : industry }
       : {
           systems: systemsText
             .split(/[\n,]/)
@@ -747,7 +945,7 @@ function answers(
       seed: Number(value("seed")) || undefined,
       company_name: value("company-name"),
       domain: value("company-domain"),
-      industry: value("company-industry"),
+      industry: value("company-industry") || undefined,
       people: Number(value("people")),
       history: Number(value("history")),
       tidiness: tidy,

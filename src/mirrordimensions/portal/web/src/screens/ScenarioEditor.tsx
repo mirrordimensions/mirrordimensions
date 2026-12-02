@@ -26,8 +26,7 @@ import type {
 } from "../types";
 import { ErrorBox, Loading, PageHead } from "../ui";
 
-type Start = "copy" | "variant" | "nothing";
-const ID = /^[a-z][a-z0-9-]{1,62}$/;
+type Start = "copy" | "variant" | "scratch";
 const USES = {
   overlay: "overlay",
   delivery: "delivery",
@@ -679,16 +678,23 @@ function StartPage({
   onStart: (checked: ScenarioChecked) => void;
 }) {
   const [params] = useSearchParams();
-  const [id, setId] = useState("");
+  const [name, setName] = useState("");
+  // Until the person types a name, one is offered from the scenario they choose.
+  const [named, setNamed] = useState(false);
   const [how, setHow] = useState<Start>("copy");
   const [from, setFrom] = useState(params.get("from") ?? "");
+  function offer(next: Start, source: string) {
+    if (named) return;
+    const title = choices.scenarios.find((s) => s.id === source)?.title;
+    if (next === "scratch" || !title) setName("");
+    else setName(next === "copy" ? `${title} (copy)` : `${title} (MCP only)`);
+  }
   const [find, setFind] = useState("");
   const [tools, setTools] = useState<string[]>([]);
   const [error, setError] = useState<PortalError>();
   const [busy, setBusy] = useState(false);
-  const taken = choices.scenarios.some((s) => s.id === id);
   const ready =
-    ID.test(id) && !taken && (how === "nothing" || from !== "") && !busy;
+    name.trim().length > 1 && (how === "scratch" || from !== "") && !busy;
   const needle = find.trim().toLowerCase();
   const listed = choices.scenarios.filter(
     (s) =>
@@ -703,7 +709,7 @@ function StartPage({
     try {
       onStart(
         await send<ScenarioChecked>("POST", "/scenarios/start", {
-          id,
+          name: name.trim(),
           source: how === "copy" ? from : null,
           variant_of: how === "variant" ? from : null,
           tools: how === "variant" ? tools : [],
@@ -725,23 +731,23 @@ function StartPage({
     >
       <ErrorBox error={error} />
       <fieldset className="options plain starts">
-        <legend>Start from</legend>
+        <legend>How do you want to start?</legend>
         {(
           [
             [
               "copy",
-              "One that exists",
-              "A copy, written in this world's own names. Change the wording, the file or the check and it is yours.",
+              "Copy an existing scenario",
+              "Pick a scenario that already works and get your own copy to change: the wording, the files, the checks.",
+            ],
+            [
+              "scratch",
+              "Start from scratch",
+              "Build it yourself in six steps: who the agent works as, what is already true, how the work arrives, what shows it was done, what must not happen, and how long it may take.",
             ],
             [
               "variant",
-              "The same work, another way in",
-              "The same scenario and checks, through MCP tools only. For comparing one agent across interfaces.",
-            ],
-            [
-              "nothing",
-              "Nothing",
-              "Six questions: who, what is already true, how the work arrives, what shows it was done, what must not happen, how long.",
+              "Make an MCP-only version",
+              "The same task and checks as an existing scenario, with the agent working through MCP tools only. Use it to compare one agent across interfaces.",
             ],
           ] as const
         ).map(([value, title, meta], index) => (
@@ -752,7 +758,10 @@ function StartPage({
                 type="radio"
                 name="start"
                 checked={how === value}
-                onChange={() => setHow(value)}
+                onChange={() => {
+                  setHow(value);
+                  offer(value, from);
+                }}
               />
             </span>
             <b>{title}</b>
@@ -760,10 +769,14 @@ function StartPage({
           </label>
         ))}
       </fieldset>
-      {how !== "nothing" && (
+      {how !== "scratch" && (
         <section aria-labelledby="pick-title" className="pick">
           <div className="pick-head">
-            <h2 id="pick-title">Which one?</h2>
+            <h2 id="pick-title">
+              {how === "copy"
+                ? "Which scenario do you want to copy?"
+                : "Which scenario do you want a version of?"}
+            </h2>
             <label className="field">
               Find
               <input
@@ -781,7 +794,10 @@ function StartPage({
                     type="radio"
                     name="pick"
                     checked={from === s.id}
-                    onChange={() => setFrom(s.id)}
+                    onChange={() => {
+                      setFrom(s.id);
+                      offer(how, s.id);
+                    }}
                   />
                   <span className="what">
                     <b>{s.title}</b>
@@ -797,7 +813,9 @@ function StartPage({
           </ul>
           <p className="note" role="status">
             {listed.length} of {choices.scenarios.length} shown.
-            {from ? ` Chosen: ${from}.` : ""}
+            {from
+              ? ` Chosen: ${choices.scenarios.find((s) => s.id === from)?.title ?? from}.`
+              : ""}
           </p>
         </section>
       )}
@@ -829,26 +847,24 @@ function StartPage({
       )}
       <div className="name-row">
         <label className="field">
-          Its id
+          Name
           <input
             type="text"
-            className="mono"
-            value={id}
-            placeholder="rotate-payments-key"
-            onChange={(e) => setId(e.target.value.trim())}
+            value={name}
+            placeholder="Rotate the payments key"
+            onChange={(e) => {
+              setName(e.target.value);
+              setNamed(e.target.value !== "");
+            }}
           />
           <span className="note">
-            {taken
-              ? "A scenario already has this id."
-              : ID.test(id)
-                ? `Saved as scenarios/${id}.yaml.`
-                : "Lower-case letters, digits and hyphens. It names the file and the run."}
+            What you will see it listed as. You can change it later.
           </span>
         </label>
         <div className="toolbar">
           <Link to="/scenarios">Cancel</Link>
           <button type="submit" className="primary" disabled={!ready}>
-            {busy ? "Starting…" : "Start"}
+            {busy ? "Starting…" : "Continue"}
           </button>
         </div>
       </div>
