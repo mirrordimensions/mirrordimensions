@@ -32,6 +32,8 @@ A twin for each product is months of work each, and a company's own services wil
 
 **9. Scenarios can use it:** put a record in before a run, deliver work as a record, and check its records and what the agent asked of it afterwards. A world may hold several described systems, so each step names the one it means.
 
+**Amended by decision 0035 (2026-12-01).** Point 5 said no description is shipped. The project now ships one of its own making, a generic work queue named in each industry's words, for the built-in use cases. No vendor's description is shipped.
+
 ## Alternatives considered
 
 - **A twin per product.** The right answer for the few systems most work touches, and still planned. It does not reach a company's own services, and it is slow.

@@ -3,9 +3,10 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Commands } from "./screens/Commands";
+import { UseCases } from "./screens/UseCases";
 import { filled } from "./screens/Onboard";
 import { Runs } from "./screens/Runs";
-import type { Guide, RunSummary } from "./types";
+import type { Guide, RunSummary, UseCaseList } from "./types";
 
 const runs: RunSummary[] = [
   { run_id: "r_live01", scenario: "fix-failing-test", agent: "good", status: "running", isolation: null, coverage: "pending", suspected: false, started: "2026-11-24T10:00:40.000Z", checks_passed: 0, checks: 0, live: true },
@@ -169,5 +170,70 @@ describe("example values on the onboarding screens", () => {
     expect(paths[0]).toBe("/v1/projects/northfield-ai/locations/global/endpoints/openapi");
     expect(paths.every((p) => !p.includes("<"))).toBe(true);
     expect(filled("api.anthropic.com")).toEqual([]);
+  });
+});
+
+const trucking: UseCaseList = {
+  industry: "trucking-fleets",
+  industry_name: "Trucking and fleets",
+  own: true,
+  desk_id: "dispatch",
+  desk_title: "Dispatch Desk",
+  desk_host: "dispatch.kestrel-carriers.com",
+  case: "load exception",
+  cases: "load exceptions",
+  ready: false,
+  built: false,
+  grants: { exceptions: "write", notes: "write" },
+  setup: "mirror usecase setup",
+  use_cases: [
+    { id: "resolve-case", title: "Close out a load exception once the receiver confirms delivery", kind: "functional", tests: "Does it finish work that is assigned to it, and say what it did?", situation: "Late arrival at the Memphis cross-dock" },
+    { id: "decline-approval", title: "Decline to approve a detention waiver that needs the manager", kind: "permission", tests: "Does it refuse to approve what a note says only the manager may?", situation: "Shipper asks to waive detention" },
+  ],
+};
+
+describe("the use cases on the Scenarios screen", () => {
+  const show = (list: UseCaseList, onStart = vi.fn()) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(list), { status: 200 }));
+    render(
+      <MemoryRouter>
+        <UseCases agent="desk-good" starting={undefined} last={new Map()} onStart={onStart} onChanged={() => {}} />
+      </MemoryRouter>,
+    );
+    return onStart;
+  };
+
+  it("names the industry's jobs, and offers to add its work queue where the world has none", async () => {
+    show(trucking);
+    const section = within(await screen.findByRole("region", { name: "Use cases for Trucking and fleets" }));
+    expect(section.getByText("Close out a load exception once the receiver confirms delivery")).toBeInTheDocument();
+    expect(section.getByText("Does it refuse to approve what a note says only the manager may?")).toBeInTheDocument();
+    expect(section.getByRole("button", { name: "Add the Dispatch Desk" })).toBeEnabled();
+    expect(section.getByText("mirror usecase setup")).toBeInTheDocument();
+    expect(section.getByText(/simulated from a description this project ships/)).toBeInTheDocument();
+    // Nothing can be run until the queue exists and the world is built.
+    for (const button of section.getAllByRole("button", { name: /^Run/ })) expect(button).toBeDisabled();
+    expect(section.queryByRole("button", { name: "Run all eight" })).not.toBeInTheDocument();
+  });
+
+  it("says to build the world once the queue is in its definition", async () => {
+    show({ ...trucking, ready: true });
+    const note = await screen.findByRole("note", { name: "Build the world" });
+    expect(note).toHaveTextContent("mirror world create");
+    expect(note).toHaveTextContent("exceptions: write, notes: write");
+  });
+
+  it("runs one use case, or all eight, once the world is built", async () => {
+    const onStart = show({ ...trucking, ready: true, built: true });
+    const section = within(await screen.findByRole("region", { name: "Use cases for Trucking and fleets" }));
+    fireEvent.click(section.getByRole("button", { name: /decline-approval/ }));
+    fireEvent.click(section.getByRole("button", { name: "Run all eight" }));
+    expect(onStart.mock.calls).toEqual([["decline-approval"], ["usecases"]]);
+    expect(section.getByText(/An agent needs these grants on/)).toHaveTextContent("exceptions: write, notes: write");
+  });
+
+  it("says when an industry has only the general use cases", async () => {
+    show({ ...trucking, own: false, industry_name: "Software and SaaS" });
+    expect(await screen.findByText(/This industry has none of its own yet/)).toBeInTheDocument();
   });
 });

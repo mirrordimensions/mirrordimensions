@@ -47,6 +47,17 @@ class Agent(StrictModel):
         default=None,
         description="Folder with a Dockerfile, relative to the agent file; built into `image`",
     )
+    program: str | None = Field(
+        default=None,
+        description="The agent program it is, from the catalogue (mirror agent programs)",
+    )
+    via: Literal["public", "local"] | None = Field(
+        default=None,
+        description=(
+            "Remote agents: public (a vendor platform, through your reverse proxy) or local "
+            "(an app on this computer, through mirror world connect)"
+        ),
+    )
     production_arch: Literal["amd64", "arm64"] | None = None
     model: Id | None = Field(
         default=None, description="The model route in mirror.yaml it calls; omitted when none"

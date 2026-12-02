@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Facts from docs.openclaw.ai: installation, the CLI index and telemetry. The flags of its
+# one-prompt command were not found there, so the sealed recipe is unchecked.
+title: OpenClaw
+maker: OpenClaw
+order: 8
+detect: [openclaw, --version]
+sealed:
+  status: unchecked
+  runs: once
+  base: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  install: npm install -g --prefix /opt/tools "openclaw@2026.11.13"
+  providers: [anthropic, openai]
+  model: {anthropic: claude-sonnet-5-5, openai: gpt-5}
+  note: It is built to stay running and watch channels; here it is started for one piece of work. Its own Docker sandbox for tools is not available inside a world.
+  env:
+    OPENCLAW_NO_AUTO_UPDATE: "1"
+    DO_NOT_TRACK: "1"
+  run: |
+    openclaw onboard --non-interactive --accept-risk --mode local --no-install-daemon
+    exec openclaw agent --message "$(cat "$ASSIST_BRIEF")"
+desktop:
+  title: OpenClaw
+  status: unchecked
+  how: command
+  open: "From a terminal: openclaw mcp set."

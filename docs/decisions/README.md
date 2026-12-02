@@ -43,7 +43,9 @@ Each file records one architecture or design decision: the context, what was dec
 | [0031](0031-world-seed.md) | A world's seed is a wide random number, never taken from the computer | Accepted (owner) |
 | [0032](0032-company-network.md) | On a company network, the gateway trusts the company's root and leaves through its proxy | Accepted (owner) |
 | [0033](0033-prepared-engine.md) | A person can carry a prepared engine between their own computers | Accepted (owner) |
-| [0034](0034-described-systems.md) | A system can be built from a description the admin gives | Accepted (owner) |
+| [0034](0034-described-systems.md) | A system can be built from a description the admin gives | Accepted (owner), amended by 0035 |
+| [0035](0035-industry-use-cases.md) | Built-in use cases for every industry, on a work queue the project ships | Accepted (owner) |
+| [0036](0036-agent-programs.md) | Agent programs: any command-line agent or desktop app, chosen by name | Accepted (owner), amends 0024 |
 | [0019](0019-engine-updates.md) | The engine installs updates only when asked (`mirror engine update`); doctor notes when they are over 14 days old | Accepted (owner) |
 
 Template:

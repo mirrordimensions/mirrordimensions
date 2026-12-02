@@ -49,6 +49,14 @@ def check_hostname(hostname: str) -> None:
         )
 
 
+def default_hostname(manifest: Any, app_id: str) -> str:
+    """A name under the company's own domain, for an app on this computer: it is never
+    resolved, only sent as the request's host, so it needs no certificate or DNS record."""
+    inside = next((a.hostname for a in manifest.apps if a.id == app_id), "")
+    domain = inside.split(".", 1)[1] if "." in inside else "corp.internal"
+    return f"{app_id}-gw.{domain}"
+
+
 def proxy_settings(hostname: str, port: int) -> tuple[str, str]:
     """Caddy and nginx settings for the owner's reverse proxy, which holds the certificate."""
     caddy = (
@@ -93,9 +101,9 @@ def expose(
     from mirrordimensions.service.systems import edit_manifest
 
     say = on_step or _quiet
-    hostname = hostname.strip().lower().rstrip(".")
-    check_hostname(hostname)
     manifest = agents_svc._manifest(project)  # pyright: ignore[reportPrivateUsage]
+    hostname = (hostname or default_hostname(manifest, app_id)).strip().lower().rstrip(".")
+    check_hostname(hostname)
     app = next((a for a in manifest.apps if a.id == app_id), None)
     if app is None or app.kind != "mcp-server" or app.serves is None:
         raise MirrorError(
@@ -140,7 +148,7 @@ def expose(
         env_svc.apply_changes(project, on_step=say)
     person, identities = agents_svc.issue(project, agent)
     identity = identities.get(app_id)
-    if identity is None or not identity.password:
+    if identity is None or not (identity.password or (agent.via == "local" and identity.token)):
         raise MirrorError(
             f"No sign-in was issued for {agent_name} on {app_id}.",
             "The sandbox may not be up with the ingress.",

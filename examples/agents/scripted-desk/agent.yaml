@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# A reference agent for the built-in use cases (docs/use-cases.md): it works the industry's
+# queue and answers colleagues in chat by fixed rules, with no model. Set the three names
+# below to your world's queue; `mirror usecase list` shows them. For a trucking company the
+# queue is `dispatch` and its work is under `exceptions`.
+name: scripted-desk
+mode: hosted
+image: queue-assistant:1.6
+build: .
+acts_as:
+  role: support
+wake:
+  type: command
+  command: ["python", "/opt/desk/agent.py"]
+env:
+  DESK_URL: "${support.url}"
+  DESK_TOKEN: "${support.token}"
+  DESK_PATH: tickets
+  MATTERMOST_URL: "${chat.url}"
+  MATTERMOST_TOKEN: "${chat.token}"
+grants:
+  support:
+    collections: {tickets: write, notes: write}
+  chat:
+    channels: [support]

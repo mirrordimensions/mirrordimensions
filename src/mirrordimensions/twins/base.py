@@ -242,6 +242,13 @@ def description_shapes(doc: Any, unwanted: Any = None) -> Any:
     return shapes_only(doc, unwanted)
 
 
+def singular_of(name: str) -> str:
+    """A collection's name for one of its records, as a described system reads it."""
+    from mirrordimensions.twins.described.spec import singular
+
+    return singular(name)
+
+
 def fill_described(compiled: dict[str, Any], world: World | None, seed: int, app_id: str) -> None:
     """Give a described system its starting records, made from the world."""
     from mirrordimensions.twins.described.load import with_records

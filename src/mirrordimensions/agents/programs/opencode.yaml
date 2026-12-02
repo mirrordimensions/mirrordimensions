@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Facts from opencode.ai/docs: the CLI, configuration, providers and permissions.
+title: OpenCode
+maker: Anomaly
+order: 4
+detect: [opencode, --version]
+sealed:
+  status: documented
+  runs: once
+  base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+  install: npm install -g --prefix /opt/tools "@opencode/cli@2.4.3"
+  providers: [anthropic, openai]
+  model: {anthropic: claude-sonnet-5-5, openai: gpt-5}
+  run: |
+    mkdir -p "$HOME/.config/opencode"
+    if [ "$ASSIST_PROVIDER" = anthropic ]; then
+      settings='"apiKey":"{env:ANTHROPIC_API_KEY}","baseURL":"'"${ANTHROPIC_BASE_URL:-https://api.anthropic.com}/v1"'"'
+    else
+      settings='"apiKey":"{env:OPENAI_API_KEY}","baseURL":"'"${OPENAI_BASE_URL:-https://api.openai.com/v1}"'"'
+    fi
+    cat > "$HOME/.config/opencode/opencode.json" <<EOF
+    {"model":"$ASSIST_PROVIDER/$ASSIST_MODEL","update":"disable","providers":{"$ASSIST_PROVIDER":{"settings":{$settings}}}}
+    EOF
+    exec opencode run "$(cat "$ASSIST_BRIEF")"
+desktop:
+  title: OpenCode
+  status: unchecked
+  how: command
+  open: Add a local MCP server in its configuration.

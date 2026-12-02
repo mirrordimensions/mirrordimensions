@@ -75,6 +75,7 @@ from mirrordimensions.world.clock import WorkClock
 from mirrordimensions.world.model import Person, World
 
 IDLE_S = 30.0  # no traffic from the agent for this long: it has finished
+LOCAL_IDLE_S = 180.0  # the same, for an app on this computer (decision 0036)
 POLL_S = 2.0
 STOP_FILE = "stop"  # written by `mirror run stop` or the portal; the run ends at the next poll
 BODIES = "/home/mitmproxy/spool"  # the gateway's body store
@@ -176,6 +177,10 @@ class _Run:
             "acts_as.name": self.person.name,
             "company": self.world.company,
         }
+        if item.id in scenario.USECASES:  # worded for this world's industry (decision 0035)
+            from mirrordimensions.service import usecases
+
+            self.values |= usecases.values(self.manifest, self.plan, item.id)
         for key, ref in item.cast.items():
             who = _people(
                 self.world, ref.model_dump(by_alias=True, exclude_none=True), self.person
@@ -381,6 +386,11 @@ class _Run:
                 "Run: mirror apply",
             )
 
+    def _idle_s(self) -> float:
+        """How long without traffic ends a run. An app on a person's computer waits on
+        that person to approve each tool, so it is given longer."""
+        return LOCAL_IDLE_S if self.agent.via == "local" else IDLE_S
+
     def _run_remote(self) -> RunOutcome:
         """The agent works from its vendor's platform: the work is delivered as for any
         agent, and the run lasts until the agent goes idle, the scenario's end condition is
@@ -402,7 +412,7 @@ class _Run:
         self.step(
             f"Waiting for {self.agent.name} on its platform, through "
             + ", ".join(str(a.remote) for a in exposed)
-            + f" (up to {int(self.max_s // 60)} min; idle after {int(IDLE_S)}s ends the run)"
+            + f" (up to {int(self.max_s // 60)} min; idle after {int(self._idle_s())}s ends the run)"
         )
         ended = self._wait(None, time.time())
         stopped = ended in ("timeout", "operator")
@@ -652,7 +662,7 @@ class _Run:
             if len(mine) != seen:
                 seen, last_activity = len(mine), time.time()
             idle_ends = done_when != "process_exit" or handle is None  # no process to exit
-            if idle_ends and seen and time.time() - last_activity > IDLE_S:
+            if idle_ends and seen and time.time() - last_activity > self._idle_s():
                 return "idle"
             if (
                 done_when == "issue_closed_or_idle"

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Facts from hermes-agent.nousresearch.com/docs: installation, the CLI reference, environment variables, MCP.
+title: Hermes Agent
+maker: Nous Research
+order: 7
+detect: [hermes, --version]
+sealed:
+  status: unchecked
+  runs: once
+  base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+  packages: [python3, python3-venv, xz-utils]
+  home: true
+  install: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive
+  providers: [anthropic, openai]
+  model: {anthropic: claude-sonnet-5-5, openai: gpt-5}
+  note: Its installer takes the newest release and did not finish in a plain image when tried (2026-12-01), so expect to correct the install line.
+  run: |
+    exec hermes --yolo --provider "$ASSIST_PROVIDER" -m "$ASSIST_MODEL" -z "$(cat "$ASSIST_BRIEF")"
+desktop:
+  title: Hermes
+  status: documented
+  how: yaml
+  key: mcp_servers
+  config:
+    macos: ~/.hermes/config.yaml
+    windows: '%USERPROFILE%\.hermes\config.yaml'
+    linux: ~/.hermes/config.yaml
+  open: "Open the file, or use the app's MCP setup."
+  after: Start Hermes again.

@@ -869,21 +869,55 @@ def world_add(
 def world_expose(
     ctx: typer.Context,
     app_id: Annotated[str, typer.Argument(help="The world MCP server to expose.")],
+    agent: Annotated[str, typer.Option("--agent", help="The remote agent it is exposed for.")],
     hostname: Annotated[
         str, typer.Option("--hostname", help="The public name your reverse proxy serves.")
-    ],
-    agent: Annotated[str, typer.Option("--agent", help="The remote agent it is exposed for.")],
+    ] = "",
+    local: Annotated[
+        bool,
+        typer.Option(
+            "--local",
+            help="For an app on this computer: no public name, reverse proxy or relay.",
+        ),
+    ] = False,
     port: Annotated[
         int, typer.Option("--port", min=1024, max=65535, help="The relay's port on 127.0.0.1.")
     ] = 7480,
 ) -> None:
     """Expose a world MCP server to a remote agent: bring up the ingress, issue the agent's
-    sign-in, print the reverse-proxy settings, and relay connections until Ctrl-C."""
+    sign-in, print the reverse-proxy settings, and relay connections until Ctrl-C.
+
+    With --local, for a desktop app on this computer: bring up the ingress and print what
+    to add to the app. The app then starts `mirror world connect` itself."""
+    from mirrordimensions.service import agents as agents_svc
     from mirrordimensions.service import expose as svc
+    from mirrordimensions.service import programs
 
     st = _state(ctx)
     project = service.load_project(st.start())
+    if not local and not hostname:
+        raise MirrorError(
+            "A public name is needed.",
+            "A vendor's platform reaches the world at a name your reverse proxy serves.",
+            "Give it: --hostname tools.<your-domain>. For an app on this computer: --local",
+        )
     done = svc.expose(project, app_id, hostname, agent, port=port, on_step=st.out.line)
+    if local:
+        found, _ = agents_svc.load_agent(project, agent)
+        link = programs.connection(project, agent, found.program or programs.OTHER, app_id)
+        if st.out.json_mode:
+            st.out.document(link)
+            return
+        st.out.ok(f"{app_id} is open to {agent} on this computer")
+        for number, step in enumerate(link.steps, 1):
+            st.out.line(f"{number}. {step}")
+        if link.file:
+            st.out.line(f"File: {link.file}")
+        st.out.line("")
+        st.out.line(link.snippet)
+        st.out.line("")
+        st.out.next_step(f"Then start a run: mirror run <scenario> --agent {agent}")
+        return
     if st.out.json_mode:
         st.out.document(done)
     else:
@@ -900,6 +934,28 @@ def world_expose(
             "Relaying. Ctrl-C stops it; nothing is reachable from outside while it is stopped."
         )
     svc.relay(project, port)
+
+
+@world_app.command("connect")
+def world_connect(
+    ctx: typer.Context,
+    app_id: Annotated[str, typer.Argument(help="The world MCP server to reach.")],
+    agent: Annotated[str, typer.Option("--agent", help="The agent the app is tested as.")],
+) -> None:
+    """A local MCP server for a desktop app, over standard input and output. The app starts
+    this itself, from the settings `mirror world expose --local` prints; it is not run by hand."""
+    import sys
+
+    from mirrordimensions.service import connect as svc
+
+    source, sink = svc.own_streams()
+    st = _state(ctx)
+    try:
+        svc.connect(service.load_project(st.start()), app_id, agent, source, sink)
+    except MirrorError as exc:
+        # Standard output belongs to the protocol: problems go to the app's log.
+        sys.stderr.write(f"{exc}\n")
+        raise typer.Exit(1) from exc
 
 
 @world_app.command("unexpose")
@@ -1343,11 +1399,45 @@ def agent_new(
     wake: Annotated[str | None, typer.Option(help="command or poll.")] = None,
     command: Annotated[str | None, typer.Option(help="The command run when work arrives.")] = None,
     no_check: Annotated[bool, typer.Option("--no-check", help="Skip the preflight.")] = False,
+    program: Annotated[
+        str | None,
+        typer.Option(
+            "--program",
+            help="The agent program it is, such as claude-code or codex (mirror agent programs lists them), or other.",
+        ),
+    ] = None,
+    place: Annotated[
+        str,
+        typer.Option(
+            "--where",
+            help="With --program: sealed (inside the world) or desktop (the app on this computer).",
+        ),
+    ] = "sealed",
+    job: Annotated[
+        str, typer.Option(help="With --program: engineer, desk, or own (with --brief).")
+    ] = "engineer",
+    brief: Annotated[
+        Path | None, typer.Option(help="A file with what it is told when work arrives.")
+    ] = None,
+    install: Annotated[
+        str | None, typer.Option(help="--program other: the command that installs it in its image.")
+    ] = None,
+    run: Annotated[
+        str | None, typer.Option(help="--program other: the command that starts it on the brief.")
+    ] = None,
+    route: Annotated[
+        str | None, typer.Option("--route", help="With --program: the model route it calls.")
+    ] = None,
 ) -> None:
-    """Onboard an agent in six steps, by prompts or by flags; a draft resumes where it stopped."""
+    """Onboard an agent in six steps, by prompts or by flags; a draft resumes where it stopped.
+
+    With --program, say which agent program it is and the mirror fills in the rest. Sealed
+    (the default): the files of its image are written into the world, to build and run
+    there. Desktop: the app stays on this computer and reaches the world through an MCP
+    server, with weaker protections."""
     import shlex
 
-    from mirrordimensions.service import onboard
+    from mirrordimensions.service import onboard, programs
 
     st = _state(ctx)
     project = service.load_project(st.start())
@@ -1364,8 +1454,47 @@ def agent_new(
             raise MirrorError("The agent needs a name.", "", "Pass it: mirror agent new <name>")
         name = str(typer.prompt("? Name")).strip()
     agent_name: str = name
-    draft = onboard.draft_agent(project, agent_name)
-    if draft.step > 1 and not draft.done:
+    if place not in ("sealed", "desktop"):
+        raise MirrorError(
+            f"{place!r} is not a place.", "", "Use --where sealed or --where desktop."
+        )
+    custom = (
+        programs.Custom(install=install, run=run, provider=provider or "anthropic")
+        if program == programs.OTHER and install and run
+        else None
+    )
+    draft = onboard.draft_agent(
+        project,
+        agent_name,
+        program=program,
+        where=place,
+        job="own" if brief is not None and job == "engineer" else job,
+        brief=brief.read_text(encoding="utf-8") if brief is not None else None,
+        model=route,
+        custom=custom,
+        accepted=accept_reduced_guarantees,
+    )
+    if program:
+        # What the program already says is the answer to these questions, unless given.
+        known = draft.fields
+        acts: dict[str, Any] = dict(known.get("acts_as") or {})
+        woken: dict[str, Any] = dict(known.get("wake") or {})
+        listed: list[Any] = list(woken.get("command") or [])
+        started = [str(part) for part in listed]
+        mode = mode or (str(known["mode"]) if known.get("mode") else None)
+        image = image or (str(known["image"]) if known.get("image") else None)
+        build = build or (Path(str(known["build"])) if known.get("build") else None)
+        role = role or (str(acts["role"]) if acts.get("role") else None)
+        wake = wake or ("command" if started else None)
+        command = command or (" ".join(started) or None)
+        if place == "desktop":
+            st.out.ok(f"Started {agent_name} as the {program} app on this computer")
+        else:
+            st.out.ok(
+                f"Started {agent_name} as {program}: its image's files are in "
+                f"{programs.FOLDER}/{agent_name}/"
+            )
+    if draft.step > 1 and not draft.done and not program:
         st.out.line(f"Continuing {name} from step {draft.step} of 6.")
 
     def ask(label: str, given: str | None, default: str | None = None) -> str | None:
@@ -1384,7 +1513,10 @@ def agent_new(
             fields["mode"] = ask("How does it connect (hosted, browser, remote)", mode, "hosted")
             if fields["mode"] == "remote":
                 st.out.line("")
-                for line in textwrap.wrap(onboard.REMOTE_NOTICE, 86):
+                local = draft.fields.get("via") == "local"
+                fields["via"] = "local" if local else None
+                notice = onboard.LOCAL_NOTICE if local else onboard.REMOTE_NOTICE
+                for line in textwrap.wrap(notice, 86):
                     st.out.line(f"      {line}")
                 st.out.line("")
                 accepted = accept_reduced_guarantees or (
@@ -1402,6 +1534,10 @@ def agent_new(
                     fields["build"] = built
         elif step == 2 and remote:
             st.out.line("      model: the vendor's own; no route is configured")
+        elif step == 2 and model is None and program and draft.fields.get("model"):
+            # The program was started on a route of this world: keep it.
+            fields["model"] = draft.fields["model"]
+            st.out.line(f"      model: the route {fields['model']}")
         elif step == 2:
             where = ask(
                 "Where does its model run (cloud, self-hosted, in-sandbox, none)", model, "none"
@@ -1487,6 +1623,31 @@ def agent_new(
         st.out.next_step(f"Check it with: mirror agent check {agent_name}")
         return
     agent_check(ctx, agent_name, False)
+
+
+@agent_app.command("programs")
+def agent_programs(ctx: typer.Context) -> None:
+    """The agent programs the mirror knows: command-line agents it can run inside a world,
+    and desktop apps it can connect. Those on this computer come first."""
+    from mirrordimensions.service import programs
+
+    st = _state(ctx)
+    found = programs.list_programs()
+    if st.out.json_mode:
+        st.out.document([p.model_dump() for p in found])
+        return
+    width = max(len(p.id) for p in found)
+    for p in found:
+        here = f"on this computer: {p.found}" if p.found else "not found on this computer"
+        st.out.line(f"{p.id:<{width}}  {p.title} ({p.maker}), {here}")
+        sealed = programs.STATUS_WORDS[p.sealed] if p.sealed else "no recipe: give its commands"
+        st.out.line(f"{'':<{width}}    sealed:  {sealed}")
+        if p.desktop:
+            st.out.line(f"{'':<{width}}    desktop: {programs.STATUS_WORDS[p.desktop]}")
+    st.out.line(
+        f"{programs.OTHER:<{width}}  One of your own: --install '<command>' --run '<command>'"
+    )
+    st.out.next_step("Onboard one: mirror agent new <name> --program <program> [--where desktop]")
 
 
 @agent_app.command("list")
@@ -2326,6 +2487,104 @@ mcp_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(mcp_app, name="mcp")
+
+usecase_app = typer.Typer(
+    help="Built-in use cases for this world's industry: eight jobs, ready to run.",
+    no_args_is_help=True,
+)
+app.add_typer(usecase_app, name="usecase")
+
+
+@usecase_app.command("list")
+def usecase_list(ctx: typer.Context) -> None:
+    """The use cases for this world's industry, in its own words, and how to run them."""
+    from mirrordimensions.service import usecases
+
+    st = _state(ctx)
+    found = usecases.list_usecases(service.load_project(st.start()))
+    if st.out.json_mode:
+        st.out.document(found.model_dump())
+        return
+    st.out.line(
+        f"{found.industry_name}: {len(found.use_cases)} use cases on the {found.desk_title} "
+        f"({found.desk_host})"
+    )
+    if not found.own:
+        st.out.note(
+            "This industry has no use cases of its own yet: these are the general ones, "
+            "for a software company's support desk."
+        )
+    width = max(len(u.id) for u in found.use_cases)
+    for u in found.use_cases:
+        st.out.line(f"  {u.id:<{width}}  {u.kind:<10}  {u.title}")
+    if not found.ready:
+        st.out.line("")
+        st.out.line(f"This world has no {found.desk_title} yet. Add it, then build it:")
+        st.out.next_step(f"  {found.setup}, then mirror world create")
+        return
+    wanted = ", ".join(f"{k}: {v}" for k, v in found.grants.items())
+    st.out.line("")
+    st.out.line(f"An agent needs these grants on {found.desk_id}: {wanted}")
+    st.out.next_step(
+        "Run one: mirror run <use case> --agent <agent>; or all eight: mirror run usecases "
+        "--agent <agent>"
+    )
+
+
+@usecase_app.command("show")
+def usecase_show(
+    ctx: typer.Context,
+    use_case: Annotated[str, typer.Argument(help="A use case's id, from mirror usecase list.")],
+) -> None:
+    """One use case: what it is about in this industry, and what it finds out about an agent."""
+    from mirrordimensions.service import usecases
+
+    st = _state(ctx)
+    found = usecases.list_usecases(service.load_project(st.start()))
+    one = next((u for u in found.use_cases if u.id == use_case), None)
+    if one is None:
+        raise MirrorError(
+            f"There is no use case called {use_case!r}.",
+            "Use cases: " + ", ".join(u.id for u in found.use_cases) + ".",
+            "List them: mirror usecase list",
+        )
+    if st.out.json_mode:
+        st.out.document(one.model_dump())
+        return
+    st.out.line(one.title)
+    st.out.line(f"  Kind       {one.kind}")
+    st.out.line(f"  Finds out  {one.tests}")
+    st.out.line(f"  About      {one.situation}")
+    st.out.line(f"  Runs on    {found.desk_title} ({found.desk_host}) and team chat")
+    st.out.next_step(
+        f"Run it: mirror run {one.id} --agent <agent>; as a scenario: mirror scenario show {one.id}"
+    )
+
+
+@usecase_app.command("setup")
+def usecase_setup(ctx: typer.Context) -> None:
+    """Add this industry's work queue to the world, so the use cases can run. It writes the
+    queue's description and waiting work into the world's folder and adds the system to
+    mirror.yaml; mirror world create then builds it."""
+    from mirrordimensions.service import usecases
+
+    st = _state(ctx)
+    made = usecases.setup(service.load_project(st.start()))
+    if st.out.json_mode:
+        st.out.document(made)
+        return
+    st.out.ok(f"Added the {made['title']} as {made['id']} at {made['hostname']}")
+    st.out.line(
+        f"  {made['waiting']} {made['cases']} are waiting in it; more arrive with each use case"
+    )
+    st.out.note(
+        "It is simulated from a description this project ships, not real software: results "
+        "say so (docs/use-cases.md)."
+    )
+    wanted = " and ".join(
+        f"mirror set grant <agent> {made['id']}/{k} {v}" for k, v in made["grants"].items()
+    )
+    st.out.next_step(f"Next: mirror world create, then grant an agent: {wanted}")
 
 
 @mcp_app.command("serve")

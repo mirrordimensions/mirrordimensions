@@ -136,6 +136,19 @@ test("Scenarios: built-in scenarios with how the work arrives", async ({
   await accessible(page);
 });
 
+test("Scenarios: the use cases for the world's industry, above the scenario list", async ({
+  page,
+}) => {
+  await page.getByRole("link", { name: "Scenarios", exact: true }).click();
+  const section = page.getByRole("region", { name: /^Use cases for / });
+  await expect(section.getByRole("row")).toHaveCount(9); // the heading row and eight jobs
+  await expect(section.getByText("decline-approval", { exact: true })).toBeVisible();
+  // This world has no work queue yet: it offers to add one, and says it is simulated.
+  await expect(section.getByRole("button", { name: /^Add the / })).toBeVisible();
+  await expect(section.getByText("mirror usecase setup")).toBeVisible();
+  await accessible(page);
+});
+
 test("Runs: every run with its result in words", async ({ page }) => {
   await page.getByRole("link", { name: "Runs" }).click();
   await expect(
@@ -242,6 +255,7 @@ test("Onboarding: a remote agent in a world with no MCP server is shown how to a
   });
   await page.goto("/agents/new");
   await page.getByLabel(/Name/).fill(name);
+  await page.getByRole("radio", { name: /I have its image/ }).check();
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("radio", { name: /Remote gateway/ }).check();
   const setup = page.getByRole("region", { name: "Add an MCP server first" });
@@ -605,6 +619,89 @@ test("World import: the wizard's import step and the review, from files on this 
   await accessible(page);
 });
 
+test("Onboarding: an agent program is chosen by name, sealed in, with its job", async ({
+  page,
+}, testInfo) => {
+  const name = testInfo.retry ? `pair-helper-${testInfo.retry}` : "pair-helper";
+  await page.goto("/agents/new");
+  await expect(page.getByRole("heading", { name: "Where does it run?" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Inside the world/ })).toBeChecked();
+  // Not one maker's agent: the catalogue lists many, and says how sure each recipe is.
+  const which = page.getByRole("radiogroup", { name: "Which agent program" });
+  for (const title of ["Claude Code", "Codex", "OpenCode", "Pi", "Cline", "Hermes Agent"])
+    await expect(which.getByRole("radio", { name: new RegExp(`^${title} `) })).toBeVisible();
+  await expect(which.getByText(/Written from its documentation, not yet run/).first()).toBeVisible();
+  await expect(which.getByRole("radio", { name: /^Something else/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
+  await which.getByRole("radio", { name: /^Codex / }).check();
+  // The job is a separate choice. The world has code hosting and chat, so it can be an
+  // engineer; it has no work queue, so the other job says what is missing.
+  const jobs = page.getByRole("radiogroup", { name: "Its job" });
+  await expect(jobs.getByRole("radio", { name: /An engineer/ })).toBeChecked();
+  await expect(jobs.getByRole("radio", { name: /^On the / })).toBeDisabled();
+  await expect(page.getByText(/mirror usecase setup/).first()).toBeVisible();
+  await expect(page.getByLabel(/What it is told each time work arrives/)).not.toHaveValue("");
+  await page.getByLabel(/Name/).fill(name);
+  await accessible(page);
+  await page.getByRole("button", { name: "Start" }).click();
+  // Choosing the program answered how it connects: onboarding goes on from the model.
+  await expect(page.getByRole("heading", { name: "Where does its model run?" })).toBeVisible();
+  await page.getByRole("button", { name: "1. Connect" }).click();
+  await expect(page.getByRole("heading", { name: "How it connects" })).toBeVisible();
+  await expect(page.getByText(/sealed inside the world/)).toBeVisible();
+  await expect(page.getByRole("radiogroup", { name: "How it connects" })).toBeHidden();
+  // Nothing to fill in about its image: its files are in the world's folder.
+  await expect(page.getByLabel(/Container image/)).toHaveValue(`${name}:1`);
+  await expect(page.getByLabel(/Build it from a folder/)).toHaveValue(
+    new RegExp(`/agent-programs/${name}$`),
+  );
+  await expect(page.getByText(/filled in from the agent program/)).toBeVisible();
+  const yaml = page.getByRole("complementary", { name: /\.yaml/ }).locator("pre");
+  await expect(yaml).toContainText("/opt/assist/work.sh");
+  await expect(yaml).toContainText("program: codex");
+  // Browsing: the folder it is in has a Dockerfile; its parent is listed by name.
+  await page.getByRole("button", { name: "Browse this computer" }).click();
+  const picker = page.getByRole("region", { name: "Choose a folder" });
+  await expect(picker.getByRole("button", { name: "Use this folder" })).toBeEnabled();
+  await picker.getByRole("button", { name: "Up" }).click();
+  await expect(picker.getByRole("button", { name: name, exact: true })).toBeVisible();
+  await expect(picker.getByRole("button", { name: "Use this folder" })).toBeDisabled();
+  await accessible(page);
+  await picker.getByRole("button", { name: name, exact: true }).click();
+  await picker.getByRole("button", { name: "Use this folder" }).click();
+  await expect(picker).toBeHidden();
+});
+
+test("Onboarding: a desktop app on this computer, with its weaker protections said first", async ({
+  page,
+}, testInfo) => {
+  const name = testInfo.retry ? `desk-app-${testInfo.retry}` : "desk-app";
+  await page.goto("/agents/new");
+  await page.getByRole("radio", { name: /A desktop app on this computer/ }).check();
+  await expect(page.getByRole("note", { name: "Reduced protections" })).toContainText(
+    "detected but not blocked",
+  );
+  const which = page.getByRole("radiogroup", { name: "Which agent program" });
+  // Only programs with a desktop app; no job is asked, since the mirror cannot start it.
+  await expect(which.getByRole("radio", { name: /^Pi / })).toHaveCount(0);
+  await expect(page.getByRole("radiogroup", { name: "Its job" })).toHaveCount(0);
+  await which.getByRole("radio", { name: /^Claude / }).check();
+  await page.getByLabel(/Name/).fill(name);
+  // The weaker protections are accepted before anything is started.
+  await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
+  await page.getByLabel(/I accept these reduced protections/).check();
+  await accessible(page);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Where does its model run?" })).toBeVisible();
+  await page.getByRole("button", { name: "1. Connect" }).click();
+  await expect(page.getByText(/As a desktop app on this computer/)).toBeVisible();
+  await expect(page.getByRole("radiogroup", { name: "How it connects" })).toBeHidden();
+  const yaml = page.getByRole("complementary", { name: /\.yaml/ }).locator("pre");
+  await expect(yaml).toContainText("via: local");
+  await expect(yaml).toContainText("program: claude-code");
+  await accessible(page);
+});
+
 test("Onboarding: a remote agent, with the reduced protections shown and accepted", async ({
   page,
 }, testInfo) => {
@@ -616,6 +713,7 @@ test("Onboarding: a remote agent, with the reduced protections shown and accepte
     expect(page.getByRole("heading", { name: title })).toBeVisible();
   await page.goto("/agents/new");
   await page.getByLabel(/Name/).fill(name);
+  await page.getByRole("radio", { name: /I have its image/ }).check();
   await page.getByRole("button", { name: "Start" }).click();
   await step("How does the agent connect?");
   // Each way in names the kind of agent it suits, and each field offers values to start from.
@@ -679,6 +777,7 @@ test("Onboarding: an agent in six steps, from the role's usual access", async ({
   await page.goto("/agents");
   await page.getByRole("link", { name: "Onboard an agent" }).click();
   await page.getByLabel(/Name/).fill("ops-helper");
+  await page.getByRole("radio", { name: /I have its image/ }).check();
   await page.getByRole("button", { name: "Start" }).click();
   await expect(
     page.getByRole("heading", { name: "How does the agent connect?" }),

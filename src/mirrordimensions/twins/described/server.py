@@ -236,7 +236,14 @@ class Service:
             return last
         # A prefix and a number, or a short token where there is no such form.
         form = next((m for h in reversed(have) if (m := re.fullmatch(r"(.*?)(\d+)", str(h)))), None)
-        if form is None and not last:
+        if form is None and name not in self.forms:
+            # An empty collection: the form its description shows an id in, if it shows one.
+            shown = ((c["schema"].get("properties") or {}).get(c["id"]) or {}).get("example")
+            given = re.fullmatch(r"(.*?)(\d+)", str(shown)) if shown is not None else None
+            if given:
+                self.forms[name] = (given.group(1), len(given.group(2)))
+                last = last or 10 ** (len(given.group(2)) - 1)
+        if form is None and name not in self.forms and not last:
             return "".join(self.rng.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(12))
         numbers = [int(m.group(2)) for h in have if (m := re.fullmatch(r"(.*?)(\d+)", str(h)))]
         last = max([*numbers, last]) + 1
@@ -633,6 +640,11 @@ class Admin(BaseHTTPRequestHandler):
             key = s.collections[name]["id"]
             with s.lock:
                 record = resolve_ago(record, s.epoch)
+                parent = s.collections[name].get("parent")
+                if parent and body.get("under") is not None:
+                    record["_parent"] = str(body["under"])
+                    if parent["field"]:
+                        record.setdefault(parent["field"], body["under"])
                 if key not in record:
                     record[key] = s.new_id(name)
                 s.records[name] = [

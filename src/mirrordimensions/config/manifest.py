@@ -80,7 +80,16 @@ class Described(StrictModel):
         default_factory=dict[str, str],
         description="A collection's records from a file of your own (a JSON or YAML list)",
     )
+    start: dict[str, str] = Field(
+        default_factory=dict[str, str],
+        description="A collection's records to start from, in a file (a list): each is "
+        "completed from the world, so a record may give only its subject",
+    )
     behavior: list[Behavior] = Field(default_factory=list[Behavior])
+    role: Literal["desk"] | None = Field(
+        default=None,
+        description="desk: the work queue the built-in industry use cases run on (decision 0035)",
+    )
 
 
 DEVICE_PLATFORM = "device-platform"

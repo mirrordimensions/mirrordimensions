@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { PortalError, send, useApi } from "../api";
 import type { AgentSummary, RunHandle, RunSummary, ScenarioSummary } from "../types";
 import { ErrorBox, Loading, PageHead, RunStatus, capitalize } from "../ui";
+import { UseCases } from "./UseCases";
 
 export function Scenarios() {
   const scenarios = useApi<ScenarioSummary[]>("/scenarios");
@@ -76,6 +77,7 @@ export function Scenarios() {
           </select>
         </label>
       </div>
+      <UseCases agent={agent} starting={starting} last={last} onStart={(id) => void start(id)} onChanged={() => scenarios.reload()} />
       <section className="card flush" aria-labelledby="jobs">
         <div className="card-head">
           <h2 id="jobs" style={{ margin: 0 }}>

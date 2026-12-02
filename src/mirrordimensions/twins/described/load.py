@@ -78,6 +78,16 @@ def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
                 "Fix the collection's name or the file.",
             )
         given[str(collection)] = [dict(r) for r in rows if isinstance(r, dict)]
+    start: dict[str, list[dict[str, Any]]] = {}
+    for collection, file in dict(described.get("start") or {}).items():
+        rows = read_document(_inside(root, str(file), app_id))
+        if collection not in compiled["collections"] or not isinstance(rows, list):
+            raise MirrorError(
+                f"{app_id} starts {collection!r} from {file}, which cannot be used.",
+                "The file must be a list of records, for one of: " + ", ".join(known),
+                "Fix the collection's name or the file.",
+            )
+        start[str(collection)] = [dict(r) for r in rows if isinstance(r, dict)]
     counts = {str(k): int(v) for k, v in dict(described.get("records") or {}).items()}
     unknown = sorted(set(counts) - set(known))
     if unknown:
@@ -87,7 +97,8 @@ def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
             "Fix the name under records: in mirror.yaml.",
         )
     compiled["source"] = name
-    compiled["wanted"] = {"counts": counts, "given": given}
+    compiled["wanted"] = {"counts": counts, "given": given, "start": start}
+    compiled["role"] = described.get("role")
     compiled["records"] = dict(given)
     return compiled
 
@@ -96,5 +107,11 @@ def with_records(compiled: dict[str, Any], world: World | None, seed: int, app_i
     """Fill in the starting records, now that the world's people and history are known."""
     wanted = compiled.get("wanted") or {}
     compiled["records"] = records.generate(
-        compiled, world, seed, app_id, wanted.get("counts"), wanted.get("given")
+        compiled,
+        world,
+        seed,
+        app_id,
+        wanted.get("counts"),
+        wanted.get("given"),
+        wanted.get("start"),
     )

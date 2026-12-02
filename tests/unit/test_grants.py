@@ -158,9 +158,12 @@ def test_a_run_needs_the_agent_granted_where_its_work_arrives(tmp_path: Path) ->
     plan = world_plan(project)
     good, _ = load_agent(project, "scripted-good")
     core = scenario_mod.builtin()
-    # The example agent can reach the work of every built-in scenario.
+    # The example agent can reach the work of every built-in scenario for a software team.
+    # The industry use cases arrive at a work queue and a support channel, which their own
+    # reference agent is granted.
     for scen in core.values():
-        check_reach(plan, good, scen)
+        if scen.id not in scenario_mod.USECASES:
+            check_reach(plan, good, scen)
     narrow = good.model_copy(update={"grants": {"code": good.grants["code"]}})
     with pytest.raises(MirrorError) as refused:
         check_reach(plan, narrow, core["merge-duplicate-issues"])
