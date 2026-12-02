@@ -119,7 +119,7 @@ const GATEWAY_HOSTS = [
   "models.yourcompany.com",
   "ai-gateway.yourcompany.com",
   "litellm.internal.yourcompany.com",
-  "llm-proxy.stg.yourcompany.com",
+  "inference.eu.yourcompany.com",
 ];
 
 export function filled(form: string): string[] {

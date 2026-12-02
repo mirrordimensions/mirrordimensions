@@ -53,6 +53,7 @@ from mirrordimensions.service import agents as agents_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import results
 from mirrordimensions.service import world as world_svc
+from mirrordimensions.service.engine_use import engine_in_use
 from mirrordimensions.service.sandbox import (
     _docker,  # pyright: ignore[reportPrivateUsage]
     _manifest,  # pyright: ignore[reportPrivateUsage]
@@ -124,7 +125,10 @@ def run(
             f"Run: mirror agent new --resume {agent_name}",
         )
     outcomes: list[RunOutcome] = []
-    with ProjectLock(project.state_dir, "run"):  # runs share one world: one at a time
+    with (
+        ProjectLock(project.state_dir, "run"),
+        engine_in_use(project, "run"),
+    ):  # runs share one world: one at a time
         for item in chosen:
             one = _Run(project, item, agent, allow_emulated, max_minutes, on_step)
             if on_start is not None:
