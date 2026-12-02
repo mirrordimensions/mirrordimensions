@@ -108,6 +108,8 @@ class Finding(BaseModel):
     product: str | None = None
     twin: str | None = None  # the product a twin runs, when one can be built
     hostname: str | None = None
+    # No file named its hostname: one that would fit this company, to accept or change.
+    suggested_hostname: str | None = None
     endpoint: str | None = None
     sources: list[str]
     understood: str
@@ -117,6 +119,22 @@ class Finding(BaseModel):
     facts: list[str]
     tools: list[ToolMapping] = Field(default_factory=list[ToolMapping])
     endpoints: int = 0
+
+
+class FileProblem(BaseModel):
+    """A file that could not be read, when others in the same request could."""
+
+    file: str
+    what: str
+    why: str = ""
+    fix: str = ""
+
+
+class PastedFile(BaseModel):
+    """Where pasted text was kept, and how many credential-like values were left out of it."""
+
+    path: str
+    left_out: int = 0
 
 
 class ImportReview(BaseModel):
@@ -132,6 +150,11 @@ class ImportReview(BaseModel):
     words: dict[str, str] = Field(
         default_factory=lambda: dict(DECISION_TEXT), description="Each decision, in words"
     )
+    problems: list[FileProblem] = Field(
+        default_factory=list[FileProblem],
+        description="Files of the last request that could not be read; the others were",
+    )
+    pasted: PastedFile | None = None
 
 
 class ImportKind(BaseModel):
@@ -214,15 +237,44 @@ def _read(path: Path) -> Any:
         raise MirrorError(f"{path.name} could not be read.", str(exc), "Check the file.") from exc
 
 
-def import_sources(project: Project, paths: Iterable[Path], as_: str | None = None) -> ImportReview:
+def import_sources(
+    project: Project,
+    paths: Iterable[Path | str],
+    as_: str | None = None,
+    *,
+    each: bool = False,
+) -> ImportReview:
     """Read each file in place and add its facts to the draft. A file read again replaces
-    what it contributed before."""
+    what it contributed before. With `each`, a file that cannot be read is reported beside
+    the review and the others are still read; without it, the first such file stops all."""
     draft = _load(project) or ImportDraft()
-    for path in paths:
-        path = Path(path).expanduser()
-        importer = detect_source(path, as_)
-        result = importer.read(path, _read(path))
-        result = _guard(result)
+    problems: list[FileProblem] = []
+    for given in paths:
+        try:
+            if is_address(str(given)):
+                # A description published on the web: fetched once and kept as a file.
+                path, _ = fetch_description(project, str(given))
+            else:
+                path = Path(given).expanduser()
+            importer = detect_source(path, as_)
+            result = _guard(importer.read(path, _read(path)))
+        except MirrorError as exc:
+            if not each:
+                raise
+            problems.append(FileProblem(file=str(given), what=exc.what, why=exc.why, fix=exc.fix))
+            continue
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+            # A file of the right kind whose insides are not as that kind is written.
+            problem = FileProblem(
+                file=str(given),
+                what=f"{Path(str(given)).name} could not be understood.",
+                why=f"It is not laid out as its kind of file is: {type(exc).__name__}: {exc}",
+                fix="Check the file, or read it as another kind.",
+            )
+            if not each:
+                raise MirrorError(problem.what, problem.why, problem.fix) from exc
+            problems.append(problem)
+            continue
         draft.facts = [
             f
             for f in draft.facts
@@ -244,8 +296,233 @@ def import_sources(project: Project, paths: Iterable[Path], as_: str | None = No
                 skipped=result.skipped,
             )
         )
+    if each and not draft.sources and not draft.facts:
+        # Nothing was read at all: there is no draft to keep.
+        return ImportReview(
+            sources=[],
+            findings=[],
+            conflicts=[],
+            gaps=[],
+            found=0,
+            buildable=0,
+            open_conflicts=0,
+            skipped_secrets=0,
+            skipped_people=0,
+            problems=problems,
+        )
     _save(project, draft)
-    return review(project, draft)
+    found = review(project, draft)
+    found.problems = problems
+    return found
+
+
+PASTED = "imports"  # the folder in a world that holds descriptions pasted into the portal
+_PASTE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
+_KEPT_NAMES = ("name", "operationId", "summary", "url", "$ref", "type", "format", "in", "command")
+
+
+def _without_secrets(value: Any, name: str = "") -> tuple[Any, int]:
+    """A pasted document with every value that is, or might be, a credential left empty:
+    it is about to be written to a file. Returns it and how many were left out."""
+    from mirrordimensions.importers.scrub import secret_like
+
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        count = 0
+        for key, inner in value.items():  # pyright: ignore[reportUnknownVariableType]
+            out[key], n = _without_secrets(inner, str(key))  # pyright: ignore[reportUnknownArgumentType]
+            count += n
+        return out, count
+    if isinstance(value, list):
+        pairs = [_without_secrets(v, name) for v in value]  # pyright: ignore[reportUnknownVariableType]
+        return [p[0] for p in pairs], sum(p[1] for p in pairs)
+    if isinstance(value, str) and name not in _KEPT_NAMES and secret_like(value, name):
+        return "", 1
+    return value, 0
+
+
+_HOSTNAME = re.compile(
+    r"^(?=.{4,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+FETCH_LIMIT = 25 * 1024 * 1024  # a description larger than this is not one file of shapes
+FETCH_TIMEOUT_S = 30.0
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def is_address(text: str) -> bool:
+    return text.strip().lower().startswith(("http://", "https://"))
+
+
+def _address_name(url: str) -> str:
+    """A file name for what an address serves: its host and the last part of its path."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    last = parts.path.rstrip("/").rpartition("/")[2]
+    for suffix in (".json", ".yaml", ".yml"):
+        last = last.removesuffix(suffix)
+    name = re.sub(r"[^a-z0-9.-]+", "-", f"{parts.hostname or ''}-{last}".lower()).strip("-.")
+    return name[:60] or "description"
+
+
+def _refuse_inward(url: str, host: str, *, local: bool) -> None:
+    """Refuse an address that names this computer or a link-local service. A description
+    is published somewhere; the addresses a computer keeps for itself (its own services,
+    a cloud's metadata service) hold other things, and nothing should be fetched from them
+    because a page was told to. A company's own network is allowed: its descriptions live
+    there. `local` is the plain-http case, which is this computer's own address by rule."""
+    import ipaddress
+    import socket
+
+    if local:
+        return
+    try:
+        found = {str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+    except OSError as exc:
+        raise MirrorError(
+            f"{url} could not be fetched.",
+            f"This computer cannot find {host}: {exc}",
+            "Check the address, or download the file and choose it.",
+        ) from exc
+    for text in found:
+        address = ipaddress.ip_address(text.partition("%")[0])
+        if address.is_loopback or address.is_link_local or address.is_unspecified:
+            raise MirrorError(
+                f"{url} is not fetched.",
+                f"{host} is an address a computer keeps for itself ({text}), not one a "
+                "description is published at.",
+                "Download the file and choose it.",
+            )
+
+
+def fetch_description(project: Project, url: str) -> tuple[Path, int]:
+    """A description published at a web address, fetched once from this computer and kept
+    as a file in the world's `imports/` folder, as pasted text is. One request for the one
+    address the person gave: nothing it links to is followed, and nothing is sent with it."""
+    import urllib.error
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    from mirrordimensions.hostos.tls import outbound_context
+
+    url = url.strip()
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme not in ("https", "http") or not host:
+        raise MirrorError(f"{url} is not a web address.", "", "Give an https:// address.")
+    if parts.scheme == "http" and host not in _LOCAL_HOSTS:
+        raise MirrorError(
+            f"{url} is not fetched.",
+            "Only https addresses are fetched, so that what arrives is what was published.",
+            "Use the https address, or download the file and choose it.",
+        )
+    if parts.username or parts.password:
+        raise MirrorError(
+            "The address holds a sign-in.",
+            "A name or password in an address would be sent and could be kept in a log.",
+            "Download the file yourself and choose it.",
+        )
+    advice = "Check the address in a browser, or download the file and choose it."
+    _refuse_inward(url, host, local=parts.scheme == "http")
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+            return None  # the one address given is asked, and no other
+
+    opener = urllib.request.build_opener(
+        NoRedirect, urllib.request.HTTPSHandler(context=outbound_context())
+    )
+    request = urllib.request.Request(  # noqa: S310 - the scheme and the host are checked above
+        url,
+        headers={
+            "Accept": "application/json, application/yaml, text/yaml, */*;q=0.5",
+            "User-Agent": "mirrordimensions",
+        },
+    )
+    try:
+        with opener.open(request, timeout=FETCH_TIMEOUT_S) as response:
+            raw = response.read(FETCH_LIMIT + 1)
+    except urllib.error.HTTPError as exc:
+        why = f"The server answered {exc.code}."
+        fix = advice
+        if exc.code in (401, 403):
+            why += " It wants a sign-in, and none is sent."
+        elif exc.code in (301, 302, 303, 307, 308):
+            there = str(exc.headers.get("Location") or "another address")
+            why += f" It sends the request on to {there}, and only the address given is asked."
+            fix = "Give that address, if it is the file you mean."
+        raise MirrorError(f"{url} could not be fetched.", why, fix) from exc
+    except urllib.error.URLError as exc:
+        why = str(exc.reason)
+        fix = advice
+        if "CERTIFICATE" in why.upper():
+            fix = (
+                "On a company network that replaces certificates, set its root first: "
+                "mirror engine company-network --detect"
+            )
+        raise MirrorError(f"{url} could not be fetched.", why, fix) from exc
+    except (TimeoutError, OSError) as exc:
+        raise MirrorError(f"{url} could not be fetched.", str(exc), advice) from exc
+    if len(raw) > FETCH_LIMIT:
+        raise MirrorError(
+            f"{url} is larger than {FETCH_LIMIT // (1024 * 1024)} MB.",
+            "That is more than a description of one service holds.",
+            "Download the part you need and choose that file.",
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MirrorError(
+            f"{url} is not a description.", "What it serves is not text.", advice
+        ) from exc
+    if text.lstrip()[:1] == "<":
+        raise MirrorError(
+            f"{url} is a web page, not a description.",
+            "It serves HTML. A description is a JSON or YAML file.",
+            "Find the link to the file itself (often openapi.json or swagger.json).",
+        )
+    return keep_pasted(project, _address_name(url), text)
+
+
+def keep_pasted(project: Project, name: str, text: str) -> tuple[Path, int]:
+    """Text pasted into the portal, kept as a file in the world's `imports/` folder so it
+    can be read like any other. Values that look like credentials are left out of the file;
+    the count of them is returned with its path."""
+    import json
+
+    from ruamel.yaml import YAML
+
+    stem = name.strip().lower()
+    if not _PASTE_NAME.match(stem):
+        raise MirrorError(
+            f"{name!r} cannot name a file.",
+            "A name is lower-case letters, digits, dots and hyphens.",
+            "Choose a name such as helpdesk-api.",
+        )
+    if not text.strip():
+        raise MirrorError("Nothing was pasted.", "", "Paste the file's text.")
+    try:
+        data: Any = json.loads(text)
+    except ValueError:
+        try:
+            data = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
+        except Exception as exc:
+            raise MirrorError(
+                "What was pasted is neither JSON nor YAML.",
+                str(exc).strip()[:240],
+                "Paste the whole file, from its first character to its last.",
+            ) from exc
+    if not isinstance(data, dict):
+        raise MirrorError(
+            "What was pasted is not a description.",
+            "A description is a set of named parts, not a single value or a list.",
+            "Paste the whole file.",
+        )
+    kept, left_out = _without_secrets(data)
+    folder = project.root / PASTED
+    path = folder / f"{stem.removesuffix('.json').removesuffix('.yaml').removesuffix('.yml')}.json"
+    write_text(path, json.dumps(kept, indent=2) + "\n")
+    return path, left_out
 
 
 def _guard(result: ImportResult) -> ImportResult:
@@ -355,6 +632,7 @@ def review(project: Project, draft: ImportDraft) -> ImportReview:
     company = _company_finding(project, findings, draft)
     if company is not None:
         findings.insert(0, company)
+    _suggest_hostnames(project, findings, {c.subject for c in conflicts})
     for c in conflicts:
         c.settled = draft.settled.get(c.id)
     return ImportReview(
@@ -378,6 +656,42 @@ _RESOURCE_LABELS = {
     "cache": "Cache",
     "dns": "DNS record",
 }
+
+
+_PLAIN_WORDS = frozenset(
+    {"the", "a", "an", "api", "rest", "cloud", "service", "platform", "v1", "v2", "v3"}
+)
+
+
+def _suggest_hostnames(project: Project, findings: list[Finding], conflicted: set[str]) -> None:
+    """For a system no file gave a hostname, one that would fit the world's company: the
+    first telling word of its name, under the company's domain."""
+    from mirrordimensions.service.agents import _manifest  # pyright: ignore[reportPrivateUsage]
+
+    lacking = [
+        f
+        for f in findings
+        if f.hostname is None
+        and f.id not in conflicted
+        and f.kind in ("system", "mcp-server", "internal-service")
+    ]
+    if not lacking:
+        return
+    try:
+        domain = _manifest(project).company.domain.lower()
+    except MirrorError:
+        return
+    taken = {f.hostname for f in findings if f.hostname}
+    for finding in lacking:
+        words = [
+            w for w in re.findall(r"[a-z0-9]+", finding.label.lower()) if w not in _PLAIN_WORDS
+        ]
+        word = words[0] if words else "service"
+        host, n = f"{word}.{domain}", 2
+        while host in taken:
+            host, n = f"{word}-{n}.{domain}", n + 1
+        taken.add(host)
+        finding.suggested_hostname = host
 
 
 def _system_finding(
@@ -424,6 +738,10 @@ def _system_finding(
         hostname = draft.settled.get(conflict.id)
     elif hosts:
         hostname = next(iter(hosts))
+    else:
+        # No file named it (a description whose server address is a placeholder, say): the
+        # admin can give it on review.
+        hostname = draft.settled.get(f"{subject}.hostname")
     endpoint = next(
         (
             str(f.value["endpoint"])
@@ -468,6 +786,8 @@ def _system_finding(
         understood += f"; {endpoints} endpoint(s) read from its specification"
     if hostname is None and not conflict:
         understood += "; no file gave its hostname"
+    elif not hosts and hostname is not None:
+        understood += "; its hostname is the one you gave"
     decision = draft.decisions.get(subject)
     finding = Finding(
         id=subject,
@@ -669,6 +989,27 @@ def decide(project: Project, subject: str, decision: str) -> ImportReview:
         draft.settled[subject] = decision
         _save(project, draft)
         return review(project, draft)
+    base = subject.removesuffix(".hostname")
+    named = next((f for f in current.findings if f.id == base), None)
+    if subject.endswith(".hostname") and named is not None:
+        # A system no file gave a hostname for: the admin's own.
+        host = decision.strip().lower().rstrip(".")
+        if not _HOSTNAME.match(host):
+            raise MirrorError(
+                f"{decision!r} is not a hostname.",
+                "A hostname is names joined by dots, such as wiki.northfield-logistics.com.",
+                f"Run: mirror world import decide {subject} <hostname>",
+            )
+        taken = next((f for f in current.findings if f.hostname == host and f.id != base), None)
+        if taken is not None:
+            raise MirrorError(
+                f"{host} is already the hostname of {taken.label}.",
+                "Two systems cannot answer at one name.",
+                "Give another.",
+            )
+        draft.settled[subject] = host
+        _save(project, draft)
+        return review(project, draft)
     finding = next((f for f in current.findings if f.id == subject), None)
     if finding is None:
         known = [f.id for f in current.findings] + [c.id for c in current.conflicts]
@@ -717,8 +1058,8 @@ def ready(project: Project, draft: ImportDraft | None = None) -> ImportReview:
         raise MirrorError(
             f"No file gave a hostname for {', '.join(missing)}.",
             "Every system in the world needs the hostname the agent uses for it.",
-            "Import a file that names it, or leave it out: "
-            "mirror world import decide <subject> leave-out",
+            "Give it one: mirror world import decide <subject>.hostname <hostname>; "
+            "or leave it out: mirror world import decide <subject> leave-out",
         )
     return current
 

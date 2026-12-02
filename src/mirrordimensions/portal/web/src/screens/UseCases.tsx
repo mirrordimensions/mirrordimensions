@@ -87,7 +87,7 @@ export function UseCases(props: {
           </p>
         )}
       </div>
-      <div className="table-wrap">
+      <div className="table-wrap" tabIndex={0}>
         <table>
           <thead>
             <tr>

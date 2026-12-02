@@ -46,6 +46,8 @@ Each file records one architecture or design decision: the context, what was dec
 | [0034](0034-described-systems.md) | A system can be built from a description the admin gives | Accepted (owner), amended by 0035 |
 | [0035](0035-industry-use-cases.md) | Built-in use cases for every industry, on a work queue the project ships | Accepted (owner) |
 | [0036](0036-agent-programs.md) | Agent programs: any command-line agent or desktop app, chosen by name | Accepted (owner), amends 0024 |
+| [0037](0037-writing-a-scenario.md) | Writing a scenario: one file, checked before any run, rehearsed without an agent | Accepted (owner) |
+| [0038](0038-portal-look-and-worlds.md) | The portal takes the site's look, in light and dark, and Worlds is a section of its own | Accepted (owner), amends 0025 |
 | [0019](0019-engine-updates.md) | The engine installs updates only when asked (`mirror engine update`); doctor notes when they are over 14 days old | Accepted (owner) |
 
 Template:

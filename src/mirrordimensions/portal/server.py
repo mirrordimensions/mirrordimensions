@@ -42,6 +42,7 @@ from mirrordimensions.portal import guide
 from mirrordimensions.project import MANIFEST, Project
 from mirrordimensions.seed.content import SeedReview
 from mirrordimensions.service import agents as agents_svc
+from mirrordimensions.service import authoring as authoring_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import company as company_svc
 from mirrordimensions.service import environment as env_svc
@@ -192,7 +193,7 @@ def _bounded(real: str, root: str) -> bool:
     return real == root or real.startswith(root + os.sep)
 
 
-def _folders(path: str, world: Path) -> FolderList:
+def _folders(path: str, world: Path, files: bool = False) -> FolderList:
     """The folders inside a folder on this computer, for choosing one without typing its
     path. Names only: no file is opened, and hidden folders are left out. Only the person's
     home folder and the world's own folder are listed: the page has no business elsewhere."""
@@ -200,9 +201,9 @@ def _folders(path: str, world: Path) -> FolderList:
     own = os.path.realpath(world)
     real = os.path.realpath(os.path.expanduser(path)) if path else home
     if real.startswith(home) and _bounded(real, home):
-        return _listing(real, (home, own))
+        return _listing(real, (home, own), files)
     if real.startswith(own) and _bounded(real, own):
-        return _listing(real, (home, own))
+        return _listing(real, (home, own), files)
     raise MirrorError(
         "The portal lists folders inside your home folder and this world's folder only.",
         f"{path} is outside both.",
@@ -210,8 +211,12 @@ def _folders(path: str, world: Path) -> FolderList:
     )
 
 
-def _listing(real: str, roots: tuple[str, str]) -> FolderList:
+DESCRIPTIONS = (".json", ".yaml", ".yml", ".tfstate")  # what an import can read
+
+
+def _listing(real: str, roots: tuple[str, str], files: bool = False) -> FolderList:
     here = Path(real)
+    listed: list[Path] = []
     try:
         if not here.is_dir():
             raise MirrorError(
@@ -221,6 +226,11 @@ def _listing(real: str, roots: tuple[str, str]) -> FolderList:
             (p for p in here.iterdir() if p.is_dir() and not p.name.startswith(".")),
             key=lambda p: p.name.lower(),
         )
+        if files:  # by name only: nothing is opened until the person chooses it
+            listed = sorted(
+                (p for p in here.iterdir() if p.is_file() and p.suffix.lower() in DESCRIPTIONS),
+                key=lambda p: p.name.lower(),
+            )
     except PermissionError as exc:
         raise MirrorError(
             f"This computer does not let the portal read {here}.",
@@ -241,7 +251,33 @@ def _listing(real: str, roots: tuple[str, str]) -> FolderList:
         folders=[
             FolderEntry(name=p.name, path=p.as_posix(), buildable=buildable(p)) for p in found[:500]
         ],
+        files=[FolderEntry(name=p.name, path=p.as_posix(), buildable=False) for p in listed[:500]],
     )
+
+
+def _places(project: Project) -> list[ImportPlace]:
+    """Where agent programs keep the list of tools they connect to, and the world's own
+    folder: only those that exist. Each is looked for by name; none is opened."""
+    from mirrordimensions.hostos.info import host_os
+
+    wanted: list[tuple[str, Path]] = [
+        ("This world's folder", project.root / ".mcp.json"),
+        ("Your home folder", Path.home() / ".mcp.json"),
+    ]
+    for spec in programs_svc.catalogue().values():
+        desktop = spec.desktop
+        file = desktop.config.get(host_os(), "") if desktop is not None else ""
+        if desktop is not None and desktop.how == "config" and file.endswith(DESCRIPTIONS):
+            wanted.append((desktop.title or spec.title, Path(file).expanduser()))
+    found: list[ImportPlace] = []
+    for label, path in wanted:
+        try:
+            there = path.is_file()
+        except OSError:
+            there = False
+        if there and str(path) not in {p.path for p in found}:
+            found.append(ImportPlace(label=label, path=str(path)))
+    return found
 
 
 async def _job_events(request: Request, job: BuildJob) -> AsyncIterator[bytes]:
@@ -269,6 +305,20 @@ class ImportRead(BaseModel):
     folder: str | None = Field(default=None, description="A world the wizard is defining")
     paths: list[str] = Field(description="Files on this machine, read in place")
     kind: str | None = Field(default=None, description="The kind of file, if not recognized")
+
+
+class ImportPaste(BaseModel):
+    folder: str | None = Field(default=None, description="A world the wizard is defining")
+    name: str = Field(description="What to call the file kept of it")
+    text: str
+    kind: str | None = None
+
+
+class ImportPlace(BaseModel):
+    """A file on this computer that an import usually starts from. Found by its name only."""
+
+    label: str
+    path: str
 
 
 class ImportDecision(BaseModel):
@@ -306,6 +356,43 @@ class NewAgent(BaseModel):
     accepted: bool = Field(default=False, description="Desktop: the reduced protections")
 
 
+class ScenarioDraft(BaseModel):
+    """A scenario as the page holds it: its parts, or its file as written."""
+
+    data: dict[str, Any] | None = None
+    text: str | None = None
+    replace: bool = False
+
+
+class ScenarioStart(BaseModel):
+    id: str
+    source: str | None = Field(default=None, description="Copy this scenario")
+    variant_of: str | None = None
+    tools: list[str] = Field(default_factory=list[str])
+
+
+class ScenarioChecked(BaseModel):
+    data: dict[str, Any]
+    text: str
+    report: authoring_svc.Report
+    preview: authoring_svc.Preview | None = None
+    allow: list[dict[str, dict[str, Any]]] = Field(
+        default_factory=list[dict[str, dict[str, Any]]],
+        description="What may change, read from the success checks",
+    )
+
+
+class ScenarioSource(BaseModel):
+    id: str
+    source: Literal["built-in", "project"]
+    data: dict[str, Any]
+    text: str
+
+
+class Rehearse(BaseModel):
+    keep: bool = False
+
+
 class ProgramChoices(BaseModel):
     programs: list[programs_svc.Program]
     jobs: list[programs_svc.Job]
@@ -331,6 +418,7 @@ class FolderList(BaseModel):
     parent: str | None
     buildable: bool
     folders: list[FolderEntry]
+    files: list[FolderEntry] = Field(default_factory=list[FolderEntry])
 
 
 class ModelChoice(BaseModel):
@@ -669,8 +757,8 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         )
 
     @app.get(f"{api}/folders")
-    def get_folders(path: str = "") -> FolderList:  # pyright: ignore[reportUnusedFunction]
-        return _folders(path, holder.project.root)
+    def get_folders(path: str = "", files: bool = False) -> FolderList:  # pyright: ignore[reportUnusedFunction]
+        return _folders(path, holder.project.root, files)
 
     @app.get(f"{api}/agents/drafts/{{name}}")
     def get_agent_draft(name: str) -> onboard_svc.AgentDraft:  # pyright: ignore[reportUnusedFunction]
@@ -797,10 +885,44 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
     @app.post(f"{api}/world/import")
     def post_import(body: ImportRead) -> imports_svc.ImportReview:  # pyright: ignore[reportUnusedFunction]
-        paths = [Path(p.strip()).expanduser() for p in body.paths if p.strip()]
+        paths: list[Path | str] = [
+            p.strip() if imports_svc.is_address(p) else Path(p.strip()).expanduser()
+            for p in body.paths
+            if p.strip()
+        ]
         if not paths:
-            raise MirrorError("Name at least one file to read.", "", "Type a full path.")
-        return worlds_svc.read_import(holder.project, body.folder, paths, body.kind or None)
+            raise MirrorError(
+                "Name at least one file to read.", "", "Type a full path or a web address."
+            )
+        return worlds_svc.read_import(
+            holder.project, body.folder, paths, body.kind or None, each=True
+        )
+
+    @app.post(f"{api}/world/import/paste")
+    def post_import_paste(body: ImportPaste) -> imports_svc.ImportReview:  # pyright: ignore[reportUnusedFunction]
+        project = _importing(body.folder)
+        path, left_out = imports_svc.keep_pasted(project, body.name, body.text)
+        found = imports_svc.import_sources(project, [path], body.kind or None, each=True)
+        if found.problems:
+            path.unlink(missing_ok=True)  # nothing was understood: keep no file of it
+        found.pasted = imports_svc.PastedFile(path=str(path), left_out=left_out)
+        return found
+
+    @app.get(f"{api}/world/import/places")
+    def get_import_places() -> list[ImportPlace]:  # pyright: ignore[reportUnusedFunction]
+        return _places(holder.project)
+
+    @app.post(f"{api}/world/build")
+    def post_world_build() -> BuildJob:  # pyright: ignore[reportUnusedFunction]
+        """Build the world this portal serves from its definition, as `mirror world create`."""
+        _quiet_engine()
+        project = holder.project
+
+        def work() -> dict[str, Any]:
+            last = world_svc.create_world(project, on_stage=creating.steps.append)
+            return {"folder": str(project.root), "last_stage": last}
+
+        return _start(creating, "Building the world", work)
 
     @app.patch(f"{api}/world/import/findings/{{subject}}")
     def patch_import(subject: str, body: ImportDecision) -> imports_svc.ImportReview:  # pyright: ignore[reportUnusedFunction]
@@ -852,6 +974,62 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     @app.get(f"{api}/scenarios")
     def get_scenarios() -> list[scen_svc.ScenarioSummary]:  # pyright: ignore[reportUnusedFunction]
         return scen_svc.list_scenarios(holder.project)
+
+    def scenario_parts(body: ScenarioDraft) -> dict[str, Any]:
+        if body.text is not None:
+            return authoring_svc.parse(body.text)
+        if body.data is None:
+            raise MirrorError("There is no scenario to read.", "", "Send its parts or its file.")
+        return body.data
+
+    @app.get(f"{api}/scenarios/authoring")
+    def get_authoring() -> authoring_svc.Choices:  # pyright: ignore[reportUnusedFunction]
+        return authoring_svc.choices(holder.project)
+
+    @app.post(f"{api}/scenarios/start")
+    def post_scenario_start(body: ScenarioStart) -> ScenarioChecked:  # pyright: ignore[reportUnusedFunction]
+        if body.source:
+            data = authoring_svc.copy_of(holder.project, body.source, body.id)
+        elif body.variant_of:
+            data = authoring_svc.variant_of(holder.project, body.variant_of, body.id, body.tools)
+        else:
+            data = authoring_svc.blank(body.id, title="")
+        return checked(data)
+
+    def checked(data: dict[str, Any], text: str | None = None) -> ScenarioChecked:
+        return ScenarioChecked(
+            data=data,
+            text=text if text is not None else authoring_svc.dump(data),
+            report=authoring_svc.check(holder.project, data),
+            preview=authoring_svc.preview(holder.project, data),
+            allow=authoring_svc.suggest_allow(data),
+        )
+
+    @app.post(f"{api}/scenarios/check")
+    def post_scenario_check(body: ScenarioDraft) -> ScenarioChecked:  # pyright: ignore[reportUnusedFunction]
+        return checked(scenario_parts(body), body.text)
+
+    @app.get(f"{api}/scenarios/{{scenario_id}}/source")
+    def get_scenario_source(scenario_id: str) -> ScenarioSource:  # pyright: ignore[reportUnusedFunction]
+        text, where = authoring_svc.source(holder.project, scenario_id)
+        return ScenarioSource(
+            id=scenario_id, source=where, data=authoring_svc.parse(text), text=text
+        )
+
+    @app.put(f"{api}/scenarios")
+    def put_scenario(body: ScenarioDraft) -> authoring_svc.Saved:  # pyright: ignore[reportUnusedFunction]
+        return authoring_svc.save(
+            holder.project, scenario_parts(body), text=body.text, replace=body.replace
+        )
+
+    @app.delete(f"{api}/scenarios/{{scenario_id}}")
+    def delete_scenario(scenario_id: str) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+        authoring_svc.remove(holder.project, scenario_id)
+        return {"removed": scenario_id}
+
+    @app.post(f"{api}/scenarios/{{scenario_id}}/rehearse")
+    def post_rehearse(scenario_id: str, body: Rehearse) -> runs_svc.Rehearsal:  # pyright: ignore[reportUnusedFunction]
+        return runs_svc.rehearse(holder.project, scenario_id, keep=body.keep)
 
     @app.get(f"{api}/runs")
     def get_runs() -> list[runlog.RunSummary]:  # pyright: ignore[reportUnusedFunction]

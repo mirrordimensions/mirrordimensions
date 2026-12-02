@@ -55,7 +55,7 @@ export function Agents() {
             No agents yet. Onboard one, add one from its file below, or run <code>mirror agent new</code>.
           </p>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0}>
             <table>
               <thead>
                 <tr>

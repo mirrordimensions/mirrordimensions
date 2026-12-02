@@ -4,11 +4,12 @@
 // `mirror world import`: either can be used, and each sees what the other did. For a world
 // the wizard is defining, applying returns to the wizard with the imported systems.
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { PortalError, send, useApi } from "../api";
-import type { ImportApplied, ImportConflict, ImportFinding, ImportReview } from "../types";
+import { PortalError, get, send, useApi } from "../api";
+import type { BuildJob, FolderList, ImportApplied, ImportConflict, ImportFinding, ImportReview } from "../types";
 import { ErrorBox, Loading, PageHead } from "../ui";
+import { WorldTabs } from "./Worlds";
 
 export function WorldImport() {
   const [search] = useSearchParams();
@@ -19,10 +20,17 @@ export function WorldImport() {
   const kinds = useApi<{ name: string; label: string }[]>("/world/import/kinds");
   const [review, setReview] = useState<ImportReview | null>();
   const [error, setError] = useState<PortalError>();
+  const places = useApi<{ label: string; path: string }[]>("/world/import/places");
   const [paths, setPaths] = useState("");
   const [kind, setKind] = useState("");
+  const [how, setHow] = useState<"found" | "browse" | "paste" | "type">("found");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [pasted, setPasted] = useState("");
+  const [pasteName, setPasteName] = useState("");
   const [busy, setBusy] = useState(false);
   const [applied, setApplied] = useState<ImportApplied>();
+  const [problems, setProblems] = useState<ImportReview["problems"]>([]);
+  const [note, setNote] = useState("");
 
   const shown = review !== undefined ? review : loaded.data;
   const fail = (err: unknown) => err instanceof PortalError && setError(err);
@@ -39,6 +47,17 @@ export function WorldImport() {
     act(send<ImportReview>("PATCH", `/world/import/findings/${encodeURIComponent(subject)}`, { ...target, decision }), setReview);
 
   const wizard = `/worlds/new?folder=${encodeURIComponent(folder)}`;
+  const toggle = (path: string) => setPicked(picked.includes(path) ? picked.filter((p) => p !== path) : [...picked, path]);
+  const read = (list: string[]) =>
+    act(send<ImportReview>("POST", "/world/import", { ...target, paths: list, kind: kind || null }), (r) => {
+      // A review with nothing in it means no file was read: stay on the files, with why.
+      setReview(r.sources.length > 0 ? r : review !== undefined ? review : (loaded.data ?? null));
+      setProblems(r.problems);
+      setNote("");
+      setPaths("");
+      setPicked([]);
+    });
+  const stage = applied ? 3 : shown ? 2 : 1;
   return (
     <>
       <PageHead
@@ -48,7 +67,7 @@ export function WorldImport() {
           </>
         }
         title={shown ? "Review what was understood" : "Import a description"}
-        sub="Files are read where they are on this computer and never copied. Nothing is added to the world definition until you apply it."
+        sub="Files are read where they are on this computer and never copied; text you paste is kept in this world's folder. Nothing is added to the world definition until you apply it."
       >
         {shown && !applied && (
           <div className="toolbar">
@@ -80,7 +99,42 @@ export function WorldImport() {
           </div>
         )}
       </PageHead>
+      {!folder && <WorldTabs />}
+      <ol className="stages-bar" aria-label="Where you are">
+        {["Choose the files", "Review what was understood", folder ? "Back to the new world" : "Apply and build"].map((words, i) => (
+          <li key={words} className={i + 1 === stage ? "now" : i + 1 < stage ? "done" : ""} aria-current={i + 1 === stage ? "step" : undefined}>
+            <span className="num">0{i + 1}</span>
+            {words}
+          </li>
+        ))}
+      </ol>
       <ErrorBox error={error ?? loaded.error} />
+      {problems.length > 0 && (
+        <section className="notice" role="alert" aria-label="Files that could not be read">
+          <p>
+            <b>
+              {problems.length === 1 ? "One file" : `${problems.length} files`} could not be read.
+            </b>{" "}
+            {shown ? "The others were." : "Nothing was read."}
+          </p>
+          <ul className="problem-list">
+            {problems.map((f) => (
+              <li key={f.file}>
+                <span className="mono">{f.file}</span>
+                <div>
+                  {f.what} {f.why}
+                </div>
+                {f.fix && <div className="note">{f.fix}</div>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {note && (
+        <p className="note" role="status">
+          {note}
+        </p>
+      )}
       {loaded.loading && review === undefined && <Loading what="the import" />}
       {applied && <Applied applied={applied} />}
       {!loaded.loading && !applied && (
@@ -88,50 +142,145 @@ export function WorldImport() {
           <section className="card" aria-labelledby="read-title">
             <h2 id="read-title">{shown ? "Read more files" : "Which files describe the company?"}</h2>
             <p className="note">
-              Agent tool configuration (such as .mcp.json) and exported tool lists, OpenAPI descriptions, and Terraform state. Secret values
-              are skipped and never stored; people's names and addresses are not read.
+              A list of the tools an agent connects to (such as .mcp.json), a tool list exported from an MCP server, an OpenAPI description
+              of a service, or Terraform state. A description published on the web can be given by its address: it is fetched once and kept in this world&rsquo;s folder. Secret values are skipped and never stored; people&rsquo;s names and addresses are not
+              read.
             </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const list = paths
-                  .split("\n")
-                  .map((p) => p.trim())
-                  .filter(Boolean);
-                act(
-                  send<ImportReview>("POST", "/world/import", {
-                    ...target,
-                    paths: list,
-                    kind: kind || null,
-                  }),
-                  (r) => {
-                    setReview(r);
-                    setPaths("");
-                  },
-                );
-              }}
-            >
-              <label className="field">
-                Files on this computer: full paths, one per line
-                <textarea rows={4} style={{ width: "100%" }} value={paths} onChange={(e) => setPaths(e.target.value)} spellCheck={false} />
-              </label>
-              <div className="toolbar">
-                <label className="field">
-                  Kind of file
-                  <select value={kind} onChange={(e) => setKind(e.target.value)}>
-                    <option value="">Recognize each file</option>
-                    {(kinds.data ?? []).map((k) => (
-                      <option key={k.name} value={k.name}>
-                        {k.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button type="submit" className={shown ? "" : "primary"} disabled={busy || !paths.trim()}>
-                  Read the files
+            <div className="tabs wide-tabs" role="tablist" aria-label="Where the files are">
+              {(
+                [
+                  ["found", "Found on this computer"],
+                  ["browse", "Browse"],
+                  ["paste", "Paste"],
+                  ["type", "Type a path or address"],
+                ] as const
+              ).map(([value, words]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={how === value}
+                  className={how === value ? "on" : ""}
+                  onClick={() => {
+                    setHow(value);
+                    setPicked([]);
+                  }}
+                >
+                  {words}
                 </button>
+              ))}
+            </div>
+            {how === "found" && (
+              <div className="chooser">
+                {(places.data ?? []).length === 0 ? (
+                  <p className="note">
+                    None of the usual places holds a tool list: this world&rsquo;s folder, your home folder, or an agent app&rsquo;s
+                    settings. Browse for the file, or paste it.
+                  </p>
+                ) : (
+                  <>
+                    <p className="note">Found by name only. Nothing is opened until you choose it.</p>
+                    <ul className="file-list">
+                      {(places.data ?? []).map((f) => (
+                        <li key={f.path}>
+                          <label>
+                            <input type="checkbox" checked={picked.includes(f.path)} onChange={() => toggle(f.path)} />
+                            <span>
+                              <b>{f.label}</b>
+                              <span className="mono note">{f.path}</span>
+                            </span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
               </div>
-            </form>
+            )}
+            {how === "browse" && <FileBrowser picked={picked} toggle={toggle} />}
+            {how === "paste" && (
+              <form
+                className="chooser"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  act(
+                    send<ImportReview>("POST", "/world/import/paste", { ...target, name: pasteName, text: pasted, kind: kind || null }),
+                    (r) => {
+                      setProblems(r.problems);
+                      if (r.problems.length > 0) return;
+                      setReview(r);
+                      setPasted("");
+                      setPasteName("");
+                      const left = r.pasted?.left_out ?? 0;
+                      setNote(
+                        `Kept as ${r.pasted?.path ?? "a file in this world"}.` +
+                          (left > 0 ? ` ${left} ${left === 1 ? "value that looked like a credential was" : "values that looked like credentials were"} left out of it.` : ""),
+                      );
+                    },
+                  );
+                }}
+              >
+                <label className="field">
+                  What to call it
+                  <input type="text" className="mono" value={pasteName} placeholder="helpdesk-api" onChange={(e) => setPasteName(e.target.value.trim())} />
+                </label>
+                <label className="field">
+                  The file&rsquo;s text: JSON or YAML
+                  <textarea rows={10} value={pasted} spellCheck={false} onChange={(e) => setPasted(e.target.value)} />
+                </label>
+                <p className="note">
+                  It is kept as a file in this world&rsquo;s <span className="mono">imports/</span> folder, with anything that looks like
+                  a credential left out.
+                </p>
+                <div className="toolbar">
+                  <button type="submit" className="primary" disabled={busy || !pasted.trim() || !pasteName}>
+                    {busy ? "Reading…" : "Read what was pasted"}
+                  </button>
+                </div>
+              </form>
+            )}
+            {how === "type" && (
+              <form
+                className="chooser"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  read(
+                    paths
+                      .split("\n")
+                      .map((p) => p.trim())
+                      .filter(Boolean),
+                  );
+                }}
+              >
+                <label className="field">
+                  Files on this computer or https addresses, one per line
+                  <textarea rows={4} style={{ width: "100%" }} value={paths} onChange={(e) => setPaths(e.target.value)} spellCheck={false} />
+                </label>
+                <div className="toolbar">
+                  <button type="submit" className={shown ? "" : "primary"} disabled={busy || !paths.trim()}>
+                    {busy ? "Reading…" : "Read the files"}
+                  </button>
+                </div>
+              </form>
+            )}
+            <div className="toolbar chooser-foot">
+              <label className="field">
+                Kind of file
+                <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                  <option value="">Recognize each file</option>
+                  {(kinds.data ?? []).map((k) => (
+                    <option key={k.name} value={k.name}>
+                      {k.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(how === "found" || how === "browse") && (
+                <button type="button" className="primary" disabled={busy || picked.length === 0} onClick={() => read(picked)}>
+                  {busy ? "Reading…" : picked.length > 1 ? `Read ${picked.length} files` : "Read the file"}
+                </button>
+              )}
+            </div>
           </section>
           {shown && <Review review={shown} busy={busy} decide={decide} />}
         </>
@@ -278,6 +427,7 @@ function Row({
       <th scope="row">
         {f.label}
         {f.hostname && <div className="mono note">{f.hostname}</div>}
+        {!f.hostname && f.suggested_hostname && <Hostname finding={f} busy={busy} decide={decide} />}
       </th>
       <td>{f.kind_label}</td>
       <td className="note">{f.sources.join("; ")}</td>
@@ -315,7 +465,87 @@ function Row({
   );
 }
 
+/** Files of the kinds an import reads, by name, in the folders the portal may list. */
+function FileBrowser({ picked, toggle }: { picked: string[]; toggle: (path: string) => void }) {
+  const [at, setAt] = useState("");
+  const found = useApi<FolderList>(`/folders?files=true&path=${encodeURIComponent(at)}`);
+  const list = found.data;
+  return (
+    <div className="chooser">
+      <div className="folder-head">
+        <span className="mono">{list?.path ?? "…"}</span>
+        <button type="button" className="small" disabled={!list?.parent} onClick={() => list?.parent && setAt(list.parent)}>
+          Up
+        </button>
+      </div>
+      <ErrorBox error={found.error} />
+      {list && (
+        <ul className="file-list">
+          {list.folders.length + list.files.length === 0 && <li className="muted">Nothing an import reads is in here.</li>}
+          {list.folders.map((f) => (
+            <li key={f.path}>
+              <button type="button" className="link" onClick={() => setAt(f.path)}>
+                {f.name}/
+              </button>
+            </li>
+          ))}
+          {list.files.map((f) => (
+            <li key={f.path}>
+              <label>
+                <input type="checkbox" checked={picked.includes(f.path)} onChange={() => toggle(f.path)} />
+                <span className="mono">{f.name}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="note">Your home folder and this world&rsquo;s folder. Files are listed by name; none is opened until you read it.</p>
+    </div>
+  );
+}
+
+/** A system no file gave a hostname for: one is suggested, and the person's own is taken. */
+function Hostname({ finding, busy, decide }: { finding: ImportFinding; busy: boolean; decide: (subject: string, decision: string) => void }) {
+  const [host, setHost] = useState(finding.suggested_hostname ?? "");
+  return (
+    <form
+      className="hostname"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (host.trim()) decide(`${finding.id}.hostname`, host.trim());
+      }}
+    >
+      <label className="field">
+        Hostname for {finding.label}
+        <input type="text" className="mono" value={host} onChange={(e) => setHost(e.target.value)} />
+        <span className="note">No file gave one. The agent will reach it at this name.</span>
+      </label>
+      <button type="submit" className="small primary" disabled={busy || !host.trim()}>
+        Use this name
+      </button>
+    </form>
+  );
+}
+
 function Applied({ applied }: { applied: ImportApplied }) {
+  const [job, setJob] = useState<BuildJob>();
+  const [error, setError] = useState<PortalError>();
+  useEffect(() => {
+    if (!job?.running) return;
+    const timer = window.setInterval(() => {
+      get<BuildJob>("/worlds/create")
+        .then(setJob)
+        .catch(() => undefined);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [job?.running]);
+  const build = () => {
+    setError(undefined);
+    send<BuildJob>("POST", "/world/build", {})
+      .then(setJob)
+      .catch((err: unknown) => err instanceof PortalError && setError(err));
+  };
+  const done = job && !job.running && !job.error;
   return (
     <section className="card" aria-labelledby="applied-title">
       <h2 id="applied-title">Applied to mirror.yaml</h2>
@@ -329,14 +559,34 @@ function Applied({ applied }: { applied: ImportApplied }) {
         </ul>
       )}
       <p className="note">
-        Each entry is traced to the facts it came from (<code>mirror world import provenance</code>). The world is rebuilt from the new
-        definition with <code>mirror world create</code>.
+        Each entry is traced to the facts it came from (<code>mirror world import provenance</code>). The world is what the definition
+        says once it is built again: here, or with <code>mirror world create</code>.
       </p>
+      <ErrorBox error={error ?? (job?.error ? new PortalError(400, job.error) : undefined)} />
+      {job && (
+        <ol className="build-steps" aria-label="Building the world" role="status">
+          {job.steps.map((step, i) => (
+            <li key={i}>{step}</li>
+          ))}
+          {job.running && <li>Working…</li>}
+          {done && <li>Built.</li>}
+        </ol>
+      )}
       <div className="toolbar">
-        <Link className="button primary" to="/environment">
+        {!done && (
+          <button type="button" className="primary" disabled={job?.running} onClick={build}>
+            {job?.running ? "Building…" : "Build the world now"}
+          </button>
+        )}
+        <Link className={done ? "button primary" : "button"} to="/environment">
           Open the environment map
         </Link>
       </div>
+      {!job && (
+        <p className="note">
+          Building takes the engine for some minutes and replaces what the last world built on this computer kept there.
+        </p>
+      )}
     </section>
   );
 }

@@ -468,3 +468,187 @@ def test_an_internal_service_s_specification_becomes_a_described_system(project:
     imports.apply_import(project)
     again, _ = load_model(project.manifest_path, Manifest)
     assert again is not None and [a.id for a in again.apps].count("payments-api") == 1
+
+
+# -- reading several files, and text pasted into the portal ---------------------------------
+
+
+def test_one_unreadable_file_does_not_stop_the_others(project: Project, tmp_path: Path) -> None:
+    notes = tmp_path / "notes.json"
+    notes.write_text('{"shopping": ["bread"]}', encoding="utf-8")
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("openapi: [3.1\npaths: {", encoding="utf-8")
+    missing = tmp_path / "gone.json"
+    good = FIXTURES / "payments-api.yaml"
+    # As the command line reads them: the first that cannot be read stops everything.
+    with pytest.raises(MirrorError):
+        imports.import_sources(project, [good, missing])
+    assert imports.peek_import(project) is None
+    # As the portal reads them: each on its own.
+    found = imports.import_sources(project, [notes, good, missing, broken], each=True)
+    assert [s.file for s in found.sources] == ["payments-api.yaml"]
+    said = {Path(p.file).name: p for p in found.problems}
+    assert set(said) == {"notes.json", "gone.json", "broken.yaml"}
+    assert "not a kind of file import reads" in said["notes.json"].what
+    assert "does not exist" in said["gone.json"].what
+    assert all(p.fix for p in found.problems)
+    # What was read is kept; a later reading of the draft has no problems of its own.
+    again = imports.get_import(project)
+    assert [s.file for s in again.sources] == ["payments-api.yaml"]
+    assert again.problems == []
+
+
+def test_nothing_readable_leaves_no_draft(project: Project, tmp_path: Path) -> None:
+    found = imports.import_sources(project, [tmp_path / "gone.json"], each=True)
+    assert found.sources == []
+    assert len(found.problems) == 1
+    assert imports.peek_import(project) is None
+
+
+def test_pasted_text_is_kept_as_a_file_without_its_credentials(project: Project) -> None:
+    text = (FIXTURES / "mcp.json").read_text(encoding="utf-8")
+    assert any(secret in text for secret in SECRETS)
+    path, left_out = imports.keep_pasted(project, "team-tools", text)
+    assert path == project.root / "imports" / "team-tools.json"
+    kept = path.read_text(encoding="utf-8")
+    assert left_out > 0
+    assert not any(secret in kept for secret in SECRETS)
+    assert json.loads(kept)["mcpServers"].keys() == json.loads(text)["mcpServers"].keys()
+    # It is read like any other file.
+    found = imports.import_sources(project, [path], each=True)
+    assert found.problems == []
+    assert found.found > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "says"),
+    [
+        ("../outside", "{}", "cannot name a file"),
+        ("Has Space", "{}", "cannot name a file"),
+        ("tools", "   ", "Nothing was pasted"),
+        ("tools", "{not: [closed", "neither JSON nor YAML"),
+        ("tools", "- one\n- two", "not a description"),
+    ],
+)
+def test_a_paste_that_cannot_be_kept_says_why(
+    project: Project, name: str, text: str, says: str
+) -> None:
+    with pytest.raises(MirrorError, match=says):
+        imports.keep_pasted(project, name, text)
+    assert not (project.root / "imports").exists()
+
+
+# -- a description published at a web address ------------------------------------------------
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Iterator[str]:
+    """The import fixtures and a web page, served from this computer only."""
+    import http.server
+    import threading
+
+    folder = tmp_path / "served"
+    folder.mkdir()
+    for name in ("payments-api.yaml", "mcp.json"):
+        (folder / name).write_bytes((FIXTURES / name).read_bytes())
+    (folder / "docs.html").write_text("<!doctype html><title>API</title>", encoding="utf-8")
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, directory=str(folder), **kwargs)
+
+        def do_GET(self) -> None:
+            if self.path == "/moved.json":
+                self.send_response(302)
+                self.send_header("Location", "/mcp.json")
+                self.end_headers()
+                return
+            super().do_GET()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_description_at_an_address_is_fetched_kept_and_read(
+    project: Project, served: str
+) -> None:
+    found = imports.import_sources(project, [f"{served}/payments-api.yaml"], each=True)
+    assert found.problems == []
+    kept = project.root / "imports" / "127.0.0.1-payments-api.json"
+    assert kept.is_file()
+    assert [s.path for s in found.sources] == [str(kept.resolve())]
+    assert found.found > 0
+    # What is fetched is kept as pasted text is: with its credentials left out.
+    imports.import_sources(project, [f"{served}/mcp.json"], each=True)
+    text = (project.root / "imports" / "127.0.0.1-mcp.json").read_text(encoding="utf-8")
+    assert not any(secret in text for secret in SECRETS)
+
+
+def test_an_address_that_cannot_be_used_says_why(project: Project, served: str) -> None:
+    cases = {
+        f"{served}/docs.html": "is a web page, not a description",
+        f"{served}/nothing-here.json": "The server answered 404",
+        "http://specs.northfield-logistics.com/api.json": "Only https addresses are fetched",
+        "https://ada:secret@specs.northfield-logistics.com/api.json": "holds a sign-in",
+        # Only the address given is asked: it is not followed elsewhere.
+        f"{served}/moved.json": "only the address given is asked",
+        # Addresses a computer keeps for itself are not where a description is published.
+        "https://127.0.0.1/openapi.json": "an address a computer keeps for itself",
+        "https://169.254.169.254/latest/meta-data": "an address a computer keeps for itself",
+        "https://[::1]/openapi.json": "an address a computer keeps for itself",
+    }
+    found = imports.import_sources(project, list(cases), each=True)
+    assert found.sources == []
+    said = {p.file: f"{p.what} {p.why}" for p in found.problems}
+    assert set(said) == set(cases)
+    for address, words in cases.items():
+        assert words in said[address], (address, said[address])
+        assert next(p.fix for p in found.problems if p.file == address)
+    assert not (project.root / "imports").exists()
+    assert imports.peek_import(project) is None
+    with pytest.raises(MirrorError, match="could not be fetched"):
+        imports.import_sources(project, [f"{served}/nothing-here.json"])
+
+
+def test_what_an_address_serves_is_named_after_it() -> None:
+    name = imports._address_name  # pyright: ignore[reportPrivateUsage]
+    assert name("https://api.northfield-logistics.com/v2/openapi.json") == (
+        "api.northfield-logistics.com-openapi"
+    )
+    assert name("https://specs.northfield-logistics.com/") == "specs.northfield-logistics.com"
+    assert imports.is_address(" HTTPS://x.test/a.json")
+    assert not imports.is_address("/Users/ada/https/api.json")
+
+
+def test_a_system_no_file_names_can_be_given_a_hostname(project: Project, tmp_path: Path) -> None:
+    """A description whose server address is a placeholder names no host: the review
+    suggests one under the company's domain, and the admin's own is taken."""
+    spec = _yaml(FIXTURES / "payments-api.yaml")
+    spec["servers"] = [{"url": "https://{your-domain}/payments"}]
+    spec["info"]["title"] = "The Ledger Cloud REST API"
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    found = imports.import_sources(project, [path])
+    (finding,) = [f for f in found.findings if f.kind == "internal-service"]
+    domain = load_model(project.manifest_path, Manifest)[0].company.domain  # pyright: ignore[reportOptionalMemberAccess]
+    assert finding.hostname is None
+    assert finding.suggested_hostname == f"ledger.{domain}"
+    with pytest.raises(MirrorError, match=r"Give it one: .*\.hostname <hostname>"):
+        imports.ready(project)
+    subject = f"{finding.id}.hostname"
+    with pytest.raises(MirrorError, match="is not a hostname"):
+        imports.decide(project, subject, "not a host")
+    after = imports.decide(project, subject, f"Ledger.{domain}.")
+    (given,) = [f for f in after.findings if f.id == finding.id]
+    assert given.hostname == f"ledger.{domain}"
+    assert given.suggested_hostname is None
+    assert "the one you gave" in given.understood
+    imports.ready(project)  # nothing is left to settle

@@ -421,7 +421,7 @@ function Timeline(props: {
           </form>
         </div>
         <ErrorBox error={error} />
-        <div className="table-wrap" style={{ maxHeight: 640, overflowY: "auto" }}>
+        <div className="table-wrap" tabIndex={0} style={{ maxHeight: 640, overflowY: "auto" }}>
           <table className="timeline">
             <thead>
               <tr>

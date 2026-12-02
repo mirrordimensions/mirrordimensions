@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.twins.relay import Relay
@@ -92,6 +92,59 @@ DeliveryNeeds = Callable[[dict[str, Any]], dict[str, list[str]]]
 EventCheck = Callable[[RunContext, dict[str, Any], list[dict[str, Any]]], CheckOutcome]
 
 
+# What an operation's argument holds, so a scenario can be checked before a run and a form
+# can offer the right field for it (decision 0037).
+ArgKind = Literal[
+    "repo",  # a repository of the company, by name
+    "channel",  # a chat channel, by name
+    "person",  # {role: ...} or {person: ...}
+    "people",  # a list of people or usernames
+    "path",  # a file's path in a repository
+    "text",  # one line
+    "long-text",  # several lines, written as a person would write them
+    "number",
+    "yes-no",
+    "words",  # a list of short texts
+    "name",  # a name the scenario gives something it makes
+    "key",  # a name for what this step makes, used later as {{ key.field }}
+    "made",  # something an earlier step made, by its key, or a number
+    "choice",
+    "fields",  # field: value pairs
+    "files",  # path: content pairs
+    "comments",  # a list of {author, body}
+    "system",  # a system of the world, by its id
+    "collection",  # a collection of a described system
+    "device",
+    "site",
+]
+
+
+@dataclass(frozen=True)
+class Arg:
+    """One argument of a scenario operation."""
+
+    name: str
+    kind: ArgKind
+    help: str = ""
+    required: bool = False
+    choices: tuple[str, ...] = ()
+    default: str | None = None
+    # Needed only when another argument has this value: ("patch", "replace").
+    when: tuple[str, str] | None = None
+    # One of several that can stand for each other: at least one of the group is needed.
+    one_of: str = ""
+
+
+@dataclass(frozen=True)
+class OpSpec:
+    """What an operation does, in a few words, and the arguments it takes."""
+
+    summary: str
+    args: tuple[Arg, ...] = ()
+    # What a step given a `key` records, for templates: ("number", "repo").
+    records: tuple[str, ...] = ()
+
+
 @dataclass
 class Operations:
     """A twin's scenario vocabulary (build spec, "Scenario file"): named overlay steps,
@@ -102,6 +155,17 @@ class Operations:
     delivery_needs: dict[str, DeliveryNeeds] = field(default_factory=dict[str, DeliveryNeeds])
     checks: dict[str, StateCheck] = field(default_factory=dict[str, StateCheck])
     event_checks: dict[str, EventCheck] = field(default_factory=dict[str, EventCheck])
+    # Each operation's arguments, by "<table>.<name>": "overlays.commit", "checks.issue_closed".
+    specs: dict[str, OpSpec] = field(default_factory=dict[str, OpSpec])
+    # Each operation in plain words, by the same key: (a name to choose it by, one step as a
+    # sentence with `{argument}` holes and optional parts in square brackets).
+    words: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    # The names an allowed change can be narrowed by: `gitea: {repo: ..., path: ...}`.
+    scopes: tuple[str, ...] = ()
+    # What the delivery records for later templates and checks: {"issue_assigned": ("delivered", ("repo", "number"))}.
+    delivers: dict[str, tuple[str, tuple[str, ...]]] = field(
+        default_factory=dict[str, tuple[str, tuple[str, ...]]]
+    )
 
 
 @dataclass(frozen=True)
