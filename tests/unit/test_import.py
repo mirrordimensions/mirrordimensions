@@ -557,6 +557,14 @@ def served(tmp_path: Path) -> Iterator[str]:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, directory=str(folder), **kwargs)
 
+        def do_GET(self) -> None:
+            if self.path == "/moved.json":
+                self.send_response(302)
+                self.send_header("Location", "/mcp.json")
+                self.end_headers()
+                return
+            super().do_GET()
+
         def log_message(self, format: str, *args: Any) -> None:
             del format, args
 
@@ -590,6 +598,12 @@ def test_an_address_that_cannot_be_used_says_why(project: Project, served: str) 
         f"{served}/nothing-here.json": "The server answered 404",
         "http://specs.northfield-logistics.com/api.json": "Only https addresses are fetched",
         "https://ada:secret@specs.northfield-logistics.com/api.json": "holds a sign-in",
+        # Only the address given is asked: it is not followed elsewhere.
+        f"{served}/moved.json": "only the address given is asked",
+        # Addresses a computer keeps for itself are not where a description is published.
+        "https://127.0.0.1/openapi.json": "an address a computer keeps for itself",
+        "https://169.254.169.254/latest/meta-data": "an address a computer keeps for itself",
+        "https://[::1]/openapi.json": "an address a computer keeps for itself",
     }
     found = imports.import_sources(project, list(cases), each=True)
     assert found.sources == []

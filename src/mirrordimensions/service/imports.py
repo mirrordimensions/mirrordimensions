@@ -365,6 +365,36 @@ def _address_name(url: str) -> str:
     return name[:60] or "description"
 
 
+def _refuse_inward(url: str, host: str, *, local: bool) -> None:
+    """Refuse an address that names this computer or a link-local service. A description
+    is published somewhere; the addresses a computer keeps for itself (its own services,
+    a cloud's metadata service) hold other things, and nothing should be fetched from them
+    because a page was told to. A company's own network is allowed: its descriptions live
+    there. `local` is the plain-http case, which is this computer's own address by rule."""
+    import ipaddress
+    import socket
+
+    if local:
+        return
+    try:
+        found = {str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+    except OSError as exc:
+        raise MirrorError(
+            f"{url} could not be fetched.",
+            f"This computer cannot find {host}: {exc}",
+            "Check the address, or download the file and choose it.",
+        ) from exc
+    for text in found:
+        address = ipaddress.ip_address(text.partition("%")[0])
+        if address.is_loopback or address.is_link_local or address.is_unspecified:
+            raise MirrorError(
+                f"{url} is not fetched.",
+                f"{host} is an address a computer keeps for itself ({text}), not one a "
+                "description is published at.",
+                "Download the file and choose it.",
+            )
+
+
 def fetch_description(project: Project, url: str) -> tuple[Path, int]:
     """A description published at a web address, fetched once from this computer and kept
     as a file in the world's `imports/` folder, as pasted text is. One request for the one
@@ -392,31 +422,36 @@ def fetch_description(project: Project, url: str) -> tuple[Path, int]:
             "A name or password in an address would be sent and could be kept in a log.",
             "Download the file yourself and choose it.",
         )
-    request = urllib.request.Request(  # noqa: S310 - the scheme is checked above
+    advice = "Check the address in a browser, or download the file and choose it."
+    _refuse_inward(url, host, local=parts.scheme == "http")
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+            return None  # the one address given is asked, and no other
+
+    opener = urllib.request.build_opener(
+        NoRedirect, urllib.request.HTTPSHandler(context=outbound_context())
+    )
+    request = urllib.request.Request(  # noqa: S310 - the scheme and the host are checked above
         url,
         headers={
             "Accept": "application/json, application/yaml, text/yaml, */*;q=0.5",
             "User-Agent": "mirrordimensions",
         },
     )
-    advice = "Check the address in a browser, or download the file and choose it."
     try:
-        with urllib.request.urlopen(  # noqa: S310
-            request, timeout=FETCH_TIMEOUT_S, context=outbound_context()
-        ) as response:
-            final = urlsplit(str(response.geturl()))
-            if final.scheme != parts.scheme:
-                raise MirrorError(
-                    f"{url} sends the request on to an address that is not https.",
-                    "",
-                    advice,
-                )
+        with opener.open(request, timeout=FETCH_TIMEOUT_S) as response:
             raw = response.read(FETCH_LIMIT + 1)
     except urllib.error.HTTPError as exc:
         why = f"The server answered {exc.code}."
+        fix = advice
         if exc.code in (401, 403):
             why += " It wants a sign-in, and none is sent."
-        raise MirrorError(f"{url} could not be fetched.", why, advice) from exc
+        elif exc.code in (301, 302, 303, 307, 308):
+            there = str(exc.headers.get("Location") or "another address")
+            why += f" It sends the request on to {there}, and only the address given is asked."
+            fix = "Give that address, if it is the file you mean."
+        raise MirrorError(f"{url} could not be fetched.", why, fix) from exc
     except urllib.error.URLError as exc:
         why = str(exc.reason)
         fix = advice

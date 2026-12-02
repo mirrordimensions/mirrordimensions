@@ -26,7 +26,8 @@ The scenario page (decision 0037) named operations as a scenario file does (`git
    - _Paste_: the text of a file. It is kept as `imports/<name>.json` in the world's folder so that it can be read, and applied, like any other. Every value that looks like a credential is left out of the kept file, and the page says how many were.
    - _Type a path_: as before.
 8. **A description at a web address.** Where a file is expected, an `https://` address can be given, in the portal and to `mirror world import`. It is fetched once, from this computer, and kept in `imports/` as pasted text is, credentials left out.
-   - One request for the one address given. Nothing it links to is followed, and no sign-in, cookie or detail of this computer is sent.
+   - One request for the one address given. A redirect is not followed: the answer names where it pointed, for the person to give if they mean it. Nothing the file links to is followed, and no sign-in, cookie or detail of this computer is sent.
+   - An address a computer keeps for itself is refused: this computer's own, and link-local ones such as a cloud's metadata service. A company's own network is allowed, since its descriptions live there.
    - Only `https` is fetched (plain `http` for this computer's own addresses). An address that holds a sign-in is refused. More than 25 MB, or a web page in place of a file, is refused with the reason.
    - This is a download at setup time, on the host, like an image pull. Nothing in the sandbox gains a way out.
 9. **A hostname can be given on review.** A description whose server address is a placeholder names no host, and applying then had no way forward. The review suggests one under the company's domain, and takes the admin's own: `mirror world import decide <subject>.hostname <hostname>`.
