@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import { checkEvent } from "./screens/RunDetail";
-import { layout } from "./screens/Environment";
+import { lanes } from "./screens/Environment";
 import type { Graph } from "./types";
 
 const graph: Graph = {
@@ -16,22 +16,34 @@ const graph: Graph = {
   edges: [],
 };
 
-describe("the environment map's layout", () => {
-  it("is computed left to right and is the same every time", () => {
-    const first = layout(graph);
-    expect(layout(graph)).toEqual(first);
-    const x = Object.fromEntries(first.placed.map((n) => [n.id, n.x]));
-    expect(x["agent:a"]).toBeLessThan(x["gateway"]!);
-    expect(x["gateway"]).toBeLessThan(x["system:code"]!);
-    const code = first.placed.find((n) => n.id === "system:code")!;
-    const chat = first.placed.find((n) => n.id === "system:chat")!;
-    expect(chat.y).toBeGreaterThan(code.y);
-    // The one agent is centred against the two systems.
-    const agent = first.placed.find((n) => n.id === "agent:a")!;
-    expect(agent.y).toBeCloseTo((code.y + chat.y) / 2);
-    // Devices sit to the right of the systems they are reached through.
-    expect(x["device:door"]).toBeGreaterThan(x["system:code"]!);
-    expect(first.width).toBeGreaterThan(x["device:door"]!);
+describe("the environment map's lanes", () => {
+  it("puts each thing in its lane, and each system under what it is", () => {
+    const system = graph.nodes.find((n) => n.id === "system:code")!;
+    const more: Graph = {
+      ...graph,
+      nodes: [
+        ...graph.nodes,
+        { ...system, id: "system:crm", group: "described", built_as: "real software" },
+        { ...system, id: "system:sso", group: "unbuilt", built_as: "unavailable" },
+        { ...system, id: "system:old", group: null, built_as: "unavailable" },
+        { ...system, id: "model:m", kind: "model" },
+      ],
+    };
+    const found = lanes(more);
+    expect(lanes(more)).toEqual(found);
+    expect(found.agents.map((n) => n.id)).toEqual(["agent:a"]);
+    expect(found.gateway?.id).toBe("gateway");
+    expect(found.devices.map((n) => n.id)).toEqual(["device:door"]);
+    expect(found.models.map((n) => n.id)).toEqual(["model:m"]);
+    // Groups come in a fixed order, hold only their own, and an empty one is not shown.
+    expect(found.groups.map((g) => g.key)).toEqual(["software", "described", "unbuilt"]);
+    const ids = (key: string) => found.groups.find((g) => g.key === key)!.nodes.map((n) => n.id);
+    expect(ids("software")).toEqual(["system:code", "system:chat"]);
+    expect(ids("described")).toEqual(["system:crm"]);
+    // A graph from before groups were sent still tells a system that is not built.
+    expect(ids("unbuilt")).toEqual(["system:sso", "system:old"]);
+    const all = found.groups.flatMap((g) => g.nodes);
+    expect(all.length).toBe(more.nodes.filter((n) => n.kind === "system").length);
   });
 });
 

@@ -91,6 +91,29 @@ def list_worlds(current: Project) -> list[WorldEntry]:
     return sorted(seen.values(), key=lambda w: (not w.current, w.name))
 
 
+def _start_from_industry(draft: worlddef.Draft, industry: str) -> None:
+    """The world starts from an industry: the systems such a company usually runs, and a
+    company named for it. No particular industry gives code hosting and team chat."""
+    from mirrordimensions.world import profile as profiles
+
+    found = profiles.match(industry) if industry.strip() else profiles.load()
+    if found is None:
+        raise MirrorError(
+            f"{industry!r} is not an industry the mirror has a profile for.",
+            "",
+            "Choose one from the list.",
+        )
+    proposal = worlddef.propose(found.slug, draft.substitute)
+    if found.slug != profiles.GENERAL and proposal is not None:
+        draft.systems, draft.template = list(proposal.systems), None
+    else:
+        draft.systems, draft.template = None, next(iter(worlddef.TEMPLATES))
+    draft.imported = False
+    if draft.industry != found.slug or draft.company is None:
+        draft.company = suggest_company(draft.seed, found.slug, attempt=draft.attempt)
+    draft.industry = found.slug
+
+
 def resolve_folder(current: Project, folder: str) -> Path:
     """A folder the admin typed: absolute, or a name beside the current world."""
     text = folder.strip()
@@ -224,6 +247,11 @@ class DraftFields(BaseModel):
 
     template: str | None = None
     systems: list[str] | None = None
+    start_industry: str | None = Field(
+        default=None,
+        description="Start from this industry and the systems it usually runs; "
+        "empty for no particular industry",
+    )
     company_name: str | None = None
     domain: str | None = None
     industry: str | None = None
@@ -250,11 +278,13 @@ def update_draft(current: Project, folder: str, fields: DraftFields) -> WorldDra
                 "",
             )
         draft.template, draft.systems, draft.imported = fields.template, None, False
+        draft.industry = None
     if fields.systems is not None:
         names = [n.strip() for n in fields.systems if n.strip()]
         if not names:
             raise MirrorError("Name at least one system.", "", "Such as: gitea, mattermost")
         draft.systems, draft.template, draft.imported = names, None, False
+        draft.industry = None
     if fields.imported:
         if imports.peek_import(Project(root=root)) is None:
             raise MirrorError(
@@ -264,13 +294,18 @@ def update_draft(current: Project, folder: str, fields: DraftFields) -> WorldDra
             )
         imports.ready(Project(root=root))
         draft.imported, draft.template, draft.systems = True, None, None
+        draft.industry = None
+    if fields.start_industry is not None:
+        _start_from_industry(draft, fields.start_industry)
     if fields.seed is not None and fields.seed != draft.seed:
         draft.seed, draft.attempt, draft.company = fields.seed, 0, None
+        if draft.industry:
+            draft.company = suggest_company(draft.seed, draft.industry)
     if fields.another_company:
         if draft.imported:
             imports.keep_company(Project(root=root))
         draft.attempt += 1
-        draft.company = suggest_company(draft.seed, attempt=draft.attempt)
+        draft.company = suggest_company(draft.seed, draft.industry, attempt=draft.attempt)
     if fields.company_name or fields.domain or fields.industry:
         base = draft.company or suggest_company(draft.seed, attempt=draft.attempt)
         name = (fields.company_name or base.name).strip()
@@ -350,6 +385,42 @@ def import_project(current: Project, folder: str | None, *, prepare: bool = True
         draft.company = suggest_company(draft.seed, attempt=draft.attempt)
         worlddef.save_draft(root, draft)
     return Project(root=root)
+
+
+def move_import(current: Project, source: str | None, target: str | None, *, new: bool) -> Path:
+    """Take the import under way in one world to another: an existing world, or a new one
+    the wizard then defines. Its files are read again there, since a review compares them
+    with the world they are for, and the decisions made so far go with them."""
+    import shutil
+
+    here = import_project(current, source, prepare=False)
+    draft = imports.load_draft(here)
+    if draft is None or not draft.sources:
+        raise MirrorError("Nothing has been imported yet.", "", "Read a file first.")
+    root = resolve_folder(current, target) if target else current.root.resolve()
+    if root == here.root.resolve():
+        return root
+    if new:
+        open_draft(current, str(root))
+    elif not (root / MANIFEST).is_file():
+        raise MirrorError(f"There is no world in {root}.", "", "Choose one from the list.")
+    there = import_project(current, str(root))
+    kept = (here.root / "imports").resolve()
+    for read in draft.sources:
+        path = Path(read.path)
+        if path.resolve().parent == kept:
+            # Pasted or fetched: the file lives in the first world's folder. A copy goes
+            # with the import, so the other world does not depend on this one.
+            (there.root / "imports").mkdir(parents=True, exist_ok=True)
+            path = Path(shutil.copy2(path, there.root / "imports" / path.name))
+        imports.import_sources(there, [path], read.importer)
+    for subject, decision in {**draft.decisions, **draft.settled}.items():
+        try:
+            imports.decide(there, subject, decision)
+        except MirrorError:
+            continue  # the other world reads it differently: it is asked again there
+    imports.discard_import(here)
+    return there.root.resolve()
 
 
 def read_import(

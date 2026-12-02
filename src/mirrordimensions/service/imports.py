@@ -365,19 +365,24 @@ def _address_name(url: str) -> str:
     return name[:60] or "description"
 
 
-def _refuse_inward(url: str, host: str, *, local: bool) -> None:
+def _refuse_inward(url: str, host: str, *, local: bool) -> str | None:
     """Refuse an address that names this computer or a link-local service. A description
     is published somewhere; the addresses a computer keeps for itself (its own services,
     a cloud's metadata service) hold other things, and nothing should be fetched from them
     because a page was told to. A company's own network is allowed: its descriptions live
-    there. `local` is the plain-http case, which is this computer's own address by rule."""
+    there. `local` is the plain-http case, which is this computer's own address by rule.
+    Returns the address that was checked, for the request to be made to: asking the name
+    again could be given another answer."""
     import ipaddress
     import socket
 
     if local:
-        return
+        return None
     try:
-        found = {str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+        found = sorted(
+            {str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)},
+            key=lambda text: (":" in text, text),  # an IPv4 address first, then by its text
+        )
     except OSError as exc:
         raise MirrorError(
             f"{url} could not be fetched.",
@@ -393,6 +398,26 @@ def _refuse_inward(url: str, host: str, *, local: bool) -> None:
                 "description is published at.",
                 "Download the file and choose it.",
             )
+    return found[0] if found else None
+
+
+def _pinned_https(context: Any, address: str) -> Any:
+    """An HTTPS handler whose connection goes to the address already checked, while the
+    certificate is still verified against the name that was asked for."""
+    import http.client
+    import socket
+    import urllib.request
+
+    class Connection(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            raw = socket.create_connection((address.partition("%")[0], self.port), self.timeout)
+            self.sock = context.wrap_socket(raw, server_hostname=self.host)
+
+    class Handler(urllib.request.HTTPSHandler):
+        def https_open(self, req: Any) -> Any:
+            return self.do_open(Connection, req, context=context)
+
+    return Handler(context=context)
 
 
 def fetch_description(project: Project, url: str) -> tuple[Path, int]:
@@ -423,15 +448,23 @@ def fetch_description(project: Project, url: str) -> tuple[Path, int]:
             "Download the file yourself and choose it.",
         )
     advice = "Check the address in a browser, or download the file and choose it."
-    _refuse_inward(url, host, local=parts.scheme == "http")
+    checked = _refuse_inward(url, host, local=parts.scheme == "http")
+    context = outbound_context()
+    # Through a proxy the proxy looks the name up, and the connection is to the proxy.
+    proxied = bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(
+        host
+    )
+    https = (
+        _pinned_https(context, checked)
+        if checked is not None and not proxied
+        else urllib.request.HTTPSHandler(context=context)
+    )
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
             return None  # the one address given is asked, and no other
 
-    opener = urllib.request.build_opener(
-        NoRedirect, urllib.request.HTTPSHandler(context=outbound_context())
-    )
+    opener = urllib.request.build_opener(NoRedirect, https)
     request = urllib.request.Request(  # noqa: S310 - the scheme and the host are checked above
         url,
         headers={

@@ -20,6 +20,7 @@ the browser-side gaps a token alone leaves:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import html
 import json
@@ -28,6 +29,7 @@ import secrets
 import threading
 import webbrowser
 from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,10 +60,12 @@ from mirrordimensions.service import seed as seed_svc
 from mirrordimensions.service import systems as systems_svc
 from mirrordimensions.service import usecases as usecases_svc
 from mirrordimensions.service import world as world_svc
+from mirrordimensions.service import worlddef as worlddef_svc
 from mirrordimensions.service import worlds as worlds_svc
 from mirrordimensions.service.changes import Change
 from mirrordimensions.trace import steps as steps_mod
 from mirrordimensions.trace import timeline
+from mirrordimensions.world import profile as profile_mod
 
 HOST = "127.0.0.1"
 COOKIE = "mirror_portal"
@@ -330,6 +334,22 @@ class ImportTarget(BaseModel):
     folder: str | None = None
 
 
+class SystemDescription(BaseModel):
+    source: str = Field(default="", description="A file on this computer, or an https address")
+    text: str = Field(default="", description="The description itself, pasted")
+
+
+class ImportMove(BaseModel):
+    folder: str | None = Field(default=None, description="The world the import is in now")
+    to: str | None = Field(default=None, description="The world it is for; none for this one")
+    new: bool = Field(default=False, description="A world not yet defined, named by `to`")
+
+
+class ImportMoved(BaseModel):
+    folder: str = Field(description="Where the import now is; empty for the world served")
+    wizard: bool
+
+
 class SeedRead(BaseModel):
     folder: str | None = Field(default=None, description="A world the wizard is defining")
     path: str = Field(description="The seed folder, on this machine; read in place")
@@ -364,8 +384,39 @@ class ScenarioDraft(BaseModel):
     replace: bool = False
 
 
-class ScenarioStart(BaseModel):
+class IndustryChoice(BaseModel):
     id: str
+    name: str
+    group: str
+    aliases: list[str]
+    description: str
+    systems: list[worlddef_svc.SystemPlan] = Field(
+        description="What it brings, each with how the world holds it"
+    )
+
+
+@cache
+def _industries() -> list[IndustryChoice]:
+    """Every industry a world can start from, with the systems it brings. The same for
+    every world, so worked out once."""
+    found: list[IndustryChoice] = []
+    for p in profile_mod.choices():
+        found.append(
+            IndustryChoice(
+                id=p.slug,
+                name=p.name,
+                group=p.group,
+                aliases=p.aliases,
+                description=p.description,
+                systems=worlddef_svc.system_plan(p.typical),
+            )
+        )
+    return found
+
+
+class ScenarioStart(BaseModel):
+    name: str = Field(default="", description="What the person calls it; the id is made from it")
+    id: str = Field(default="", description="An id of your choosing, in place of one made")
     source: str | None = Field(default=None, description="Copy this scenario")
     variant_of: str | None = None
     tools: list[str] = Field(default_factory=list[str])
@@ -666,6 +717,10 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     def get_worlds() -> list[worlds_svc.WorldEntry]:  # pyright: ignore[reportUnusedFunction]
         return worlds_svc.list_worlds(holder.project)
 
+    @app.get(f"{api}/worlds/industries")
+    def get_industries() -> list[IndustryChoice]:  # pyright: ignore[reportUnusedFunction]
+        return _industries()
+
     @app.post(f"{api}/worlds/switch")
     def post_switch(body: Folder) -> worlds_svc.WorldEntry:  # pyright: ignore[reportUnusedFunction]
         _quiet_engine()
@@ -934,6 +989,34 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         changes = worlds_svc.apply_import(project)
         return ImportApplied(changes=changes, wizard=worlds_svc.defining(project))
 
+    @app.post(f"{api}/systems/{{system_id}}/description")
+    def post_system_description(  # pyright: ignore[reportUnusedFunction]
+        system_id: str, body: SystemDescription
+    ) -> systems_svc.Described:
+        """A description for a system the world names and cannot build: a file here, one
+        published at an address, or its text. The system is then simulated from it."""
+        project = holder.project
+        if body.text.strip():
+            spec, _ = imports_svc.keep_pasted(project, system_id, body.text)
+        elif imports_svc.is_address(body.source):
+            spec, _ = imports_svc.fetch_description(project, body.source)
+        elif body.source.strip():
+            spec = Path(body.source.strip()).expanduser()
+        else:
+            raise MirrorError(
+                "No description was given.", "", "Give a file, an https address, or paste it."
+            )
+        return systems_svc.describe(project, system_id, spec)
+
+    @app.post(f"{api}/world/import/move")
+    def post_import_move(body: ImportMove) -> ImportMoved:  # pyright: ignore[reportUnusedFunction]
+        root = worlds_svc.move_import(holder.project, body.folder, body.to, new=body.new)
+        served = root == holder.project.root.resolve()
+        return ImportMoved(
+            folder="" if served else str(root),
+            wizard=worlds_svc.defining(Project(root=root)),
+        )
+
     @app.delete(f"{api}/world/import")
     def delete_import(folder: str | None = None) -> Response:  # pyright: ignore[reportUnusedFunction]
         imports_svc.discard_import(_importing(folder, prepare=False))
@@ -988,12 +1071,18 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
     @app.post(f"{api}/scenarios/start")
     def post_scenario_start(body: ScenarioStart) -> ScenarioChecked:  # pyright: ignore[reportUnusedFunction]
+        name = " ".join(body.name.split())
+        if not (body.id or name):
+            raise MirrorError("A scenario needs a name.", "", "Give it a name.")
+        new_id = body.id or authoring_svc.id_for(holder.project, name)
         if body.source:
-            data = authoring_svc.copy_of(holder.project, body.source, body.id)
+            data = authoring_svc.copy_of(holder.project, body.source, new_id)
         elif body.variant_of:
-            data = authoring_svc.variant_of(holder.project, body.variant_of, body.id, body.tools)
+            data = authoring_svc.variant_of(holder.project, body.variant_of, new_id, body.tools)
         else:
-            data = authoring_svc.blank(body.id, title="")
+            data = authoring_svc.blank(new_id, title=name)
+        if name:
+            data["title"] = name
         return checked(data)
 
     def checked(data: dict[str, Any], text: str | None = None) -> ScenarioChecked:
@@ -1225,6 +1314,13 @@ async def _sse_steps(request: Request, path: Path, ctx: steps_mod.Context) -> As
             yield END
 
 
+def _warm(project: Project) -> None:
+    """Read the world's definition once, so the first page does not wait for it. Whatever
+    is wrong with it is said by the page that shows it, not here."""
+    with contextlib.suppress(Exception):  # a page reports it; this only saves a wait
+        health_svc.health(project, containers=False)
+
+
 def serve(
     project: Project,
     *,
@@ -1237,6 +1333,8 @@ def serve(
     token = token or secrets.token_urlsafe(24)
     app = create_app(project, token, port)
     address = f"http://{HOST}:{port}/?token={token}"
+    # A world's descriptions are read while the browser opens, not when the first page asks.
+    threading.Thread(target=_warm, args=(project,), daemon=True).start()
     config = uvicorn.Config(app, host=HOST, port=port, log_level="warning", access_log=False)
     server = uvicorn.Server(config)
     say(f"Portal for {project.root.name} at {address}")

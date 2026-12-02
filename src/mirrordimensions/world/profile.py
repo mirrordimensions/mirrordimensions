@@ -184,7 +184,10 @@ class Profile(StrictModel):
     )
 
 
+@cache
 def _load(slug: str) -> dict[str, Any]:
+    """One profile's file, read once: every industry builds on the general profile, which
+    is large, and nothing changes what was read."""
     resource = files("mirrordimensions.world.industries").joinpath(f"{slug}.yaml")
     if not resource.is_file():
         raise MirrorError(
@@ -303,6 +306,54 @@ def available() -> list[str]:
     return sorted(
         p.name.removesuffix(".yaml") for p in folder.iterdir() if p.name.endswith(".yaml")
     )
+
+
+class Choice(StrictModel):
+    """An industry as a list offers it: what it is called and what it usually runs."""
+
+    slug: str
+    name: str
+    group: str
+    aliases: list[str] = Field(default_factory=list[str])
+    description: str
+    typical: list[str] = Field(default_factory=list[str])
+
+
+_HEADING = ("slug", "name", "group", "aliases", "description", "systems")
+
+
+def _heading(slug: str) -> dict[str, Any]:
+    """The few top-level entries of a profile's file a list needs, read without the rest:
+    a profile is long, and reading all of every one takes seconds."""
+    text = files("mirrordimensions.world.industries").joinpath(f"{slug}.yaml").read_text("utf-8")
+    kept: list[str] = []
+    keep = False
+    for line in text.splitlines():
+        if line[:1] not in ("", " ", "#", "-"):
+            keep = line.split(":", 1)[0] in _HEADING
+        if keep:
+            kept.append(line)
+    loaded: Any = YAML(typ="safe").load("\n".join(kept))  # pyright: ignore[reportUnknownMemberType]
+    return dict(loaded or {})
+
+
+@cache
+def choices() -> tuple[Choice, ...]:
+    """Every industry a company can be given, by its group and then its name."""
+
+    def typical(head: dict[str, Any]) -> list[str]:
+        systems: dict[str, Any] = head.pop("systems", None) or {}
+        names: list[Any] = systems.get("typical") or []
+        return [str(name) for name in names]
+
+    general = typical(_heading(GENERAL))
+    found: list[Choice] = []
+    for slug in available():
+        if slug == GENERAL:
+            continue
+        head = _heading(slug)
+        found.append(Choice(typical=typical(head) or general, **head))
+    return tuple(sorted(found, key=lambda c: (c.group, c.name)))
 
 
 def _key(text: str) -> str:

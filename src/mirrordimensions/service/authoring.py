@@ -1126,6 +1126,21 @@ def _own_file(project: Project, scenario_id: str) -> Path | None:
     return None
 
 
+def id_for(project: Project, name: str) -> str:
+    """An id for a scenario from the name a person gave it: its words in lower case with
+    hyphens, and a number after it when a scenario already has that id."""
+    words = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not words[:1].isalpha():
+        words = f"scenario-{words}".rstrip("-")
+    base = words[:56].rstrip("-")
+    taken = set(scenario_mod.available(project.scenarios_dir))
+    found, n = base, 1
+    while found in taken:
+        n += 1
+        found = f"{base}-{n}"
+    return found
+
+
 def copy_of(project: Project, source: str, new_id: str) -> dict[str, Any]:
     """An existing scenario as a file of your own, written with this world's names."""
     known = scenario_mod.available(project.scenarios_dir)

@@ -18,6 +18,8 @@ export interface GraphNode {
   product: string | null;
   visibility: string | null;
   built_as: string | null;
+  group?: "software" | "described" | "tools" | "page" | "unbuilt" | null;
+  mode?: string | null;
   granted_to: string[];
   location: string | null;
   column: number;
@@ -33,6 +35,8 @@ export interface GraphEdge {
 
 export interface Graph {
   project: string;
+  company?: string;
+  domain?: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
@@ -371,6 +375,7 @@ export interface WorldDraft {
   company: { name: string; domain: string; industry: string } | null;
   template: string | null;
   systems: string[] | null;
+  industry: string | null;
   people: number | null;
   history: number | null;
   tidiness: "tidy" | "realistic" | "messy";

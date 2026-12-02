@@ -9,6 +9,7 @@ paths, operation ids and summaries.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,6 +17,26 @@ from mirrordimensions.importers import ImportResult
 from mirrordimensions.importers._common import fact, host_of, product, subject_for
 
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+
+
+_STAND_IN = re.compile(
+    r"^(your|my|some|sample)[-_]?"
+    r"(domain|company|org|organization|instance|subdomain|site|tenant|server|host|workspace"
+    r"|account|api|name)$"
+)
+
+
+def placeholder(host: str) -> bool:
+    """Whether a server address is a stand-in for the reader's own (`your-domain.atlassian.net`,
+    `api.example.com`) and so names no host a system could be given. A description published
+    for many customers is written this way, and the world's own hostname is asked for."""
+    labels = host.lower().split(".")
+    reserved = labels[-1] in ("example", "test", "invalid", "localhost") or (
+        len(labels) >= 2 and labels[-2] == "example" and labels[-1] in ("com", "org", "net")
+    )
+    return reserved or any(
+        _STAND_IN.match(label) or label in ("example", "placeholder") for label in labels
+    )
 
 
 class OpenApi:
@@ -46,7 +67,7 @@ class OpenApi:
                     "{" + var + "}", str(cast(dict[str, Any], spec).get("default", ""))
                 )
             found = host_of(url)
-            if found:
+            if found and not placeholder(found[0]):
                 out.facts.append(
                     fact(
                         self.name,

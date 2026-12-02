@@ -7,7 +7,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { PortalError, get, send, useApi } from "../api";
-import type { BuildJob, FolderList, ImportApplied, ImportConflict, ImportFinding, ImportReview } from "../types";
+import type { BuildJob, FolderList, ImportApplied, ImportConflict, ImportFinding, ImportReview, WorldEntry } from "../types";
 import { ErrorBox, Loading, PageHead } from "../ui";
 import { WorldTabs } from "./Worlds";
 
@@ -23,7 +23,7 @@ export function WorldImport() {
   const places = useApi<{ label: string; path: string }[]>("/world/import/places");
   const [paths, setPaths] = useState("");
   const [kind, setKind] = useState("");
-  const [how, setHow] = useState<"found" | "browse" | "paste" | "type">("found");
+  const [how, setHow] = useState<"found" | "browse" | "upload" | "paste" | "type">("found");
   const [picked, setPicked] = useState<string[]>([]);
   const [pasted, setPasted] = useState("");
   const [pasteName, setPasteName] = useState("");
@@ -31,6 +31,13 @@ export function WorldImport() {
   const [applied, setApplied] = useState<ImportApplied>();
   const [problems, setProblems] = useState<ImportReview["problems"]>([]);
   const [note, setNote] = useState("");
+  const worlds = useApi<WorldEntry[]>("/worlds");
+  // Another world's import is another review: what was shown belongs to the last one.
+  useEffect(() => {
+    setReview(undefined);
+    setApplied(undefined);
+    setProblems([]);
+  }, [folder]);
 
   const shown = review !== undefined ? review : loaded.data;
   const fail = (err: unknown) => err instanceof PortalError && setError(err);
@@ -47,6 +54,19 @@ export function WorldImport() {
     act(send<ImportReview>("PATCH", `/world/import/findings/${encodeURIComponent(subject)}`, { ...target, decision }), setReview);
 
   const wizard = `/worlds/new?folder=${encodeURIComponent(folder)}`;
+  const entry = (worlds.data ?? []).find((w) => (folder ? w.folder === folder || w.name === folder : w.current));
+  const defining = folder !== "" && (entry === undefined || entry.state === "draft");
+  const page = (to: string) => navigate(to ? `/worlds/import?folder=${encodeURIComponent(to)}` : "/worlds/import");
+  /** The import goes to another world: with what was read so far, when something was. */
+  const retarget = (to: string, fresh: boolean) => {
+    if (shown)
+      act(send<{ folder: string }>("POST", "/world/import/move", { ...target, to: to || null, new: fresh }), (moved) => {
+        setNote("The files were read again for that world.");
+        page(moved.folder);
+      });
+    else if (fresh) act(send<unknown>("POST", "/worlds/draft", { folder: to }), () => page(to));
+    else page(to);
+  };
   const toggle = (path: string) => setPicked(picked.includes(path) ? picked.filter((p) => p !== path) : [...picked, path]);
   const read = (list: string[]) =>
     act(send<ImportReview>("POST", "/world/import", { ...target, paths: list, kind: kind || null }), (r) => {
@@ -57,13 +77,42 @@ export function WorldImport() {
       setPaths("");
       setPicked([]);
     });
+  /** Files chosen with the computer's own picker: each is read here and kept as pasted text is. */
+  const upload = async (files: File[]) => {
+    setError(undefined);
+    setBusy(true);
+    const failed: ImportReview["problems"] = [];
+    const kept: string[] = [];
+    let last: ImportReview | undefined;
+    for (const file of files) {
+      try {
+        const r = await send<ImportReview>("POST", "/world/import/paste", {
+          ...target,
+          name: uploadName(file.name),
+          text: await file.text(),
+          kind: kind || null,
+        });
+        failed.push(...r.problems);
+        if (r.problems.length === 0) {
+          last = r;
+          kept.push(r.pasted?.path ?? file.name);
+        }
+      } catch (err) {
+        if (err instanceof PortalError) failed.push({ file: file.name, what: err.message, why: "", fix: "" });
+      }
+    }
+    if (last) setReview(last);
+    setProblems(failed);
+    setNote(kept.length > 0 ? `Kept in this world as ${kept.join(", ")}, with anything that looks like a credential left out.` : "");
+    setBusy(false);
+  };
   const stage = applied ? 3 : shown ? 2 : 1;
   return (
     <>
       <PageHead
         eyebrow={
           <>
-            <Link to="/worlds">Worlds</Link> / {folder ? <Link to={wizard}>New world</Link> : "This world"} / Import
+            <Link to="/worlds">Worlds</Link> / {defining ? <Link to={wizard}>New world</Link> : (entry?.name ?? "This world")} / Import
           </>
         }
         title={shown ? "Review what was understood" : "Import a description"}
@@ -101,7 +150,7 @@ export function WorldImport() {
       </PageHead>
       {!folder && <WorldTabs />}
       <ol className="stages-bar" aria-label="Where you are">
-        {["Choose the files", "Review what was understood", folder ? "Back to the new world" : "Apply and build"].map((words, i) => (
+        {["Choose the files", "Review what was understood", defining ? "Back to the new world" : "Apply and build"].map((words, i) => (
           <li key={words} className={i + 1 === stage ? "now" : i + 1 < stage ? "done" : ""} aria-current={i + 1 === stage ? "step" : undefined}>
             <span className="num">0{i + 1}</span>
             {words}
@@ -136,7 +185,10 @@ export function WorldImport() {
         </p>
       )}
       {loaded.loading && review === undefined && <Loading what="the import" />}
-      {applied && <Applied applied={applied} />}
+      {!applied && worlds.data && (
+        <Target worlds={worlds.data} folder={folder} now={entry} busy={busy} moving={Boolean(shown)} onChoose={retarget} />
+      )}
+      {applied && <Applied applied={applied} other={folder ? (entry?.name ?? folder) : ""} folder={folder} />}
       {!loaded.loading && !applied && (
         <>
           <section className="card" aria-labelledby="read-title">
@@ -151,6 +203,7 @@ export function WorldImport() {
                 [
                   ["found", "Found on this computer"],
                   ["browse", "Browse"],
+                  ["upload", "Upload"],
                   ["paste", "Paste"],
                   ["type", "Type a path or address"],
                 ] as const
@@ -198,6 +251,7 @@ export function WorldImport() {
               </div>
             )}
             {how === "browse" && <FileBrowser picked={picked} toggle={toggle} />}
+            {how === "upload" && <UploadBox multiple busy={busy} onFiles={(files) => void upload(files)} />}
             {how === "paste" && (
               <form
                 className="chooser"
@@ -465,8 +519,62 @@ function Row({
   );
 }
 
+/** A name a kept file can have, from the name of the file chosen. */
+export function uploadName(file: string): string {
+  const stem = file.replace(/\.(json|ya?ml|tfstate)$/i, "").toLowerCase();
+  return stem.replace(/[^a-z0-9.-]+/g, "-").replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "") || "description";
+}
+
+/** Files from the computer's own picker, or dropped on the box. */
+export function UploadBox(props: { multiple?: boolean; busy?: boolean; chosen?: string; onFiles: (files: File[]) => void }) {
+  const [over, setOver] = useState(false);
+  const take = (list: FileList | null) => {
+    const files = [...(list ?? [])];
+    if (files.length > 0) props.onFiles(props.multiple ? files : files.slice(0, 1));
+  };
+  return (
+    <div className="chooser">
+      <label
+        className={`upload${over ? " over" : ""}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          take(e.dataTransfer.files);
+        }}
+      >
+        <b>{props.multiple ? "Choose files, or drop them here" : "Choose a file, or drop it here"}</b>
+        <span className="note">JSON or YAML{props.multiple ? ", or Terraform state" : ""}.</span>
+        <input
+          type="file"
+          accept=".json,.yaml,.yml,.tfstate,application/json,text/yaml"
+          multiple={props.multiple}
+          disabled={props.busy}
+          onChange={(e) => {
+            take(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      {props.chosen && (
+        <p className="note" role="status">
+          Chosen: <span className="mono">{props.chosen}</span>
+        </p>
+      )}
+      <p className="note">
+        The file is read by your browser and its text is kept in this world&rsquo;s <span className="mono">imports/</span> folder, with
+        anything that looks like a credential left out. The file itself stays where it is.
+      </p>
+    </div>
+  );
+}
+
 /** Files of the kinds an import reads, by name, in the folders the portal may list. */
-function FileBrowser({ picked, toggle }: { picked: string[]; toggle: (path: string) => void }) {
+export function FileBrowser({ picked, toggle, single }: { picked: string[]; toggle: (path: string) => void; single?: boolean }) {
   const [at, setAt] = useState("");
   const found = useApi<FolderList>(`/folders?files=true&path=${encodeURIComponent(at)}`);
   const list = found.data;
@@ -492,7 +600,12 @@ function FileBrowser({ picked, toggle }: { picked: string[]; toggle: (path: stri
           {list.files.map((f) => (
             <li key={f.path}>
               <label>
-                <input type="checkbox" checked={picked.includes(f.path)} onChange={() => toggle(f.path)} />
+                <input
+                  type={single ? "radio" : "checkbox"}
+                  name={single ? "browsed-file" : undefined}
+                  checked={picked.includes(f.path)}
+                  onChange={() => toggle(f.path)}
+                />
                 <span className="mono">{f.name}</span>
               </label>
             </li>
@@ -527,7 +640,90 @@ function Hostname({ finding, busy, decide }: { finding: ImportFinding; busy: boo
   );
 }
 
-function Applied({ applied }: { applied: ImportApplied }) {
+/** Which world the import is for: the one served, another on this computer, or a new one. */
+function Target(props: {
+  worlds: WorldEntry[];
+  folder: string;
+  now: WorldEntry | undefined;
+  busy: boolean;
+  moving: boolean;
+  onChoose: (folder: string, fresh: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const isNow = (w: WorldEntry) => (props.folder ? w.folder === props.now?.folder : w.current);
+  const words = (w: WorldEntry) =>
+    w.current ? "The world served now" : w.state === "draft" ? "Still being defined" : "Another world on this computer";
+  return (
+    <section className="card target" aria-labelledby="target-title">
+      <div className="target-head">
+        <div>
+          <span className="label" id="target-title">
+            This import is for
+          </span>
+          <b>{props.now?.name ?? props.folder}</b>
+          <span className="note">{props.now ? words(props.now) : "A new world"}</span>
+        </div>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Keep it" : "Choose another world"}
+        </button>
+      </div>
+      {open && (
+        <>
+          <ul className="pick-list" aria-label="Worlds on this computer">
+            {props.worlds.map((w) => (
+              <li key={w.folder}>
+                <label>
+                  <input
+                    type="radio"
+                    name="target"
+                    checked={isNow(w)}
+                    disabled={props.busy}
+                    onChange={() => {
+                      setOpen(false);
+                      props.onChoose(w.current ? "" : w.folder, false);
+                    }}
+                  />
+                  <span className="what">
+                    <b>{w.name}</b>
+                    <span className="note">
+                      {w.company ? `${w.company}. ` : ""}
+                      {words(w)}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <form
+            className="toolbar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setOpen(false);
+              props.onChoose(name.trim(), true);
+            }}
+          >
+            <label className="field" style={{ flex: "1 1 280px" }}>
+              Or a new world: a folder name beside this one, or a full path
+              <input type="text" value={name} placeholder="acme-ops" onChange={(e) => setName(e.target.value)} />
+            </label>
+            <button type="submit" disabled={props.busy || !name.trim()}>
+              Create a new world from it
+            </button>
+          </form>
+          <p className="note">
+            {props.moving
+              ? "What you have read goes with it: the files are read again for that world, and your choices are kept where they still apply."
+              : "A review compares the files with the world they are for, so choose before reading them."}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Applied({ applied, other, folder }: { applied: ImportApplied; other: string; folder: string }) {
+  const navigate = useNavigate();
   const [job, setJob] = useState<BuildJob>();
   const [error, setError] = useState<PortalError>();
   useEffect(() => {
@@ -548,7 +744,7 @@ function Applied({ applied }: { applied: ImportApplied }) {
   const done = job && !job.running && !job.error;
   return (
     <section className="card" aria-labelledby="applied-title">
-      <h2 id="applied-title">Applied to mirror.yaml</h2>
+      <h2 id="applied-title">{other ? `Applied to ${other}` : "Applied to mirror.yaml"}</h2>
       {applied.changes.length === 0 ? (
         <p>Nothing changed: the definition already holds everything the import says.</p>
       ) : (
@@ -572,20 +768,44 @@ function Applied({ applied }: { applied: ImportApplied }) {
           {done && <li>Built.</li>}
         </ol>
       )}
+      {other ? (
+        <>
+          <div className="toolbar">
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                send<unknown>("POST", "/worlds/switch", { folder })
+                  .then(() => navigate("/environment"))
+                  .catch((err: unknown) => err instanceof PortalError && setError(err))
+              }
+            >
+              Switch to {other}
+            </button>
+            <Link className="button" to="/worlds">
+              Back to Worlds
+            </Link>
+          </div>
+          <p className="note">The portal serves one world at a time. Switch to {other} to see it and build it.</p>
+        </>
+      ) : (
+        <>
       <div className="toolbar">
-        {!done && (
-          <button type="button" className="primary" disabled={job?.running} onClick={build}>
-            {job?.running ? "Building…" : "Build the world now"}
-          </button>
-        )}
-        <Link className={done ? "button primary" : "button"} to="/environment">
-          Open the environment map
-        </Link>
-      </div>
-      {!job && (
-        <p className="note">
-          Building takes the engine for some minutes and replaces what the last world built on this computer kept there.
-        </p>
+            {!done && (
+              <button type="button" className="primary" disabled={job?.running} onClick={build}>
+                {job?.running ? "Building…" : "Build the world now"}
+              </button>
+            )}
+            <Link className={done ? "button primary" : "button"} to="/environment">
+              Open the environment map
+            </Link>
+          </div>
+          {!job && (
+            <p className="note">
+              Building takes the engine for some minutes and replaces what the last world built on this computer kept there.
+            </p>
+          )}
+        </>
       )}
     </section>
   );

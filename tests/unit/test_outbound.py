@@ -821,3 +821,36 @@ def test_a_build_does_not_ask_for_a_model_key(tmp_path: Path) -> None:
     assert not any(m.credential for m in plan.models)
     config = json.loads(sandbox.routes_json(plan, []))
     assert config["routes"][MODEL_HOST]["upstream"] == "https://203.0.113.20:443"
+
+
+def test_the_network_stage_of_a_build_opens_routes_without_asking_for_keys(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from mirrordimensions.service import sandbox as sandbox_svc
+    from mirrordimensions.service import world as world_svc
+
+    asked: list[bool] = []
+    said: list[str] = []
+
+    def routes(plan: Any, *, need_keys: bool = True) -> list[str]:
+        asked.append(need_keys)
+        return ["anthropic"]
+
+    monkeypatch.setattr(sandbox_svc, "apply_model_routes", routes)
+    monkeypatch.setattr(world_svc, "ensure_leaves", lambda *a, **k: {})  # pyright: ignore[reportUnknownLambdaType]
+    monkeypatch.setattr(world_svc.sandbox, "up", lambda *a, **k: [])  # pyright: ignore[reportUnknownLambdaType]
+    build = SimpleNamespace(
+        fresh=False,
+        docker=None,
+        secrets={},
+        state={},
+        project=SimpleNamespace(state_dir=tmp_path),
+        plan=SimpleNamespace(tls_names=[], seed=1),
+        on_step=said.append,
+    )
+    world_svc._Run.network(build)  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    assert asked == [False]
+    # And the person is told which route still wants its key before a run.
+    assert any("without a key for the model route anthropic" in line for line in said)

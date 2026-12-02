@@ -563,6 +563,35 @@ def twin_context(plan: Plan, app: App, secrets: dict[str, str]) -> TwinContext:
     )
 
 
+def wait_twin(
+    docker: Docker, relay: Relay, plan: Plan, app: App, *, timeout_s: float, secrets: dict[str, str]
+) -> None:
+    """Wait for a system to answer, and stop waiting when it has stopped: one that ended
+    as it started will not answer however long it is given, and what it last said is why."""
+    import time
+
+    twin = get_twin(app.product)
+    assert twin is not None  # noqa: S101
+    ctx = twin_context(plan, app, secrets)
+    deadline = time.time() + timeout_s
+    while True:
+        left = deadline - time.time()
+        try:
+            twin.wait_ready(relay, ctx, timeout_s=max(1.0, min(10.0, left)))
+            return
+        except MirrorError:
+            stopped = next((n for n in containers_of(plan, app) if not docker.is_running(n)), None)
+            if stopped is not None:
+                said = [ln for ln in docker.logs(stopped, tail=20, stdout=False).splitlines() if ln]
+                raise MirrorError(
+                    f"{app.id} ({app.hostname}) stopped as it started.",
+                    f"It ended with: {said[-1][:300]}" if said else "It left no message.",
+                    f"See all it said: mirror logs {app.id}",
+                ) from None
+            if left <= 10:
+                raise
+
+
 def containers_of(plan: Plan, app: App) -> list[str]:
     """The containers a system runs as: a twin's own (with or without a database), or one."""
     twin = get_twin(app.product)
@@ -842,7 +871,7 @@ def up(
         if twin is None or app.visibility == "absent":
             continue
         ctx = twin_context(plan, app, app_secrets or {})
-        twin.wait_ready(relay, ctx, timeout_s=300)
+        wait_twin(docker, relay, plan, app, timeout_s=300, secrets=app_secrets or {})
         twin.bootstrap(docker, relay, ctx)
         if callable(on_step):
             on_step(f"{app.product} ready at {app.hostname}")
