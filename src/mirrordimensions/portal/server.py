@@ -194,7 +194,9 @@ def _folders(path: str, world: Path) -> FolderList:
     home = os.path.realpath(Path.home())
     roots = (home, os.path.realpath(world))
     real = os.path.realpath(os.path.expanduser(path)) if path else home
-    if not any(real == root or real.startswith(root + os.sep) for root in roots):
+    # Two checks: the prefix, then the folder boundary (so /home/ann2 is not inside /home/ann).
+    inside = real.startswith(roots[0]) or real.startswith(roots[1])
+    if not inside or not any(real == root or real.startswith(root + os.sep) for root in roots):
         raise MirrorError(
             "The portal lists folders inside your home folder and this world's folder only.",
             f"{path} is outside both.",
