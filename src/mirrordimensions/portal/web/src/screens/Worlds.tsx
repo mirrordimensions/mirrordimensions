@@ -3,10 +3,23 @@
 // define a new one. Every world shares the one engine; only one world's sandbox runs.
 
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { PortalError, send, useApi } from "../api";
 import type { WorldEntry } from "../types";
 import { ErrorBox, Loading, PageHead, capitalize } from "../ui";
+
+/** The three things done with worlds, as tabs under the Worlds menu entry. */
+export function WorldTabs() {
+  return (
+    <nav className="subnav" aria-label="Worlds">
+      <NavLink to="/worlds" end>
+        On this computer
+      </NavLink>
+      <NavLink to="/worlds/new">Define a new world</NavLink>
+      <NavLink to="/worlds/import">Import a description</NavLink>
+    </nav>
+  );
+}
 
 export function Worlds() {
   const worlds = useApi<WorldEntry[]>("/worlds");
@@ -14,16 +27,27 @@ export function Worlds() {
   const [error, setError] = useState<PortalError>();
   return (
     <>
-      <PageHead title="Worlds" sub="Worlds in the folder beside this one. The portal serves one at a time.">
-        <div className="toolbar">
-          <Link className="button" to="/worlds/import">
-            Import into this world
-          </Link>
-          <Link className="button primary" to="/worlds/new">
-            Define a new world
-          </Link>
-        </div>
-      </PageHead>
+      <PageHead
+        eyebrow="Companies to test in"
+        title="Worlds"
+        sub="Each world is a synthetic company and its systems, in a folder of its own. The portal serves one at a time."
+      />
+      <WorldTabs />
+      <div className="ways-in">
+        <Link className="way-in" to="/worlds/new">
+          <span className="label">Start fresh</span>
+          <b>Define a new world</b>
+          <span>Six steps: a company, its systems, its people and history. From a template, named systems, or files you import.</span>
+        </Link>
+        <Link className="way-in" to="/worlds/import">
+          <span className="label">Add to this world</span>
+          <b>Import a description</b>
+          <span>
+            An agent&rsquo;s tool list (.mcp.json) or an OpenAPI description becomes systems of this world, after you review what was
+            understood.
+          </span>
+        </Link>
+      </div>
       <ErrorBox error={worlds.error ?? error} />
       {!worlds.data && !worlds.error && <Loading what="worlds" />}
       {worlds.data && (

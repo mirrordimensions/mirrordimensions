@@ -353,9 +353,14 @@ def import_project(current: Project, folder: str | None, *, prepare: bool = True
 
 
 def read_import(
-    current: Project, folder: str | None, paths: list[Path], as_: str | None = None
+    current: Project,
+    folder: str | None,
+    paths: list[Path | str],
+    as_: str | None = None,
+    *,
+    each: bool = False,
 ) -> imports.ImportReview:
-    return imports.import_sources(import_project(current, folder), paths, as_)
+    return imports.import_sources(import_project(current, folder), paths, as_, each=each)
 
 
 def apply_import(project: Project) -> list[Change]:

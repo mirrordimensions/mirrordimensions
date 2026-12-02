@@ -91,7 +91,7 @@ export function Runs() {
             No runs here yet. Start one from Scenarios.
           </p>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0}>
             <table>
               <thead>
                 <tr>

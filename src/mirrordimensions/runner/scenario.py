@@ -75,17 +75,27 @@ def _load(text: str, where: str, bases: dict[str, dict[str, Any]] | None = None)
         ) from exc
 
 
-def builtin() -> dict[str, Scenario]:
+def _builtin_texts() -> dict[str, str]:
     from mirrordimensions.usecases import catalog
 
     folder = files("mirrordimensions.scenarios.core")
     texts = {e.name: e.read_text("utf-8") for e in folder.iterdir() if e.name.endswith(".yaml")}
-    texts |= catalog.templates()
+    return texts | catalog.templates()
+
+
+def _bases(texts: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """The scenarios a variant can be made of: every one that is not itself a variant."""
     raw: dict[str, dict[str, Any]] = {}
     for text in texts.values():
         data = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
-        if isinstance(data, dict) and "variant_of" not in data:
+        if isinstance(data, dict) and "variant_of" not in data and "id" in data:
             raw[str(data["id"])] = data  # pyright: ignore[reportUnknownArgumentType]
+    return raw
+
+
+def builtin() -> dict[str, Scenario]:
+    texts = _builtin_texts()
+    raw = _bases(texts)
     found: dict[str, Scenario] = {}
     for name in sorted(texts):
         scenario = _load(texts[name], name, raw)
@@ -94,11 +104,16 @@ def builtin() -> dict[str, Scenario]:
 
 
 def available(project_scenarios: Path) -> dict[str, Scenario]:
-    """Built-in scenarios, then the project's (which may replace a built-in one by id)."""
+    """Built-in scenarios, then the project's (which may replace a built-in one by id). A
+    project's variant can be made of a built-in scenario or of another of its own."""
     found = builtin()
     if project_scenarios.is_dir():
-        for path in sorted(project_scenarios.glob("*.yaml")):
-            scenario = _load(path.read_text(encoding="utf-8"), path.name)
+        own = {
+            p.name: p.read_text(encoding="utf-8") for p in sorted(project_scenarios.glob("*.yaml"))
+        }
+        raw = _bases(_builtin_texts()) | _bases(own)
+        for name, text in own.items():
+            scenario = _load(text, name, raw)
             found[scenario.id] = scenario
     return found
 

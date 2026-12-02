@@ -68,7 +68,7 @@ export function CompanyScreen() {
                   Include people who left
                 </label>
               </div>
-              <div className="table-wrap">
+              <div className="table-wrap" tabIndex={0}>
                 <table>
                   <thead>
                     <tr>

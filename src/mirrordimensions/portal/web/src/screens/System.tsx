@@ -79,7 +79,7 @@ export function SystemScreen() {
                 </button>
               </div>
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap" tabIndex={0}>
               <table className="surfaces">
                 <thead>
                   <tr>

@@ -208,10 +208,16 @@ def _is_ipv4(text: str) -> bool:
         return False
 
 
-def apply_model_routes(plan: sandbox.Plan) -> None:
-    """Resolve the model routes and set the engine firewall to exactly their upstreams."""
-    entries = open_model_routes(plan, os.environ) if plan.models else []
+def apply_model_routes(plan: sandbox.Plan, *, need_keys: bool = True) -> list[str]:
+    """Resolve the model routes and set the engine firewall to exactly their upstreams.
+
+    Building a world calls no model, so it passes `need_keys=False`: a route whose key is
+    not set is built without one and named in what is returned. The key is asked for when
+    the sandbox is started for a run."""
+    only = None if need_keys else set[str]()
+    entries = open_model_routes(plan, os.environ, only=only) if plan.models else []
     get_engine().set_egress_allow(entries)
+    return [m.name for m in plan.models if m.credential_env and not m.credential]
 
 
 def up(project: Project, on_step: StepFn = None) -> list[str]:

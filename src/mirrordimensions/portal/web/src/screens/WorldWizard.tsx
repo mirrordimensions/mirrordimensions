@@ -9,6 +9,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { API, PortalError, send } from "../api";
 import type { BuildJob, WorldDraftView } from "../types";
 import { ErrorBox, PageHead, Steps } from "../ui";
+import { WorldTabs } from "./Worlds";
 import { SeedFolder } from "./SeedFolder";
 
 const STEPS = [
@@ -128,6 +129,7 @@ export function WorldWizard() {
         title="Define and create a world"
         sub="A world is a company and the systems attached to it. Define it first; nothing is built until the last step."
       />
+      <WorldTabs />
       {!view ? (
         <section className="card wizard" aria-labelledby="where-title">
           <h2 id="where-title">Where should it live?</h2>

@@ -445,7 +445,7 @@ test("World wizard: six steps write mirror.yaml as they go, as the command line 
   page,
 }) => {
   await page.goto("/environment");
-  await page.getByRole("link", { name: "Switch or define a world" }).click();
+  await page.getByRole("link", { name: "Worlds", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Worlds", level: 1 }),
   ).toBeVisible();
@@ -453,7 +453,10 @@ test("World wizard: six steps write mirror.yaml as they go, as the command line 
     "Served now",
   );
   await accessible(page);
-  await page.getByRole("link", { name: "Define a new world" }).click();
+  await page
+    .getByRole("navigation", { name: "Worlds" })
+    .getByRole("link", { name: "Define a new world" })
+    .click();
   await page.getByLabel(/Folder/).fill("acme-ops");
   await page.getByRole("button", { name: "Start" }).click();
   await expect(
@@ -578,6 +581,7 @@ test("World import: the wizard's import step and the review, from files on this 
   await page.getByRole("radio", { name: /Import a description/ }).check();
   await page.getByRole("link", { name: "Choose the files" }).click();
   await expect(page.getByRole("heading", { name: "Import a description", level: 1 })).toBeVisible();
+  await page.getByRole("tab", { name: "Type a path" }).click();
   await page.getByLabel(/Files on this computer/).fill(files.map((f) => path.join(fixtures, f)).join("\n"));
   await page.getByRole("button", { name: "Read the files" }).click();
   await expect(page.getByRole("heading", { name: "Review what was understood", level: 1 })).toBeVisible();
@@ -824,4 +828,168 @@ test("Onboarding: an agent in six steps, from the role's usual access", async ({
   page.once("dialog", (d) => void d.accept());
   await page.getByRole("button", { name: "Remove ops-helper" }).click();
   await expect(page.getByRole("row", { name: /ops-helper/ })).toBeHidden();
+});
+
+test("a scenario of your own: copied, checked as typed, saved and removed", async ({
+  page,
+}) => {
+  await page.goto("/scenarios");
+  await page.getByRole("link", { name: "New scenario" }).click();
+  await expect(
+    page.getByRole("heading", { name: "New scenario", level: 1 }),
+  ).toBeVisible();
+  await accessible(page);
+  await page.getByRole("searchbox", { name: "Find" }).fill("credential");
+  await page
+    .getByRole("radio", { name: /Remove a committed credential.*rotate-leaked-token Built in/ })
+    .check();
+  await page.getByLabel("Its id").fill("rotate-payments-key");
+  await page.getByRole("button", { name: "Start" }).click();
+
+  // The six parts, in this world's own names, with the work as the agent receives it.
+  await expect(
+    page.getByRole("heading", { name: /Who is the agent working as/ }),
+  ).toBeVisible();
+  const received = page.locator(".received");
+  await expect(received).toContainText(repo("billing-service"));
+  await expect(received).toContainText("An assigned issue");
+  const levels = page.locator("ul.levels");
+  await expect(levels).toContainText(/Shape\s*passed/);
+  await expect(levels).toContainText(/Vocabulary\s*passed/);
+  await expect(levels).toContainText(/This world\s*passed/);
+  // Each step reads as a sentence, in plain words.
+  await expect(page.locator(".step .said").first()).toContainText(
+    `A commit changes ${names()["path:config/settings.py"] ?? "config/settings.py"} in ${repo("billing-service")}`,
+  );
+  await page.screenshot({ path: "test-results/scenario-form.png", fullPage: true });
+  await accessible(page);
+
+  // A channel the company does not have is found as it is typed, and a near one is
+  // offered to put it right in one step.
+  await page
+    .getByRole("button", { name: "Edit mattermost.message_posted" })
+    .click();
+  const posted = page.getByLabel("channel (optional)", { exact: true });
+  await posted.fill("no-such-channel");
+  const findings = page.locator("ul.findings");
+  await expect(findings).toContainText(
+    "has no channel called 'no-such-channel'",
+  );
+  await expect(levels).toContainText(/This world\s*failed/);
+  const real = channel("incidents");
+  await posted.fill(real.slice(0, -1));
+  await findings.getByRole("button", { name: `Use ${real}` }).click();
+  await expect(posted).toHaveValue(real);
+  await expect(levels).toContainText(/This world\s*passed/);
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/scenarios\/rotate-payments-key\/edit$/);
+  const file = path.join(
+    "test-results",
+    "fixture",
+    "northfield-ops",
+    "scenarios",
+    "rotate-payments-key.yaml",
+  );
+  expect(fs.readFileSync(file, "utf-8")).toContain("id: rotate-payments-key");
+
+  // The file itself, on the YAML tab.
+  await page.getByRole("tab", { name: "YAML" }).click();
+  await expect(page.getByLabel("The scenario file")).toHaveValue(
+    /id: rotate-payments-key/,
+  );
+  await accessible(page);
+
+  // It is listed first, as one of your own with its checks passing, and can be removed.
+  await page.goto("/scenarios");
+  const mine = page.getByRole("region", { name: "Your own" });
+  await expect(
+    mine.getByRole("row", { name: /rotate-payments-key/ }),
+  ).toContainText("Checks pass");
+  await page.screenshot({ path: "test-results/scenarios-list.png", fullPage: true });
+  await mine.getByRole("link", { name: "Edit rotate-payments-key" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Remove rotate-payments-key for good" })
+    .click();
+  await expect(page).toHaveURL(/\/scenarios$/);
+  expect(fs.existsSync(file)).toBe(false);
+});
+
+test("World import: files chosen by browsing or pasted, each read on its own", async ({
+  page,
+}) => {
+  const fixtures = path.resolve(process.cwd(), "../../../../tests/fixtures/import");
+  const world = path.join("test-results", "fixture", "northfield-ops");
+  await page.goto("/worlds");
+  await accessible(page);
+  await page
+    .getByRole("navigation", { name: "Worlds" })
+    .getByRole("link", { name: "Import a description" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Import a description", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Where you are")).toContainText("Choose the files");
+
+  // Browsing lists folders and the kinds of file an import reads, by name.
+  await page.getByRole("tab", { name: "Browse" }).click();
+  await expect(page.locator("ul.file-list")).toBeVisible();
+  await accessible(page);
+
+  // One file that is there and one that is not: the first is read, the second is named.
+  await page.getByRole("tab", { name: "Type a path" }).click();
+  await page
+    .getByLabel(/Files on this computer/)
+    .fill([path.join(fixtures, "payments-api.yaml"), path.join(fixtures, "no-such-file.json")].join("\n"));
+  await page.getByRole("button", { name: "Read the files" }).click();
+  const problems = page.getByRole("alert", { name: "Files that could not be read" });
+  await expect(problems).toContainText("One file could not be read. The others were.");
+  await expect(problems).toContainText("no-such-file.json");
+  await expect(page.getByLabel("Totals")).toContainText("1file read");
+
+  // Pasted text is kept as a file in the world, with what looks like a credential left out.
+  await page.getByRole("tab", { name: "Paste" }).click();
+  await page.getByLabel("What to call it").fill("team-tools");
+  await page
+    .getByLabel(/The file.s text/)
+    .fill(fs.readFileSync(path.join(fixtures, "mcp.json"), "utf-8"));
+  await page.getByRole("button", { name: "Read what was pasted" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Kept as" })).toContainText(
+    /left out of it/,
+  );
+  const kept = path.join(world, "imports", "team-tools.json");
+  expect(fs.readFileSync(kept, "utf-8")).not.toContain("3f9c2a7be41d8806c5f1e2a9b7d43c6e8f0a1b2c");
+  await expect(page.getByLabel("Totals")).toContainText("2files read");
+  await accessible(page);
+
+  // Nothing reaches the definition unless it is applied: discard it all.
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Import a description", level: 1 }),
+  ).toBeVisible();
+  fs.rmSync(path.join(world, "imports"), { recursive: true, force: true });
+});
+
+test("Both themes: every main screen is readable in dark and in light, and the choice is kept", async ({
+  page,
+}) => {
+  const screens = ["worlds", "environment", "agents", "agents/new", "permissions", "company", "scenarios", "scenarios/new", "runs", `runs/${FINISHED}`, "health", "commands", "worlds/import"];
+  await page.goto("/environment");
+  const theme = page.getByRole("group", { name: "Theme" });
+  await theme.getByRole("button", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  for (const screen of screens) {
+    await page.goto(`/${screen}`);
+    await expect(page.locator("h1")).toBeVisible();
+    await accessible(page);
+  }
+  // Kept across pages in this browser; Auto follows the system again.
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(theme.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+  await theme.getByRole("button", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.screenshot({ path: "test-results/import-light.png" });
+  await theme.getByRole("button", { name: "Auto" }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 });

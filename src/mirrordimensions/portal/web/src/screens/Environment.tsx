@@ -168,7 +168,7 @@ function MapView(props: {
                   key={`${e.source}-${e.target}`}
                   d={`M ${x1} ${y1} L ${mid} ${y1} L ${mid} ${y2} L ${x2} ${y2}`}
                   fill="none"
-                  stroke="#8A94A6"
+                  stroke="var(--edge)"
                   strokeWidth={2}
                   strokeDasharray={e.kind === "exit" ? "6 4" : undefined}
                 />
@@ -205,7 +205,7 @@ function TableView({ graph, touched, overlay }: { graph: Graph; touched: Map<str
     return graph.nodes.find((n) => n.id === edge?.source)?.label ?? "";
   };
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" tabIndex={0}>
       <table>
         <caption className="skip">Systems in this environment</caption>
         <thead>
@@ -401,12 +401,12 @@ function Legend() {
 function swatchStyle(key: string): CSSProperties {
   switch (key) {
     case "granted":
-      return { border: "2px solid #1D4ED8" };
+      return { border: "2px solid var(--accent)" };
     case "denied":
-      return { border: "2px solid #9A3412", background: "#FFF4E8" };
+      return { border: "2px dashed var(--warn-border)", background: "var(--warn-tint)" };
     case "present":
-      return { border: "2px solid #C9CED6" };
+      return { border: "2px solid var(--border-strong)" };
     default:
-      return { border: "2px dashed #C9CED6" };
+      return { border: "2px dashed var(--border-strong)" };
   }
 }

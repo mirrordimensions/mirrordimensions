@@ -806,3 +806,18 @@ def test_a_check_of_one_agent_does_not_ask_for_another_routes_key() -> None:
     with pytest.raises(MirrorError, match="which is unset"):
         open_model_routes(plan, {}, resolve, outbound.Outbound(), only={route.name})
     open_model_routes(plan, {}, resolve, outbound.Outbound(), only={"another-route"})
+
+
+def test_a_build_does_not_ask_for_a_model_key(tmp_path: Path) -> None:
+    """Building a world calls no model. A route whose key is unset is built without one,
+    with its one upstream still the only way out; starting for a run still asks."""
+    plan = sandbox.plan_from(MANIFEST)
+    resolve, _asked = _resolver({MODEL_HOST: "203.0.113.20"})
+    company = _company(tmp_path, proxy=None)
+    with pytest.raises(MirrorError, match="which is unset"):
+        open_model_routes(plan, {}, resolve, company)
+    entries = open_model_routes(plan, {}, resolve, company, only=set())
+    assert (plan.addr.gw_uplink, "203.0.113.20", 443) in entries
+    assert not any(m.credential for m in plan.models)
+    config = json.loads(sandbox.routes_json(plan, []))
+    assert config["routes"][MODEL_HOST]["upstream"] == "https://203.0.113.20:443"

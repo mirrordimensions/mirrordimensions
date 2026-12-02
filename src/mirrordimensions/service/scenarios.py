@@ -33,6 +33,9 @@ class ScenarioSummary(BaseModel):
     suites: list[str] = Field(default_factory=list[str])
     mcp_tools: list[str] = Field(default_factory=list[str])
     max_minutes: int
+    # A scenario of the world's own: how many things the checks that need no engine found
+    # to fix. None for a built-in one.
+    to_fix: int | None = None
 
 
 def _systems(s: Scenario) -> list[str]:
@@ -59,9 +62,13 @@ def list_scenarios(project: Project) -> list[ScenarioSummary]:
     builtin = scenario_mod.builtin()
     titles = _own_titles(project)
     found = scenario_mod.available(project.root / "scenarios")
+    from mirrordimensions.service import authoring
+
     out: list[ScenarioSummary] = []
     for sid in sorted(found):
         s = found[sid]
+        own = not (sid in builtin and builtin[sid] == s)
+        report = authoring.check(project, authoring.as_data(s)) if own else None
         acts = s.acts_as.role or s.acts_as.person or ""
         out.append(
             ScenarioSummary(
@@ -76,6 +83,9 @@ def list_scenarios(project: Project) -> list[ScenarioSummary]:
                 suites=[name for name, ids in scenario_mod.SUITES.items() if sid in ids],
                 mcp_tools=list(s.mcp.tools) if s.mcp else [],
                 max_minutes=s.limits.max_minutes,
+                to_fix=None
+                if report is None
+                else sum(1 for f in report.findings if f.severity == "error"),
             )
         )
     return out
