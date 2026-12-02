@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Facts from geminicli.com/docs: headless mode, settings and telemetry.
+title: Gemini CLI
+maker: Google
+order: 3
+detect: [gemini, --version]
+sealed:
+  status: documented
+  runs: once
+  base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+  install: npm install -g --prefix /opt/tools "@google/gemini-cli@0.71.1"
+  providers: [gemini]
+  model: {gemini: gemini-2.5-pro}
+  note: Its documentation names no setting for another address, so its route must be Google's own host.
+  env:
+    GEMINI_TELEMETRY_ENABLED: "false"
+  run: |
+    mkdir -p "$HOME/.gemini"
+    printf '%s\n' '{"general":{"enableAutoUpdate":false},"telemetry":{"enabled":false}}' > "$HOME/.gemini/settings.json"
+    exec gemini -m "$ASSIST_MODEL" --yolo -p "$(cat "$ASSIST_BRIEF")"

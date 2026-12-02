@@ -286,3 +286,22 @@ dl.flags dd { margin: 0; color: var(--text-2); }
 .field-row .field-col .field { flex: 0 0 auto; }
 .option .meta.such { margin-top: 6px; font-style: italic; }
 .field-col .examples { margin-top: 6px; }
+
+/* Use cases: the industry's eight jobs, above the scenario list. */
+.usecases { margin-bottom: 20px; }
+.usecases .card-head { justify-content: space-between; }
+.usecases-body { padding: 14px 20px 4px; }
+.usecases-body p { margin: 0 0 10px; }
+
+/* Choosing a folder on this computer, and choosing a ready-made agent. */
+.folder-picker { margin: 0 0 14px; padding: 12px 14px; }
+.folder-head, .folder-foot { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.folder-foot { justify-content: flex-start; margin-top: 10px; }
+.folder-picker ul { list-style: none; margin: 10px 0 0; padding: 0; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.folder-picker li { display: flex; gap: 10px; align-items: center; padding: 2px 12px; border-top: 1px solid var(--border); }
+.folder-picker li:first-child { border-top: 0; }
+.field-with-button { display: flex; gap: 8px; align-items: flex-end; }
+.field-with-button .field { flex: 1 1 auto; }
+.program-choice { margin: 4px 0 16px; }
+.options[hidden] { display: none; }
+.wizard label.field textarea { width: 100%; box-sizing: border-box; }

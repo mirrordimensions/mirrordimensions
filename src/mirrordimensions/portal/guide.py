@@ -185,8 +185,27 @@ JOBS: list[Job] = [
         "world",
         [
             (
+                "mirror agent programs",
+                "The agent programs the mirror knows, such as Claude Code, Codex and OpenCode, "
+                "and which are on this computer.",
+            ),
+            (
+                "mirror agent new <name> --program claude-code",
+                "Sealed inside the world: the mirror writes its image's files. Add --job desk "
+                "for your industry's work queue, or --brief <file> for your own.",
+            ),
+            (
+                "mirror agent new <name> --program claude-code --where desktop",
+                "The desktop app on this computer, connected through an MCP server of the "
+                "world. Weaker protections.",
+            ),
+            (
+                "mirror world expose <mcp-server> --agent <name> --local",
+                "Open that server to the app and print what to add to the app's settings.",
+            ),
+            (
                 "mirror agent new <name>",
-                "Six steps, by questions or by options; it can be resumed.",
+                "Your own agent, in six steps, by questions or by options; it can be resumed.",
             ),
             (
                 "mirror agent check <name>",
@@ -212,6 +231,23 @@ JOBS: list[Job] = [
             ("mirror reach <agent>", "What the agent is granted, and what it used."),
         ],
         ("/runs", "Runs"),
+    ),
+    _job(
+        "usecases",
+        "Run the use cases for your industry",
+        "You want ready-made jobs in your industry's words, without writing scenarios.",
+        "world",
+        [
+            ("mirror usecase list", "The eight use cases for this world's industry."),
+            ("mirror usecase setup", "Add the industry's work queue to the world."),
+            ("mirror world create", "Build it."),
+            (
+                "mirror set grant <agent> <queue>/<work> write",
+                "Give the agent the queue's work and notes; usecase list names them.",
+            ),
+            ("mirror run usecases --agent <name>", "Run all eight, or one by its id."),
+        ],
+        ("/scenarios", "Scenarios"),
     ),
     _job(
         "change",

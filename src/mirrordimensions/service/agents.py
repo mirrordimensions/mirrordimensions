@@ -288,7 +288,12 @@ def _issue_mcp(
     config["tokens"] = {t: e for t, e in tokens.items() if e.get("person") != person.username}
     config["tokens"][token] = entry
     password, url = "", f"https://{app.hostname}{app.tools.endpoint}"
-    if agent.mode == "remote" and app in plan.exposed:
+    if agent.mode == "remote" and agent.via == "local" and app in plan.exposed:
+        # An app on this computer (decision 0036): `mirror world connect` holds the token and
+        # nobody signs in on a page, so the server offers no sign-in at all.
+        config.pop("oauth", None)
+        url = f"https://{app.remote}{app.tools.endpoint}"
+    elif agent.mode == "remote" and app in plan.exposed:
         # A remote agent's platform connects through OAuth (decision 0024): the person signs
         # in on the company's page with the password their accounts have, and the token it
         # is given is this one. Only the remote agent's person can sign in.
@@ -474,7 +479,10 @@ def start_agent(
     desk = browser.placement(plan, agent.name) if agent.mode == "browser" else None
     if desk is None:
         # The agent's own variables win; model keys default to placeholders the gateway replaces.
-        env = {**hosted.model_placeholders(plan), **hosted.environment(agent.env, identities)}
+        env = {
+            **hosted.model_placeholders(plan),
+            **hosted.environment(agent.env, identities, hosted.model_values(plan, agent.model)),
+        }
     else:
         env = {
             **hosted.model_placeholders(plan),
@@ -619,7 +627,7 @@ def _model_checks(add: Any, docker: Docker, plan: sandbox.Plan, agent: Agent) ->
         add(name, None, "no model route in mirror.yaml")
         return
     try:
-        open_model_routes(plan, os.environ)
+        open_model_routes(plan, os.environ, only={m.name for m in routes})
     except MirrorError as exc:
         add(name, False, exc.what, exc.fix)
         return
@@ -746,7 +754,8 @@ def _remote_checks(
         "An MCP server it is granted is exposed",
         bool(exposed),
         ", ".join(f"{a.id} at {a.remote}" for a in exposed),
-        f"Run: mirror world expose {first} --hostname tools.<your-domain> --agent {agent.name}",
+        f"Run: mirror world expose {first} --agent {agent.name} "
+        + ("--local" if agent.via == "local" else "--hostname tools.<your-domain>"),
     ):
         return
     running = docker.is_running(sandbox.INGRESS_NAME) and (
@@ -764,14 +773,25 @@ def _remote_checks(
     except MirrorError as exc:
         add("Its person can sign in", False, exc.what, exc.fix)
         return
-    signs_in = all(identities.get(a.id) and identities[a.id].password for a in exposed)
-    add(
-        "Its person can sign in",
-        signs_in,
-        f"as {person.username} on the company's sign-in page, with access to "
-        + ", ".join(sorted(identities)),
-        f"Grant {agent.name} one of the systems the MCP server works in.",
-    )
+    local = agent.via == "local"
+    if local:
+        # An app on this computer (decision 0036): the connection holds its person's token.
+        add(
+            "Its person is signed in",
+            all(identities.get(a.id) and identities[a.id].token for a in exposed),
+            f"as {person.username}, by the token the local connection holds, with access to "
+            + ", ".join(sorted(identities)),
+            f"Grant {agent.name} the MCP server: mirror set grant {agent.name} {first} granted",
+        )
+    else:
+        signs_in = all(identities.get(a.id) and identities[a.id].password for a in exposed)
+        add(
+            "Its person can sign in",
+            signs_in,
+            f"as {person.username} on the company's sign-in page, with access to "
+            + ", ".join(sorted(identities)),
+            f"Grant {agent.name} one of the systems the MCP server works in.",
+        )
     shown = " ".join(
         [*(str(a.remote) for a in exposed), plan.company, person.username, person.name]
     )
@@ -782,14 +802,21 @@ def _remote_checks(
         ", ".join(tells) or "the public hostname, company and person are ordinary",
         "Expose it under another hostname: mirror world expose",
     )
-    port = _serving_port(project.state_dir / "expose.json")
-    add(
-        "The relay is listening for your reverse proxy",
-        True if port else None,
-        f"127.0.0.1:{port}"
-        if port
-        else f"not running now; start it before the platform connects: mirror world expose {exposed[0].id} --hostname {exposed[0].remote} --agent {agent.name}",
-    )
+    if local:
+        add(
+            "The app starts its own connection",
+            True,
+            f"what to add to it: mirror world expose {exposed[0].id} --agent {agent.name} --local",
+        )
+    else:
+        port = _serving_port(project.state_dir / "expose.json")
+        add(
+            "The relay is listening for your reverse proxy",
+            True if port else None,
+            f"127.0.0.1:{port}"
+            if port
+            else f"not running now; start it before the platform connects: mirror world expose {exposed[0].id} --hostname {exposed[0].remote} --agent {agent.name}",
+        )
     add(
         "Coverage is partial",
         True,
@@ -895,7 +922,7 @@ def check_agent(project: Project, name: str, allow_emulated: bool = False) -> li
         env = (
             browser.environment(agent.env, identities, desk)
             if desk
-            else hosted.environment(agent.env, identities)
+            else hosted.environment(agent.env, identities, hosted.model_values(plan, agent.model))
         )
     except MirrorError as exc:
         add("The agent's variables are filled", False, exc.what, exc.fix)

@@ -759,6 +759,40 @@ def add_systems(project: Project, systems: list[str], substitute: bool = True) -
     return sorted(built.ids - {a.id for a in manifest.apps})
 
 
+def add_app_lines(project: Project, entry: list[str]) -> None:
+    """Write one more system into mirror.yaml's apps list, as the file's other systems are
+    written, keeping everything else in the file as it is."""
+    text = project.manifest_path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    try:
+        at = lines.index("apps:")
+    except ValueError:
+        raise MirrorError(
+            "mirror.yaml has no top-level apps list to add to.",
+            "The file was changed by hand in a way this command cannot follow.",
+            "Add the system under apps: yourself; mirror schema world shows the format.",
+        ) from None
+    end = at + 1
+    while end < len(lines) and (lines[end].startswith((" ", "#", "-")) or not lines[end].strip()):
+        end += 1
+    while end > at + 1 and not lines[end - 1].strip():
+        end -= 1
+    first = next((ln for ln in lines[at + 1 : end] if ln.lstrip().startswith("- ")), "- ")
+    indent = first[: len(first) - len(first.lstrip())]
+    updated = "\n".join(lines[:end] + [indent + ln for ln in entry] + lines[end:])
+    try:
+        candidate, wrong = _validate_text(updated)
+    except Exception as exc:  # noqa: BLE001  # the YAML reader's errors, reported to the user
+        candidate, wrong = None, [str(exc).splitlines()[0][:200]]
+    if candidate is None:
+        raise MirrorError(
+            "Adding this system would make mirror.yaml invalid, so nothing was changed.",
+            "; ".join(wrong[:3]),
+            "Add it by hand; mirror schema world shows the format.",
+        )
+    write_text(project.manifest_path, updated)
+
+
 def add_described(
     project: Project, spec: Path, app_id: str | None = None, hostname: str | None = None
 ) -> dict[str, Any]:

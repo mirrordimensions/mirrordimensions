@@ -67,9 +67,40 @@ def placement(plan: Plan, agent_name: str) -> Placement:
     return Placement(name=name, ip=f"{prefix}.{number}")
 
 
-def environment(declared: dict[str, str], identities: dict[str, Identity]) -> dict[str, str]:
+MODEL_REFERENCE = re.compile(r"\$\{model\.(key|url|root)\}")
+
+
+def model_values(plan: Plan, route: str | None) -> dict[str, str]:
+    """What an agent's variables may say of its model route: `${model.key}` (the placeholder
+    key it holds; the gateway adds the real one), `${model.url}` (the API's address, with
+    its path) and `${model.root}` (the host alone). Each agent program reads these under
+    names of its own, so its file maps them."""
+    found = next((m for m in plan.models if m.name == route), None)
+    if found is None:
+        found = plan.models[0] if plan.models else None
+    if found is None:
+        return {}
+    service = model_services.by_host(found.host)
+    key = placeholder_key(
+        found.provider, plan.seed, found.name, service.key_prefix if service else None
+    )
+    path = "/v1" if found.base_path is None else found.base_path
+    return {"key": key, "url": f"https://{found.host}{path}", "root": f"https://{found.host}"}
+
+
+def environment(
+    declared: dict[str, str],
+    identities: dict[str, Identity],
+    model: dict[str, str] | None = None,
+) -> dict[str, str]:
     """The agent's variables: its own, with `${app.token}`-style references filled from the
-    credentials issued to it. With none declared, each system's production-form variables."""
+    credentials issued to it, and `${model.key}`-style ones from its model route. With none
+    declared, each system's production-form variables."""
+    if model is not None:
+        declared = {
+            key: MODEL_REFERENCE.sub(lambda m: (model or {}).get(m.group(1), ""), value)
+            for key, value in declared.items()
+        }
     if not declared:
         merged: dict[str, str] = {}
         for identity in identities.values():

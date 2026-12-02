@@ -152,6 +152,8 @@ Use these systems? yes, no for the template, or type your own list [yes]:
 
 **Add a system of your own.** For a system the world has no software for, such as a ticketing tool or one of your internal services, give its OpenAPI description: `mirror world add --spec helpdesk.yaml`. The world then runs a service that keeps records and answers as the description says. It is simulated, and results say so. See [described systems](described-systems.md).
 
+**Ready-made jobs for your industry.** Every industry has eight use cases in its own words, on a work queue of the kind its work happens in. `mirror usecase setup` adds the queue to the world and `mirror run usecases --agent <agent>` runs them. See [use cases](use-cases.md).
+
 `--tidiness messy` gives more stale tickets, duplicates and typos. `mirror world new` with no options asks each question in turn. The portal's world wizard (`mirror portal`) asks the same questions and writes the same `mirror.yaml`.
 
 **2. Or describe it from your own files.** If you have your agent's MCP configuration, an exported tool list, OpenAPI specifications or Terraform state (`terraform show -json`), the mirror can read the systems from them. The files are read in place on your computer; secrets and people are dropped.

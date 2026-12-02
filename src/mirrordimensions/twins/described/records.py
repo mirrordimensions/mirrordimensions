@@ -259,7 +259,9 @@ class _Maker:
             return f"{found.group(1)}{1000 + n:0{len(found.group(2))}d}"
         return f"{singular(name)[:3].upper()}-{1000 + n}"
 
-    def collection(self, name: str, count: int) -> list[dict[str, Any]]:
+    def collection(
+        self, name: str, count: int, start: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
         c = self.compiled["collections"][name]
         props: dict[str, Any] = c["schema"].get("properties") or {}
         rng = random.Random(f"{self.seed}:{self.app_id}:{name}")  # noqa: S311 - not for secrets
@@ -280,6 +282,9 @@ class _Maker:
                         record[key] = self.value(key, prop, rng, name, born)
                 if c["id"] not in record:
                     record[c["id"]] = self.ident(c, name, len(rows) + 1, rng)
+                if start and not parent and len(rows) < len(start):
+                    # A record the admin began: what it says stands, the rest is generated.
+                    record.update(start[len(rows)])
                 self.settle(record, props)
                 if parent and owner is not None:
                     key = owner.get(self.compiled["collections"][parent["collection"]]["id"])
@@ -298,9 +303,11 @@ def generate(
     app_id: str,
     counts: dict[str, int] | None = None,
     given: dict[str, list[dict[str, Any]]] | None = None,
+    start: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Each collection's starting records. `given` holds the ones the admin supplied,
-    which are used as they are; the rest are generated once the world exists."""
+    which are used as they are; `start` holds ones to complete (a subject, say, with the
+    rest generated); everything else is generated once the world exists."""
     out: dict[str, list[dict[str, Any]]] = {name: [] for name in compiled["collections"]}
     maker = _Maker(world, compiled, seed, app_id) if world is not None else None
     # A collection under another comes after it, and so does one that refers to another.
@@ -309,8 +316,11 @@ def generate(
         if given and name in given:
             out[name] = [dict(r) for r in given[name]][:MAX_COUNT]
         elif maker is not None:
-            wanted = max(0, min(int((counts or {}).get(name, DEFAULT_COUNT)), MAX_COUNT))
-            out[name] = maker.collection(name, wanted)
+            begun = (start or {}).get(name) or []
+            # Where records were begun and no number was asked for, those are all of them.
+            usual = len(begun) or DEFAULT_COUNT
+            wanted = max(0, min(int((counts or {}).get(name, usual)), MAX_COUNT))
+            out[name] = maker.collection(name, max(wanted, len(begun)), begun)
         if maker is not None:
             maker.made[name] = out[name]
     return out

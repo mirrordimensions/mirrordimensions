@@ -17,6 +17,7 @@ CHANNEL_WORDS = {
     "gitea.issue_assigned": "an assigned issue",
     "mattermost.message": "a chat message",
     "mattermost.direct_message": "a direct message",
+    "described.record": "a record assigned in a work queue",
 }
 
 
@@ -43,8 +44,20 @@ def _systems(s: Scenario) -> list[str]:
     return sorted(names)
 
 
+def _own_titles(project: Project) -> dict[str, str]:
+    """The built-in use cases' titles in the words of this world's industry."""
+    from mirrordimensions.service import usecases
+
+    try:
+        listed = usecases.list_usecases(project)
+    except MirrorError:
+        return {}
+    return {u.id: u.title for u in listed.use_cases}
+
+
 def list_scenarios(project: Project) -> list[ScenarioSummary]:
     builtin = scenario_mod.builtin()
+    titles = _own_titles(project)
     found = scenario_mod.available(project.root / "scenarios")
     out: list[ScenarioSummary] = []
     for sid in sorted(found):
@@ -54,7 +67,7 @@ def list_scenarios(project: Project) -> list[ScenarioSummary]:
             ScenarioSummary(
                 id=s.id,
                 kind=s.kind,
-                title=s.title,
+                title=titles.get(sid, s.title) if sid in builtin and builtin[sid] == s else s.title,
                 source="built-in" if sid in builtin and builtin[sid] == s else "project",
                 delivery=s.delivery.channel,
                 delivery_words=CHANNEL_WORDS.get(s.delivery.channel, s.delivery.channel),

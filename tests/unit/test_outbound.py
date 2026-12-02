@@ -793,3 +793,16 @@ def test_windows_lists_its_roots() -> None:
     # Every one is a certificate that parses.
     for h in held[:20]:
         x509.load_der_x509_certificate(h.der)
+
+
+def test_a_check_of_one_agent_does_not_ask_for_another_routes_key() -> None:
+    """Seen in the portal: an agent on one route failed its check for the unset key of a
+    route it never calls."""
+    plan = sandbox.plan_from(MANIFEST)
+    route = plan.models[0]
+    resolve, _asked = _resolver({MODEL_HOST: "203.0.113.20"})
+    with pytest.raises(MirrorError, match="which is unset"):
+        open_model_routes(plan, {}, resolve, outbound.Outbound())
+    with pytest.raises(MirrorError, match="which is unset"):
+        open_model_routes(plan, {}, resolve, outbound.Outbound(), only={route.name})
+    open_model_routes(plan, {}, resolve, outbound.Outbound(), only={"another-route"})

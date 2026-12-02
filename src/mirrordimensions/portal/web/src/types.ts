@@ -555,3 +555,72 @@ export interface Guide {
   commands: GuideCommand[];
   everywhere: GuideOption[];
 }
+
+export interface UseCase {
+  id: string;
+  title: string;
+  kind: string;
+  tests: string;
+  situation: string;
+}
+
+export interface UseCaseList {
+  industry: string;
+  industry_name: string;
+  own: boolean;
+  desk_id: string;
+  desk_title: string;
+  desk_host: string;
+  case: string;
+  cases: string;
+  ready: boolean;
+  built: boolean;
+  grants: Record<string, string>;
+  setup: string;
+  use_cases: UseCase[];
+}
+
+export type ProgramStatus = "verified" | "documented" | "unchecked" | "yours";
+
+export interface AgentProgram {
+  id: string;
+  title: string;
+  maker: string;
+  found: string | null;
+  sealed: ProgramStatus | null;
+  sealed_note: string;
+  providers: string[];
+  desktop: ProgramStatus | null;
+  desktop_title: string;
+  route: string | null;
+}
+
+export interface AgentJob {
+  id: string;
+  label: string;
+  summary: string;
+  role: string;
+  available: boolean;
+  missing: string;
+}
+
+export interface ProgramChoices {
+  programs: AgentProgram[];
+  jobs: AgentJob[];
+  briefs: Record<string, string>;
+  words: Record<string, string>;
+  providers: Record<string, string>;
+  has_routes: boolean;
+  notice: string;
+}
+
+export interface AgentConnection {
+  program: string;
+  app: string;
+  title: string;
+  status: ProgramStatus;
+  command: string[];
+  file: string;
+  snippet: string;
+  steps: string[];
+}

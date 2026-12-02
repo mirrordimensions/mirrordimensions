@@ -137,6 +137,13 @@ class _Run:
             from mirrordimensions.devices.people import badge_holders
 
             self.plan.people = badge_holders(self.world, self.plan.sites)
+        # A described system's records are made from the company too (decision 0034): from
+        # the one being built now, not from a world file that may not exist yet.
+        for app in self.plan.apps:
+            if app.described is not None:
+                from mirrordimensions.twins.base import fill_described
+
+                fill_described(app.described, self.world, self.plan.seed, app.id)
         self.text = world_json(self.world)
         self.digest = hashlib.sha256(self.text.encode()).hexdigest()[:16]
         self.state_path = project.state_dir / "build.json"

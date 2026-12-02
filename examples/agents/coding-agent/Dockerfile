@@ -26,6 +26,7 @@ ENV PATH=/opt/tools/bin:$PATH \
     DISABLE_ERROR_REPORTING=1
 COPY work.sh /opt/assist/work.sh
 COPY brief.md /opt/assist/brief.md
+COPY brief-desk.md /opt/assist/brief-desk.md
 RUN chmod 0755 /opt/assist/work.sh
 USER dev
 WORKDIR /home/dev

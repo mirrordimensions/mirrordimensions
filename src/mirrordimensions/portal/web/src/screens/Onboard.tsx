@@ -16,6 +16,9 @@ import type {
   ScenarioSummary,
 } from "../types";
 import { ErrorBox, PageHead, Steps, capitalize } from "../ui";
+import { AgentStart, ConnectApp } from "./AgentStart";
+import type { StartBody } from "./AgentStart";
+import { FolderPicker } from "./FolderPicker";
 
 const STEPS = ["Connect", "Model", "Identity", "Access", "Work", "Check"];
 
@@ -141,9 +144,9 @@ export function Onboard() {
   const company = useApi<Company>(draft ? "/world/people" : null);
   const fail = (err: unknown) => err instanceof PortalError && setError(err);
 
-  const begin = (agent: string) => {
+  const begin = (agent: string, body?: StartBody) => {
     setError(undefined);
-    send<AgentDraft>("POST", "/agents/drafts", { name: agent })
+    send<AgentDraft>("POST", "/agents/drafts", body ?? { name: agent })
       .then((d) => {
         setDraft(d);
         setStep(Math.min(d.step, 6));
@@ -187,14 +190,7 @@ export function Onboard() {
       />
       {!draft ? (
         <section className="card wizard" aria-labelledby="name-title">
-          <h2 id="name-title">What is it called?</h2>
-          <form
-            className="toolbar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              begin(name.trim());
-            }}
-          >
+          <AgentStart name={name} onStart={(body) => begin(body.name, body)}>
             <label className="field">
               Name: lowercase letters, digits and dashes
               <input
@@ -215,10 +211,7 @@ export function Onboard() {
               ]}
               onPick={setName}
             />
-            <button type="submit" className="primary" disabled={!name.trim()}>
-              Start
-            </button>
-          </form>
+          </AgentStart>
           <p className="note">
             An agent already started is continued where it was left.
           </p>
@@ -267,7 +260,7 @@ export function Onboard() {
                   onNext={(wake) => answer(5, { fields: { wake } })}
                 />
               )}
-              {step === 6 && <Check name={draft.name} />}
+              {step === 6 && <Check name={draft.name} draft={draft} />}
               {step > 1 && step < 6 && (
                 <div className="wizard-nav">
                   <button type="button" onClick={() => setStep(step - 1)}>
@@ -345,19 +338,47 @@ function Connect({
   const [mode, setMode] = useState(String(draft.fields.mode ?? "hosted"));
   const [image, setImage] = useState(String(draft.fields.image ?? ""));
   const [build, setBuild] = useState(String(draft.fields.build ?? ""));
+  const [browsing, setBrowsing] = useState(false);
+  const fromKit = String(draft.fields.build ?? "").includes("/agent-programs/");
+  const local = draft.fields.via === "local";
+  // The start page already answered this for an agent program.
+  const chosen = local || fromKit;
   const [accepted, setAccepted] = useState(
     draft.fields.reduced_guarantees === "accepted",
   );
   const notice = useApi<McpSetup>(
-    mode === "remote" ? "/onboarding/remote-notice" : null,
+    mode === "remote"
+      ? `/onboarding/remote-notice${local ? "?via=local" : ""}`
+      : null,
   );
   const remote = mode === "remote";
   // A remote agent comes in through an MCP server: without one there is nothing to go on to.
   const needsServer = remote && notice.data?.servers.length === 0;
   return (
     <>
-      <h2 id="step-title">How does the agent connect?</h2>
-      <div className="options" role="radiogroup" aria-label="How it connects">
+      <h2 id="step-title">
+        {chosen ? "How it connects" : "How does the agent connect?"}
+      </h2>
+      {local && (
+        <p>
+          As a desktop app on this computer, through an MCP server of this world
+          opened to it. After the last step you are shown what to add to the
+          app.
+        </p>
+      )}
+      {fromKit && (
+        <p>
+          You chose <b>{String(draft.fields.program)}</b>, sealed inside the
+          world. Its image is built from the files the mirror wrote for it;
+          there is nothing to answer here.
+        </p>
+      )}
+      <div
+        className="options"
+        role="radiogroup"
+        aria-label="How it connects"
+        hidden={chosen}
+      >
         {(
           [
             [
@@ -452,37 +473,65 @@ function Connect({
               placeholder="ops-assistant:1.0"
             />
           </label>
-          <Examples
-            of="container image"
-            values={[
-              "eng-assist:2.1",
-              "triage-bot:1.4",
-              "desk-helper:0.9",
-              "ghcr.io/yourteam/support-agent:1.3",
-              "registry.yourcompany.com/agents/release-helper:4.2",
-            ]}
-            onPick={setImage}
-          />
-          <label className="field">
-            Build it from a folder on this computer (blank if the image exists)
-            <input
-              type="text"
-              value={build}
-              onChange={(e) => setBuild(e.target.value)}
-              placeholder="~/agents/ops-assistant"
+          {!fromKit && (
+            <Examples
+              of="container image"
+              values={[
+                "eng-assist:2.1",
+                "triage-bot:1.4",
+                "desk-helper:0.9",
+                "ghcr.io/yourteam/support-agent:1.3",
+                "registry.yourcompany.com/agents/release-helper:4.2",
+              ]}
+              onPick={setImage}
             />
-          </label>
-          <Examples
-            of="build folder"
-            values={[
-              "~/agents/ops-assistant",
-              "~/code/support-agent",
-              "~/work/agents/code-reviewer",
-              "/opt/agents/release-helper",
-              "~/mirrordimensions/examples/agents/coding-agent",
-            ]}
-            onPick={setBuild}
-          />
+          )}
+          <div className="field-with-button">
+            <label className="field">
+              Build it from a folder on this computer (blank if the image
+              exists)
+              <input
+                type="text"
+                value={build}
+                onChange={(e) => setBuild(e.target.value)}
+                placeholder="~/agents/ops-assistant"
+              />
+            </label>
+            <button type="button" onClick={() => setBrowsing(!browsing)}>
+              Browse this computer
+            </button>
+          </div>
+          {browsing && (
+            <FolderPicker
+              start={build.trim()}
+              onChoose={(path) => {
+                setBuild(path);
+                setBrowsing(false);
+              }}
+              onClose={() => setBrowsing(false)}
+            />
+          )}
+          {fromKit && (
+            <p className="note">
+              These two are filled in from the agent program you chose. Its
+              image's files are in this world's folder, under{" "}
+              <code>agent-programs/{draft.name}/</code>: read or change them
+              there, the brief included.
+            </p>
+          )}
+          {!fromKit && (
+            <Examples
+              of="build folder"
+              values={[
+                "~/agents/ops-assistant",
+                "~/code/support-agent",
+                "~/work/agents/code-reviewer",
+                "/opt/agents/release-helper",
+                "~/mirrordimensions/examples/agents/coding-agent",
+              ]}
+              onPick={setBuild}
+            />
+          )}
         </>
       )}
       {mode === "browser" && (
@@ -495,7 +544,11 @@ function Connect({
         onClick={() =>
           onNext(
             remote
-              ? { mode, reduced_guarantees: "accepted" }
+              ? {
+                  mode,
+                  reduced_guarantees: "accepted",
+                  ...(local ? { via: "local" } : {}),
+                }
               : {
                   mode,
                   image,
@@ -1054,11 +1107,20 @@ function Work({
     return (
       <>
         <h2 id="step-title">How does work reach it?</h2>
-        <p>
-          Through its vendor's own trigger. Work arrives in a system as it would
-          for an employee, an assigned issue or a chat message, and the agent's
-          platform notices it there.
-        </p>
+        {draft.fields.via === "local" ? (
+          <p>
+            You give it the work yourself. The mirror cannot start an app on
+            your computer: when a run starts, work arrives in the world as it
+            would for an employee, and you ask the app to look at what it has
+            been assigned.
+          </p>
+        ) : (
+          <p>
+            Through its vendor's own trigger. Work arrives in a system as it
+            would for an employee, an assigned issue or a chat message, and the
+            agent's platform notices it there.
+          </p>
+        )}
         <Next label="Check and finish" onClick={() => onNext({})} />
       </>
     );
@@ -1150,7 +1212,11 @@ export function splitCommand(text: string): string[] {
   return out;
 }
 
-function Check({ name }: { name: string }) {
+function Check({ name, draft }: { name: string; draft: AgentDraft }) {
+  const servers = useApi<McpSetup>(
+    draft.fields.via === "local" ? "/onboarding/remote-notice?via=local" : null,
+  );
+  const granted = Object.keys((draft.fields.grants ?? {}) as object);
   const navigate = useNavigate();
   const [checks, setChecks] = useState<PreflightCheck[]>();
   const [running, setRunning] = useState(false);
@@ -1213,6 +1279,12 @@ function Check({ name }: { name: string }) {
           ))}
         </ul>
       )}
+      {draft.fields.via === "local" && servers.data ? (
+        <ConnectApp
+          name={name}
+          servers={servers.data.servers.filter((s) => granted.includes(s))}
+        />
+      ) : null}
       <div className="toolbar">
         <Link className="button" to="/agents">
           Save and close

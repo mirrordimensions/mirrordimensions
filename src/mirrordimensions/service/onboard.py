@@ -41,6 +41,14 @@ CLOUD = {
 }
 # Shown at step 1 for a remote agent and accepted before onboarding goes on (build spec,
 # "Onboarding flows"); the same words in the command line and the portal.
+# The same, for an app on this computer (decision 0036).
+LOCAL_NOTICE = (
+    "A desktop app stays on this computer and reaches this world only through an MCP "
+    "server opened to it. Two protections are weaker: it keeps its own internet access and "
+    "your files, so a leak can be detected but not blocked; and its model calls are outside "
+    "the record, so a result covers only what it did to the world. The mirror cannot start "
+    "it: you give it the work yourself."
+)
 REMOTE_NOTICE = (
     "A remote agent runs on its vendor's platform and reaches this world only through an "
     "MCP server exposed to it. Two protections are weaker: it keeps its own internet access, "
@@ -104,16 +112,62 @@ def load_draft(project: Project, name: str) -> AgentDraft | None:
     return AgentDraft(name=name, step=step, fields=data, path=str(path))
 
 
-def draft_agent(project: Project, name: str, fields: dict[str, Any] | None = None) -> AgentDraft:
-    """Start onboarding `name`, or return the draft already started."""
+def draft_agent(
+    project: Project,
+    name: str,
+    fields: dict[str, Any] | None = None,
+    *,
+    program: str | None = None,
+    where: str = "sealed",
+    job: str = "engineer",
+    brief: str | None = None,
+    model: str | None = None,
+    custom: Any = None,
+    accepted: bool = False,
+) -> AgentDraft:
+    """Start onboarding `name`, or return the draft already started. With `program`, start
+    from an agent program of the catalogue (Claude Code, Codex and others). Sealed: its
+    image's files are written into the world and the draft begins with what is known about
+    it. Desktop: the app stays on this computer and the draft is a remote agent that comes
+    in through `mirror world connect`."""
     existing = load_draft(project, name)
     if existing is not None:
+        was = existing.fields.get("program")
+        was_where = "desktop" if existing.fields.get("via") == "local" else "sealed"
+        if program and (was != program or was_where != where):
+            # Not silently continued as something else than was just chosen.
+            raise MirrorError(
+                f"An agent called {name} already exists.",
+                "It was started "
+                + (f"as {was}, {was_where}." if was else "from its own image or platform.")
+                + " What was chosen now is different.",
+                f"Choose another name, continue that one (mirror agent new {name}), or "
+                f"remove agents/{name}.yaml first.",
+            )
         return existing
     Agent.model_validate({"name": name, "mode": "hosted", "status": "draft", "step": 1})
+    if program and where == "desktop":
+        fields = {"mode": "remote", "via": "local", "program": program, **(fields or {})}
+        if accepted:
+            fields["reduced_guarantees"] = "accepted"
+    elif program:
+        from mirrordimensions.service import programs
+
+        started = programs.apply(
+            project, name, program, job, brief=brief, model=model, custom=custom
+        )
+        fields = {**started, **(fields or {})}
     # A draft is a valid agent file from the start (hosted until step 1 says otherwise), so
     # it is listed as "draft, step N of 6" while onboarding is under way.
     data = {"name": name, "mode": "hosted", "status": "draft", "step": 1, **(fields or {})}
     write_text(_path(project, name), _dump(data))
+    if program and (where != "desktop" or accepted):
+        # Choosing the program answered how it connects: onboarding goes on from the model.
+        try:
+            return update_draft(project, name, 1, {})
+        except MirrorError:
+            _path(project, name).unlink(missing_ok=True)
+            raise
     return AgentDraft(name=name, step=1, fields=data, path=str(_path(project, name)))
 
 
@@ -175,11 +229,13 @@ def _check_step(project: Project, step: int, data: dict[str, Any]) -> dict[str, 
                     "A remote agent reaches the world only through an exposed MCP server.",
                     "Add one from the tool list of the MCP server the agent uses: mirror world "
                     "import <tools.json>, then mirror world import apply and mirror world "
-                    "create. Or choose hosted or browser.",
+                    "create. For your industry's work queue: mirror usecase setup. Or choose "
+                    "hosted or browser.",
                 )
-            # No image: it runs on its vendor's platform.
+            # No image: it runs on its vendor's platform, or as an app on this computer.
             return {
                 "mode": "remote",
+                "via": "local" if data.get("via") == "local" else None,
                 "reduced_guarantees": "accepted",
                 "image": None,
                 "build": None,
@@ -502,6 +558,13 @@ def role_defaults(
             grants[app.id] = {"channels": channels}
         elif app.kind == "mcp-server" and mode == "remote":
             grants[app.id] = {}  # every tool it offers
+        elif app.described is not None and app.described.role == "desk" and "support" in who.roles:
+            # Someone on the desk works its queue: the work and its notes, not the
+            # customer list (decision 0035).
+            from mirrordimensions.service import usecases
+            from mirrordimensions.usecases import catalog
+
+            grants[app.id] = {"collections": catalog.grants(usecases.for_world(manifest))}
     return grants
 
 
@@ -512,6 +575,8 @@ def describe_grants(grants: dict[str, Any]) -> list[str]:
         repos = cast(dict[str, str], grant.get("repos") or {})
         parts += [f"{repo} ({level})" for repo, level in repos.items()]
         parts += list(grant.get("channels") or [])
+        held = cast(dict[str, str], grant.get("collections") or {})
+        parts += [f"{name} ({level})" for name, level in held.items()]
         if grant.get("tools") is not None:
             parts.append("tools: " + ", ".join(grant["tools"]))
         lines.append(f"{app}: " + (", ".join(parts) or "all it offers"))

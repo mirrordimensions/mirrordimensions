@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# No official documentation for its command line was found (looked 2026-12-01), so there is
+# no sealed recipe: give its install and run commands yourself, as for any other program.
+title: Muse Code
+maker: Meta
+order: 9
+detect: [muse, --version]
+desktop:
+  title: Muse
+  status: unchecked
+  how: command
+  open: Add a local MCP server in the app's connector settings.

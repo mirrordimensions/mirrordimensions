@@ -158,6 +158,7 @@ def open_model_routes(
     environ: Mapping[str, str],
     resolve: Resolver = _resolve_ipv4,
     company: outbound.Outbound | None = None,
+    only: set[str] | None = None,
 ) -> list[tuple[str, str, int]]:
     """Fill each model route's one upstream and real credential, and return the firewall
     entries that let exactly those out. The credential is read from the host's environment;
@@ -165,7 +166,10 @@ def open_model_routes(
 
     On a company network (decision 0032) the gateway is also given the company's root, and
     a cloud route leaves through the company's proxy: the firewall then holds the proxy's
-    one address in place of the model's."""
+    one address in place of the model's.
+
+    `only` names the routes whose credential must be there: a check of one agent does not
+    fail for the key of a route it never calls."""
     company = outbound.load() if company is None else company
     plan.outbound_root = company.pem.encode()
     proxy = _proxy_address(company.proxy, resolve) if company.proxy and plan.models else ""
@@ -185,6 +189,8 @@ def open_model_routes(
             model.ip = resolve(model.host, model.port)
         if model.credential_env:
             value = environ.get(model.credential_env)
+            if not value and only is not None and model.name not in only:
+                continue  # a route this agent does not call: its key is not asked for
             if not value:
                 raise MirrorError(
                     f"Model route {model.name!r} needs {model.credential_env}, which is unset.",

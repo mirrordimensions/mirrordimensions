@@ -29,7 +29,7 @@ import threading
 import webbrowser
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -49,11 +49,13 @@ from mirrordimensions.service import health as health_svc
 from mirrordimensions.service import imports as imports_svc
 from mirrordimensions.service import load_project, runlog
 from mirrordimensions.service import onboard as onboard_svc
+from mirrordimensions.service import programs as programs_svc
 from mirrordimensions.service import runs as runs_svc
 from mirrordimensions.service import sandbox as sandbox_svc
 from mirrordimensions.service import scenarios as scen_svc
 from mirrordimensions.service import seed as seed_svc
 from mirrordimensions.service import systems as systems_svc
+from mirrordimensions.service import usecases as usecases_svc
 from mirrordimensions.service import world as world_svc
 from mirrordimensions.service import worlds as worlds_svc
 from mirrordimensions.service.changes import Change
@@ -185,6 +187,63 @@ def _grant_choices(project: Project) -> list[GrantChoice]:
     return out
 
 
+def _bounded(real: str, root: str) -> bool:
+    """Inside `root` at a folder boundary: /home/ann2 is not inside /home/ann."""
+    return real == root or real.startswith(root + os.sep)
+
+
+def _folders(path: str, world: Path) -> FolderList:
+    """The folders inside a folder on this computer, for choosing one without typing its
+    path. Names only: no file is opened, and hidden folders are left out. Only the person's
+    home folder and the world's own folder are listed: the page has no business elsewhere."""
+    home = os.path.realpath(Path.home())
+    own = os.path.realpath(world)
+    real = os.path.realpath(os.path.expanduser(path)) if path else home
+    if real.startswith(home) and _bounded(real, home):
+        return _listing(real, (home, own))
+    if real.startswith(own) and _bounded(real, own):
+        return _listing(real, (home, own))
+    raise MirrorError(
+        "The portal lists folders inside your home folder and this world's folder only.",
+        f"{path} is outside both.",
+        "Type the path yourself.",
+    )
+
+
+def _listing(real: str, roots: tuple[str, str]) -> FolderList:
+    here = Path(real)
+    try:
+        if not here.is_dir():
+            raise MirrorError(
+                f"There is no folder at {here}.", "", "Go up, or type the path yourself."
+            )
+        found = sorted(
+            (p for p in here.iterdir() if p.is_dir() and not p.name.startswith(".")),
+            key=lambda p: p.name.lower(),
+        )
+    except PermissionError as exc:
+        raise MirrorError(
+            f"This computer does not let the portal read {here}.",
+            "macOS asks before a program reads some folders (Documents, Desktop, Downloads).",
+            "Allow it when asked, choose another folder, or type the path yourself.",
+        ) from exc
+
+    def buildable(folder: Path) -> bool:
+        try:
+            return (folder / "Dockerfile").is_file()
+        except OSError:
+            return False
+
+    return FolderList(
+        path=here.as_posix(),
+        parent=here.parent.as_posix() if real not in roots and here.parent != here else None,
+        buildable=buildable(here),
+        folders=[
+            FolderEntry(name=p.name, path=p.as_posix(), buildable=buildable(p)) for p in found[:500]
+        ],
+    )
+
+
 async def _job_events(request: Request, job: BuildJob) -> AsyncIterator[bytes]:
     sent = 0
     while not await request.is_disconnected():
@@ -236,6 +295,42 @@ class ImportApplied(BaseModel):
 
 class NewAgent(BaseModel):
     name: str
+    program: str | None = Field(default=None, description="An agent program of the catalogue")
+    where: Literal["sealed", "desktop"] = "sealed"
+    job: str = "engineer"
+    brief: str | None = Field(default=None, description="What it is told when work arrives")
+    model: str | None = Field(default=None, description="The model route it calls")
+    install: str | None = None
+    run: str | None = None
+    provider: str | None = None
+    accepted: bool = Field(default=False, description="Desktop: the reduced protections")
+
+
+class ProgramChoices(BaseModel):
+    programs: list[programs_svc.Program]
+    jobs: list[programs_svc.Job]
+    briefs: dict[str, str]
+    words: dict[str, str]
+    providers: dict[str, str]
+    has_routes: bool
+    notice: str
+
+
+class OpenTo(BaseModel):
+    app: str
+
+
+class FolderEntry(BaseModel):
+    name: str
+    path: str
+    buildable: bool  # it holds a Dockerfile, so an agent's image can be built from it
+
+
+class FolderList(BaseModel):
+    path: str
+    parent: str | None
+    buildable: bool
+    folders: list[FolderEntry]
 
 
 class ModelChoice(BaseModel):
@@ -531,7 +626,51 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
     @app.post(f"{api}/agents/drafts")
     def post_agent_draft(body: NewAgent) -> onboard_svc.AgentDraft:  # pyright: ignore[reportUnusedFunction]
-        return onboard_svc.draft_agent(holder.project, body.name)
+        custom = (
+            programs_svc.Custom(
+                install=body.install, run=body.run, provider=body.provider or "anthropic"
+            )
+            if body.program == programs_svc.OTHER and body.install and body.run
+            else None
+        )
+        return onboard_svc.draft_agent(
+            holder.project,
+            body.name,
+            program=body.program,
+            where=body.where,
+            job=body.job,
+            brief=body.brief,
+            model=body.model,
+            custom=custom,
+            accepted=body.accepted,
+        )
+
+    @app.get(f"{api}/agents/programs")
+    def get_agent_programs() -> ProgramChoices:  # pyright: ignore[reportUnusedFunction]
+        return ProgramChoices(
+            programs=programs_svc.with_routes(holder.project, programs_svc.list_programs()),
+            providers=programs_svc.PROVIDER_NAMES,
+            has_routes=bool(programs_svc._manifest(holder.project).models),  # pyright: ignore[reportPrivateUsage]
+            jobs=programs_svc.list_jobs(holder.project),
+            briefs={job: programs_svc.brief_text(job) for job in programs_svc.JOBS},
+            words=programs_svc.STATUS_WORDS,
+            notice=onboard_svc.LOCAL_NOTICE,
+        )
+
+    @app.post(f"{api}/agents/{{name}}/open")
+    def post_agent_open(name: str, body: OpenTo) -> programs_svc.Connection:  # pyright: ignore[reportUnusedFunction]
+        """Open an MCP server to a desktop app on this computer, and say what to add to it."""
+        from mirrordimensions.service import expose as expose_svc
+
+        expose_svc.expose(holder.project, body.app, "", name)
+        agent, _ = agents_svc.load_agent(holder.project, name)
+        return programs_svc.connection(
+            holder.project, name, agent.program or programs_svc.OTHER, body.app
+        )
+
+    @app.get(f"{api}/folders")
+    def get_folders(path: str = "") -> FolderList:  # pyright: ignore[reportUnusedFunction]
+        return _folders(path, holder.project.root)
 
     @app.get(f"{api}/agents/drafts/{{name}}")
     def get_agent_draft(name: str) -> onboard_svc.AgentDraft:  # pyright: ignore[reportUnusedFunction]
@@ -587,10 +726,19 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         ]
 
     @app.get(f"{api}/onboarding/remote-notice")
-    def get_remote_notice() -> guide.McpSetup:  # pyright: ignore[reportUnusedFunction]
+    def get_remote_notice(via: str = "") -> guide.McpSetup:  # pyright: ignore[reportUnusedFunction]
         # With the notice: the MCP servers a remote agent could come in through, and the
         # steps to add one where the world has none.
-        return guide.mcp_setup(onboard_svc.REMOTE_NOTICE, onboard_svc.mcp_servers(holder.project))
+        notice = onboard_svc.LOCAL_NOTICE if via == "local" else onboard_svc.REMOTE_NOTICE
+        return guide.mcp_setup(notice, onboard_svc.mcp_servers(holder.project))
+
+    @app.get(f"{api}/usecases")
+    def get_usecases() -> usecases_svc.UseCaseList:  # pyright: ignore[reportUnusedFunction]
+        return usecases_svc.list_usecases(holder.project)
+
+    @app.post(f"{api}/usecases/setup")
+    def post_usecases_setup() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return usecases_svc.setup(holder.project)
 
     @app.get(f"{api}/commands")
     def get_commands() -> guide.Guide:  # pyright: ignore[reportUnusedFunction]

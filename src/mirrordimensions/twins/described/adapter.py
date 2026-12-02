@@ -177,11 +177,18 @@ class Described(ProfileMethods):
         data: dict[str, Any] = resp.json()
         return data
 
-    def plant(self, relay: Relay, ctx: TwinContext, collection: str, record: dict[str, Any]) -> Any:
+    def plant(
+        self,
+        relay: Relay,
+        ctx: TwinContext,
+        collection: str,
+        record: dict[str, Any],
+        under: Any = None,
+    ) -> Any:
         resp = relay.request(
             "POST",
             f"{self._admin(ctx)}/records",
-            body={"collection": collection, "record": record},
+            body={"collection": collection, "record": record, "under": under},
             headers=self._token(ctx),
         )
         if resp.status != 201:

@@ -697,3 +697,12 @@ def test_a_ticket_that_is_not_closed_has_no_moment_at_which_it_was() -> None:
     assert {r["status"] for r in rows} == {"open", "pending", "closed"}
     for row in rows:
         assert (row["closed_at"] is not None) == (row["status"] == "closed"), row
+
+
+def test_a_first_record_in_an_empty_collection_gets_an_id_in_the_described_form() -> None:
+    config = {**spec.compile_spec(_doc(), "helpdesk.yaml"), "records": {}, "seed": 7}
+    service = server.Service(config)
+    assert service.new_id("tickets") == "HD-1001"  # the description shows HD-2041
+    service.records["tickets"].append({"id": "HD-1001"})
+    assert service.new_id("tickets") == "HD-1002"
+    assert service.new_id("comments") == 1
