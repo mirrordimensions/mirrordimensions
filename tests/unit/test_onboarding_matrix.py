@@ -171,6 +171,8 @@ def test_every_desktop_app(
     desk: bool,
 ) -> None:
     monkeypatch.setattr(programs, "mirror_command", lambda: "/opt/tools/bin/mirror")
+    # Where an app keeps its settings depends on the computer: a Mac's, on every host.
+    monkeypatch.setattr(programs, "host_os", lambda: "macos")
     made = _world(project, tmp_path, "w", desk=desk, routes=("anthropic",))
     for program in [*DESKTOP, *NO_APP, programs.OTHER]:
         name = f"d-{program}"

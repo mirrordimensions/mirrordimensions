@@ -187,12 +187,21 @@ def _grant_choices(project: Project) -> list[GrantChoice]:
     return out
 
 
-def _folders(path: str) -> FolderList:
+def _folders(path: str, world: Path) -> FolderList:
     """The folders inside a folder on this computer, for choosing one without typing its
-    path. Names only: no file is opened, and hidden folders are left out."""
-    here = Path(path).expanduser() if path else Path.home()
+    path. Names only: no file is opened, and hidden folders are left out. Only the person's
+    home folder and the world's own folder are listed: the page has no business elsewhere."""
+    home = os.path.realpath(Path.home())
+    roots = (home, os.path.realpath(world))
+    real = os.path.realpath(os.path.expanduser(path)) if path else home
+    if not any(real == root or real.startswith(root + os.sep) for root in roots):
+        raise MirrorError(
+            "The portal lists folders inside your home folder and this world's folder only.",
+            f"{path} is outside both.",
+            "Type the path yourself.",
+        )
+    here = Path(real)
     try:
-        here = here.resolve()
         if not here.is_dir():
             raise MirrorError(
                 f"There is no folder at {here}.", "", "Go up, or type the path yourself."
@@ -216,7 +225,7 @@ def _folders(path: str) -> FolderList:
 
     return FolderList(
         path=here.as_posix(),
-        parent=here.parent.as_posix() if here.parent != here else None,
+        parent=here.parent.as_posix() if real not in roots and here.parent != here else None,
         buildable=buildable(here),
         folders=[
             FolderEntry(name=p.name, path=p.as_posix(), buildable=buildable(p)) for p in found[:500]
@@ -650,7 +659,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
     @app.get(f"{api}/folders")
     def get_folders(path: str = "") -> FolderList:  # pyright: ignore[reportUnusedFunction]
-        return _folders(path)
+        return _folders(path, holder.project.root)
 
     @app.get(f"{api}/agents/drafts/{{name}}")
     def get_agent_draft(name: str) -> onboard_svc.AgentDraft:  # pyright: ignore[reportUnusedFunction]

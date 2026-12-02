@@ -254,7 +254,7 @@ def test_the_app_is_told_to_start_the_mirror_that_is_running(
     monkeypatch.setattr(programs.shutil, "which", lambda _name: "/usr/local/bin/mirror")
     assert programs.mirror_command() == str(running.resolve())
     monkeypatch.setattr(programs.sys, "argv", ["/somewhere/pytest"])
-    assert programs.mirror_command().endswith("/usr/local/bin/mirror")
+    assert programs.mirror_command() == str(Path("/usr/local/bin/mirror").resolve())
 
 
 def test_a_program_with_no_route_to_call_still_starts_and_says_so(project: Project) -> None:  # noqa: F811
@@ -266,3 +266,23 @@ def test_a_program_with_no_route_to_call_still_starts_and_says_so(project: Proje
     assert "model" not in fields and fields["env"]["ASSIST_PROVIDER"] == "openai"
     with pytest.raises(MirrorError, match="no model route called"):
         programs.apply(project, "other", "codex", "engineer", model="nonesuch")
+
+
+def test_the_folder_browser_stays_in_the_home_and_world_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mirrordimensions.portal import server
+
+    home, world, other = tmp_path / "home", tmp_path / "world", tmp_path / "elsewhere"
+    for folder in (home / "agents" / "helper", world / "agent-programs", other):
+        folder.mkdir(parents=True)
+    (home / "agents" / "helper" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    monkeypatch.setattr(server.Path, "home", lambda: home)
+    top = server._folders("", world)  # pyright: ignore[reportPrivateUsage]
+    assert [f.name for f in top.folders] == ["agents"] and top.parent is None
+    inside = server._folders(str(home / "agents"), world)  # pyright: ignore[reportPrivateUsage]
+    assert inside.folders[0].buildable and inside.parent is not None
+    assert server._folders(str(world), world).parent is None  # pyright: ignore[reportPrivateUsage]
+    for outside in (str(other), str(home / ".." / "elsewhere"), str(tmp_path)):
+        with pytest.raises(MirrorError, match="home folder and this world"):
+            server._folders(outside, world)  # pyright: ignore[reportPrivateUsage]
