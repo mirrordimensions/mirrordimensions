@@ -187,21 +187,30 @@ def _grant_choices(project: Project) -> list[GrantChoice]:
     return out
 
 
+def _bounded(real: str, root: str) -> bool:
+    """Inside `root` at a folder boundary: /home/ann2 is not inside /home/ann."""
+    return real == root or real.startswith(root + os.sep)
+
+
 def _folders(path: str, world: Path) -> FolderList:
     """The folders inside a folder on this computer, for choosing one without typing its
     path. Names only: no file is opened, and hidden folders are left out. Only the person's
     home folder and the world's own folder are listed: the page has no business elsewhere."""
     home = os.path.realpath(Path.home())
-    roots = (home, os.path.realpath(world))
+    own = os.path.realpath(world)
     real = os.path.realpath(os.path.expanduser(path)) if path else home
-    # Two checks: the prefix, then the folder boundary (so /home/ann2 is not inside /home/ann).
-    inside = real.startswith(roots[0]) or real.startswith(roots[1])
-    if not inside or not any(real == root or real.startswith(root + os.sep) for root in roots):
-        raise MirrorError(
-            "The portal lists folders inside your home folder and this world's folder only.",
-            f"{path} is outside both.",
-            "Type the path yourself.",
-        )
+    if real.startswith(home) and _bounded(real, home):
+        return _listing(real, (home, own))
+    if real.startswith(own) and _bounded(real, own):
+        return _listing(real, (home, own))
+    raise MirrorError(
+        "The portal lists folders inside your home folder and this world's folder only.",
+        f"{path} is outside both.",
+        "Type the path yourself.",
+    )
+
+
+def _listing(real: str, roots: tuple[str, str]) -> FolderList:
     here = Path(real)
     try:
         if not here.is_dir():
