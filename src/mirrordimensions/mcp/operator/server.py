@@ -40,10 +40,10 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
-from mirrordimensions.errors import MirrorError
+from mirrordimensions.errors import LockHeldError, MirrorError
 from mirrordimensions.hostos.files import write_text
 from mirrordimensions.project import Project
-from mirrordimensions.service.assistant import CONNECTED_FILE, connected
+from mirrordimensions.service.assistant import connected, serving
 
 __all__ = ["connected"]
 
@@ -894,15 +894,20 @@ def serve(
     """Serve until the client closes stdio, or until interrupted (HTTP)."""
     server = build_server(project, worlds)
     if not http:
-        marker = worlds / CONNECTED_FILE if worlds is not None else None
-        if marker is not None:
-            since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            write_text(marker, json.dumps({"pid": os.getpid(), "since": since}) + "\n")
+        # While it serves a folder of worlds it holds a lock there, which is how the
+        # portal knows a coding agent is connected. A second server on the same folder
+        # serves all the same; the first one's lock already says so.
+        lock = serving(worlds) if worlds is not None else None
+        if lock is not None:
+            try:
+                lock.acquire()
+            except LockHeldError:
+                lock = None
         try:
             server.run("stdio")
         finally:
-            if marker is not None:
-                marker.unlink(missing_ok=True)
+            if lock is not None:
+                lock.release()
         return
     import uvicorn
 

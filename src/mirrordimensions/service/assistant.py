@@ -6,19 +6,19 @@ for. The work itself is the operator MCP server's; this only reads its records."
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos.lock import ProjectLock
 from mirrordimensions.project import Project
 from mirrordimensions.service import approvals, programs
 from mirrordimensions.service import worlds as worlds_svc
 
 SERVER = "mirror"  # what the coding agent calls the connection
-CONNECTED_FILE = ".mirror-operator.json"  # in the folder of worlds, while a server serves it
+CONNECTED_DIR = ".mirror-operator"  # in the folder of worlds: the lock a server holds on it
 SHOWN = 60  # the acts shown, the newest first
 
 
@@ -58,14 +58,22 @@ class Assistant(BaseModel):
     acts: list[Act]
 
 
+def serving(worlds: Path) -> ProjectLock:
+    """The lock a server holds on a folder of worlds while it serves it. The operating
+    system lets go of it when the process ends, however it ends, so "connected" is never
+    left behind; and asking whether it is held does nothing to the process that holds it."""
+    return ProjectLock(worlds / CONNECTED_DIR, "mcp serve")
+
+
 def connected(worlds: Path) -> dict[str, Any] | None:
     """The server serving this folder of worlds now, if one is: when it started."""
-    marker = worlds / CONNECTED_FILE
-    try:
-        found: dict[str, Any] = json.loads(marker.read_text(encoding="utf-8"))
-        os.kill(int(found["pid"]), 0)
-    except (OSError, ValueError, KeyError):
+    lock = serving(worlds)
+    if lock.held() is None:
         return None
+    try:
+        found: dict[str, Any] = json.loads(lock.holder_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"since": ""}
     return found
 
 
