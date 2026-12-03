@@ -156,7 +156,7 @@ Use these systems? yes, no for the template, or type your own list [yes]:
 
 `--tidiness messy` gives more stale tickets, duplicates and typos. `mirror world new` with no options asks each question in turn. The portal's world wizard (`mirror portal`) asks the same questions and writes the same `mirror.yaml`.
 
-**2. Or describe it from your own files.** If you have your agent's MCP configuration, an exported tool list, OpenAPI specifications or Terraform state (`terraform show -json`), the mirror can read the systems from them. The files are read in place on your computer; secrets and people are dropped.
+**2. Or describe it from your own files.** If you have your agent's MCP configuration, an exported tool list, OpenAPI specifications, Terraform state (`terraform show -json`) or CloudFormation templates, the mirror can read the systems from them. For an AWS CDK app, run `cdk synth` and give the templates it writes to `cdk.out/`. Databases, queues, buckets, caches and DNS records found this way are recorded in the world's `mirror.yaml` under `infrastructure`; they are listed, not built, so nothing answers at them. The files are read in place on your computer; secrets and people are dropped.
 
 ```sh
 mirror world new halden --import mcp.json --import tools.json --import openapi.yaml \

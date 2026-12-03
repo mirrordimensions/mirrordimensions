@@ -245,8 +245,9 @@ export function WorldWizard() {
                         <b>Import a description</b>
                         <span className="meta">
                           From files on this computer: agent tool configuration,
-                          OpenAPI descriptions, Terraform state. You review what
-                          was understood before anything is used.
+                          OpenAPI descriptions, Terraform state, CloudFormation
+                          templates. You review what was understood before
+                          anything is used.
                         </span>
                       </span>
                     </label>
@@ -897,9 +898,9 @@ function IndustryPicker(props: {
           </p>
           <p className="note">
             It reads an OpenAPI 3 file, your agent&apos;s tool configuration or
-            Terraform state. Choose &quot;Import a description&quot; above to
-            start from one, or add one after this world is created, under
-            Worlds, Import a description.
+            Terraform state or a CloudFormation template. Choose &quot;Import a
+            description&quot; above to start from one, or add one after this
+            world is created, under Worlds, Import a description.
           </p>
         </div>
         <p className="note">

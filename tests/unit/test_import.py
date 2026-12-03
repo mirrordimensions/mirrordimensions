@@ -829,3 +829,213 @@ def test_an_address_is_asked_at_the_address_that_was_checked(
         imports.fetch_description(project, "https://specs.northfield-logistics.com/api.json")
     assert reached == [("203.0.113.9", 443)]
     assert asked == ["specs.northfield-logistics.com"]
+
+
+# -- CloudFormation, and AWS CDK's output ----------------------------------------------------
+
+CLOUDFORMATION = f"""\
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Northfield Logistics shipping platform
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+  DatabasePassword:
+    Type: String
+    NoEcho: true
+Resources:
+  OrdersDatabase:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: orders-db
+      Engine: postgres
+      MasterUsername: orders_admin
+      MasterUserPassword: !Ref DatabasePassword
+      Tags:
+        - Key: owner_email
+          Value: priya.raman@northfield-logistics.com
+  ReportingDatabase:
+    Type: AWS::RDS::DBCluster
+    Properties:
+      Engine: aurora-postgresql
+      MasterUserPassword: "{{{{resolve:secretsmanager:prod/reporting:SecretString:password}}}}"
+  ShipmentEvents:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "shipment-events-${{Stage}}"
+  LabelsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: northfield-shipping-labels
+  CodeHostRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneName: northfield-logistics.com.
+      Name: git.northfield-logistics.com.
+      Type: CNAME
+      ResourceRecords: [!GetAtt LoadBalancer.DNSName]
+  ZoneRecords:
+    Type: AWS::Route53::RecordSetGroup
+    Properties:
+      RecordSets:
+        - Name: chat.northfield-logistics.com.
+          Type: A
+        - Name: !Join ["", [!Ref Stage, ".northfield-logistics.com."]]
+          Type: A
+  DeployUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: deploy-bot
+      LoginProfile:
+        Password: {SECRETS[5]}
+  DeployKey:
+    Type: AWS::IAM::AccessKey
+    Properties:
+      UserName: !Ref DeployUser
+  ApiToken:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      SecretString: {SECRETS[0]}
+  Worker:
+    Type: AWS::Lambda::Function
+    Properties:
+      Handler: index.handler
+      Environment:
+        Variables:
+          CHAT_TOKEN: {SECRETS[1]}
+          AWS_KEY: {SECRETS[4]}
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+  Repositories:
+    Type: Gitea::Repositories::Repository
+    Properties:
+      Name: billing-service
+Outputs:
+  QueueUrl:
+    Value: !Ref ShipmentEvents
+"""
+
+CDK_TEMPLATE = {
+    "Resources": {
+        "OrdersTable4F2A9C1B": {
+            "Type": "AWS::DynamoDB::Table",
+            "Properties": {"KeySchema": [{"AttributeName": "id", "KeyType": "HASH"}]},
+            "Metadata": {"aws:cdk:path": "ShippingStack/OrdersTable/Resource"},
+        },
+        "DeadLetterQueue9B1C7D3E": {
+            "Type": "AWS::SQS::Queue",
+            "Metadata": {"aws:cdk:path": "ShippingStack/DeadLetterQueue/Resource"},
+        },
+        "SessionCache8A77B0C2": {
+            "Type": "AWS::ElastiCache::ReplicationGroup",
+            "Properties": {"Engine": "redis", "AuthToken": SECRETS[3]},
+        },
+        "CDKMetadata": {"Type": "AWS::CDK::Metadata", "Properties": {"Analytics": "v2:deflate64"}},
+    },
+}
+
+
+def _cloudformation(tmp_path: Path, name: str, text: str) -> Any:
+    from mirrordimensions.importers import cloudformation
+
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return _read_at(cloudformation.CloudFormation(), path)
+
+
+def _read_at(importer: Any, path: Path) -> Any:
+    data = load_document(path)
+    assert importer.detect(path, data), f"{path.name} was not recognized"
+    return importer.read(path, data)
+
+
+def test_a_cloudformation_template_keeps_structure_and_drops_secrets_and_people(
+    tmp_path: Path,
+) -> None:
+    result = _cloudformation(tmp_path, "shipping.yaml", CLOUDFORMATION)
+    kept = {f.subject: f for f in result.facts}
+    assert kept["database:orders-db"].value == {
+        "category": "database",
+        "name": "orders-db",
+        "type": "AWS::RDS::DBInstance",
+        "engine": "postgres",
+    }
+    assert kept["database:orders-db"].confidence == "stated"
+    assert "bucket:northfield-shipping-labels" in kept
+    # A name the template builds from a parameter is not known: the logical id names it.
+    assert kept["queue:shipment-events"].confidence == "derived"
+    assert kept["database:reporting-database"].value["engine"] == "aurora-postgresql"
+    # Records with a full literal name are kept, from a record set and from a group.
+    assert kept["dns:git.northfield-logistics.com"].value["hostname"] == (
+        "git.northfield-logistics.com"
+    )
+    assert "dns:chat.northfield-logistics.com" in kept
+    assert result.skipped["dns records without a full name"] == 1
+    assert kept["gitea"].value["product"] == "gitea"  # a resource type of the product's vendor
+    assert result.skipped["other resources"] == 2  # the function and the load balancer
+    # The NoEcho parameter, the access key, the stored secret, the reference that resolves
+    # to a secret, and the two secrets in the function's variables. The database's password
+    # is a reference to the parameter, so there is no value to count; the user is a person.
+    assert result.skipped_secrets == 6 and result.skipped_people == 1
+    text = result.model_dump_json()
+    for planted in (*SECRETS, *PEOPLE, "resolve:secretsmanager"):
+        assert planted not in text
+    assert str(tmp_path) not in text  # only the file's name is kept, not where it lives
+
+
+def test_an_aws_cdk_template_names_resources_from_their_constructs(tmp_path: Path) -> None:
+    result = _cloudformation(tmp_path, "ShippingStack.template.json", json.dumps(CDK_TEMPLATE))
+    kept = {f.subject: f for f in result.facts}
+    # From the construct path, and where there is none, the logical id without CDK's hash.
+    assert set(kept) == {"database:orders-table", "queue:dead-letter-queue", "cache:session-cache"}
+    assert kept["cache:session-cache"].value["engine"] == "redis"
+    assert all(f.confidence == "derived" for f in result.facts)
+    assert result.skipped_secrets == 1 and SECRETS[3] not in result.model_dump_json()
+    assert "CDKMetadata" not in result.model_dump_json() and not result.skipped
+
+
+def test_only_a_template_is_taken_for_a_cloudformation_template(tmp_path: Path) -> None:
+    from mirrordimensions.importers import cloudformation
+
+    importer = cloudformation.CloudFormation()
+    for other in sorted(FIXTURES.iterdir()):  # no other kind of file is mistaken for one
+        assert not importer.detect(other, load_document(other)), other.name
+    for not_one in ({"Resources": {}}, {"Resources": {"A": {"Kind": "x"}}}, {"Resources": [1]}, []):
+        assert not importer.detect(tmp_path / "x.json", not_one)
+    # And a template is taken for nothing else: detection picks this importer for it.
+    path = tmp_path / "stack.yaml"
+    path.write_text(CLOUDFORMATION, encoding="utf-8")
+    assert imports.detect_source(path).name == "cloudformation"
+
+
+def test_yaml_tags_are_read_as_their_long_forms_and_run_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "tags.yaml"
+    path.write_text(
+        "a: !Ref Name\nb: !GetAtt [Thing, Arn]\nc: !Sub\n  - x\n  - {k: v}\nd: !If [C, 1, 2]\n"
+        "e: !python/object/apply:os.system ['true']\n",
+        encoding="utf-8",
+    )
+    assert load_document(path) == {
+        "a": {"Ref": "Name"},
+        "b": {"Fn::GetAtt": ["Thing", "Arn"]},
+        "c": {"Fn::Sub": ["x", {"k": "v"}]},
+        "d": {"Fn::If": ["C", 1, 2]},
+        "e": {"Fn::python/object/apply:os.system": ["true"]},  # data, never called
+    }
+
+
+def test_a_template_s_resources_are_recorded_in_the_world_not_built(
+    project: Project, tmp_path: Path
+) -> None:
+    path = tmp_path / "shipping.yaml"
+    path.write_text(CLOUDFORMATION, encoding="utf-8")
+    review = imports.import_sources(project, [path])
+    found = {f.id: f for f in review.findings}
+    assert "recorded under infrastructure, not built" in found["database:orders-db"].understood
+    # The template names a product and no address for it, so it is left out; the rest applies.
+    imports.decide(project, "gitea", "leave-out")
+    imports.apply_import(project)
+    written = project.manifest_path.read_text(encoding="utf-8")
+    assert "orders-db" in written and "northfield-shipping-labels" in written
+    for planted in (*SECRETS, *PEOPLE):
+        assert planted not in written

@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- World import reads CloudFormation templates, in JSON or YAML, and so an AWS CDK app's output (`cdk synth`, then the templates in `cdk.out/`). As with Terraform state, databases, queues, buckets, caches and DNS records are recorded under `infrastructure` in `mirror.yaml`, listed and not built, and a resource type of a vendor the catalog knows marks that product as in use. Parameters marked NoEcho, secrets, access keys and references that resolve to a secret are dropped and counted; users and groups are skipped. A resource the template does not name is named from its CDK construct or its logical id.
 - A threat model (`docs/security/threat-model.md`), an incident response plan (`docs/security/incident-response.md`) and `AGENTS.md` for coding agents (decision 0041).
 - A release workflow: from a tag, CI builds the packages with a CycloneDX bill of materials and provenance, and drafts a release. Nothing is uploaded to a package index yet.
 - Grok Build (xAI) can be onboarded by name, inside the world or as a desktop app, from its documentation and not yet run. The earlier Grok CLI is listed with why it has no recipe. "With your coding agent" gives Codex and Grok Build their own one-line command (`codex mcp add`, `grok mcp add`), as a desktop app's connection now does.

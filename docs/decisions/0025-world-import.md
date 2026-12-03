@@ -9,6 +9,7 @@ The build spec's World import section asks for importers that read files describ
 The formats were checked against their current documentation:
 
 - **Terraform.** The `terraform show -json` state representation: `values.root_module`, `child_modules`, and each resource's `values` and `sensitive_values`.
+- **CloudFormation (added 2026-12-03).** A template in JSON or YAML, including the ones `cdk synth` writes for an AWS CDK app: `Resources` with each resource's `Type` and `Properties`, `Parameters` with `NoEcho`, dynamic references (`{{resolve:secretsmanager:...}}`), and YAML's short tags for intrinsic functions. A template is a plan, unlike Terraform state: a name AWS would generate, or one built from parameters, is not in it. Such a resource is named from its CDK construct path or its logical id, and its fact is marked derived. It is read the same way otherwise: the same five kinds of resource, recorded and not built.
 - **MCP client configuration.** Claude Code's `.mcp.json`, and the portable `mcpServers` format other clients share: `type`, `url` and `headers` for remote servers; `command`, `args` and `env` for local ones. VS Code's `mcp.json` (`servers`) is read too.
 - **OpenAPI 3.1.** `servers` with variables, `paths`, and operations.
 

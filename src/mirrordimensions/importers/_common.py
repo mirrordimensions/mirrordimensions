@@ -89,9 +89,50 @@ def load_document(path: Any) -> Any:
         return json.loads(text)
     except ValueError:
         pass
+    # Plain YAML first; then YAML with a format's own tags, which the plain reader refuses.
+    for load in (_load_plain, _load_tagged):
+        data = _try(load, text)
+        if data is not None:
+            return data
+    return None
+
+
+def _try(load: Any, text: str) -> Any:
+    try:
+        return load(text)
+    except Exception:  # noqa: BLE001 - any YAML error: not a document this reader reads
+        return None
+
+
+def _load_plain(text: str) -> Any:
     from ruamel.yaml import YAML
 
-    try:
-        return YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
-    except Exception:  # noqa: BLE001 - any YAML error: not a document this reads
-        return None
+    return YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
+
+
+def _load_tagged(text: str) -> Any:
+    """YAML whose values carry a format's own short tags, as a CloudFormation template's do:
+    `!Ref Name` is read as {"Ref": "Name"} and `!Sub text` as {"Fn::Sub": "text"}, the long
+    forms the format defines. Nothing a tag names is run or looked up."""
+    from ruamel.yaml import YAML
+    from ruamel.yaml.constructor import SafeConstructor
+    from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
+    class Tagged(SafeConstructor):
+        pass
+
+    def any_tag(loader: Any, suffix: str, node: Any) -> Any:
+        if isinstance(node, ScalarNode):
+            value: Any = loader.construct_scalar(node)
+        elif isinstance(node, SequenceNode):
+            value = loader.construct_sequence(node, deep=True)
+        elif isinstance(node, MappingNode):
+            value = loader.construct_mapping(node, deep=True)
+        else:
+            value = None
+        return {suffix if suffix in ("Ref", "Condition") else f"Fn::{suffix}": value}
+
+    Tagged.add_multi_constructor("!", any_tag)  # pyright: ignore[reportUnknownMemberType]
+    yaml = YAML(typ="safe", pure=True)
+    yaml.Constructor = Tagged
+    return yaml.load(text)  # pyright: ignore[reportUnknownMemberType]

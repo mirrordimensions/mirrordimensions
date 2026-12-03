@@ -668,8 +668,9 @@ def build_server(project: Project, worlds: Path | None = None) -> MCPServer:
     @server.tool()
     def import_descriptions(sources: list[str]) -> dict[str, Any]:
         """Read files the person already has (an agent's tool list such as .mcp.json, an
-        OpenAPI description, Terraform state) or https addresses, and report what was
-        understood. Nothing is added to the world until import_apply."""
+        OpenAPI description, Terraform state, a CloudFormation template or AWS CDK's
+        output) or https addresses, and report what was understood. Nothing is added to
+        the world until import_apply."""
         here = chosen()
         paths: list[Path | str] = [
             s.strip() if imports_svc.is_address(s) else named_path(s) for s in sources if s.strip()

@@ -197,7 +197,7 @@ export function WorldImport() {
             <h2 id="read-title">{shown ? "Read more files" : "Which files describe the company?"}</h2>
             <p className="note">
               A list of the tools an agent connects to (such as .mcp.json), a tool list exported from an MCP server, an OpenAPI description
-              of a service, or Terraform state. A description published on the web can be given by its address: it is fetched once and kept in this world&rsquo;s folder. Secret values are skipped and never stored; people&rsquo;s names and addresses are not
+              of a service, Terraform state, or a CloudFormation template (for an AWS CDK app, a template from cdk.out). A description published on the web can be given by its address: it is fetched once and kept in this world&rsquo;s folder. Secret values are skipped and never stored; people&rsquo;s names and addresses are not
               read.
             </p>
             <div className="tabs wide-tabs" role="tablist" aria-label="Where the files are">
@@ -550,7 +550,7 @@ export function UploadBox(props: { multiple?: boolean; busy?: boolean; chosen?: 
         }}
       >
         <b>{props.multiple ? "Choose files, or drop them here" : "Choose a file, or drop it here"}</b>
-        <span className="note">JSON or YAML{props.multiple ? ", or Terraform state" : ""}.</span>
+        <span className="note">JSON or YAML{props.multiple ? ", Terraform state or a CloudFormation template" : ""}.</span>
         <input
           type="file"
           accept=".json,.yaml,.yml,.tfstate,application/json,text/yaml"
