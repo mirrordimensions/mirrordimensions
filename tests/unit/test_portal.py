@@ -520,3 +520,76 @@ def test_a_path_a_person_names_is_opened_out_and_one_no_file_can_have_is_refused
     for bad in ("", "   ", "a\x00b", "x" * 300, f"ok/{'y' * 256}/crm.json"):
         with pytest.raises(MirrorError):
             named_path(bad)
+
+
+def test_a_build_left_behind_can_be_found_again(
+    editable: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from mirrordimensions.service import environment as env
+
+    client, made = editable
+    idle = client.get("/api/v1/worlds/progress", headers=AUTH).json()
+    assert idle["source"] == "none" and idle["running"] is False and idle["current"] is True
+    assert idle["name"] == made.name and len(idle["stages"]) == 8
+
+    go = threading.Event()
+
+    def fake(_project: object, on_step: Any = None) -> env.ApplyResult:
+        on_step("Rebuilding the world from stage 4")
+        on_step("4. Load each system")
+        go.wait(10)
+        return env.ApplyResult(rebuilt=True, applied=[], waiting=[])
+
+    monkeypatch.setattr(env, "apply_changes", fake)
+    assert client.post("/api/v1/build", headers=WRITE).status_code == 200
+    # Any page asks, not only the one that started it, and hears every step so far.
+    during = client.get("/api/v1/worlds/progress", headers=AUTH).json()
+    assert during["source"] == "portal" and during["running"] is True
+    assert during["what"] == "Applying the changes" and during["folder"] == str(made.resolve())
+    go.set()
+    with client.stream("GET", "/api/v1/build/stream", headers=AUTH) as stream:
+        "".join(stream.iter_text())
+    after = client.get("/api/v1/worlds/progress", headers=AUTH).json()
+    assert after["running"] is False and after["finished"] is True
+    assert after["steps"] == ["Rebuilding the world from stage 4", "4. Load each system"]
+
+
+def test_a_world_built_in_a_terminal_shows_as_being_built(
+    editable: tuple[TestClient, Path],
+) -> None:
+    from mirrordimensions.hostos.lock import ProjectLock
+
+    client, made = editable
+    state = load_project(made).state_dir
+    (state / "create.json").write_text('{"last_stage": 3, "hashes": {}, "failed": null}', "utf-8")
+    with ProjectLock(state, "build"):
+        held = client.get("/api/v1/worlds/progress", headers=AUTH).json()
+    assert held["source"] == "elsewhere" and held["running"] is True
+    assert held["last_stage"] == 3 and held["steps"] == []
+    free = client.get("/api/v1/worlds/progress", headers=AUTH).json()
+    assert free["source"] == "none" and free["running"] is False and free["last_stage"] == 3
+
+
+def test_an_unfinished_world_can_be_resumed_from_the_portal(
+    editable: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mirrordimensions.service import world as world_svc
+
+    client, _ = editable
+    asked: list[bool] = []
+
+    def fake(_project: object, resume: bool = False, on_stage: Any = None, **_: Any) -> int:
+        asked.append(resume)
+        on_stage("8. Ready")
+        return 8
+
+    monkeypatch.setattr(world_svc, "create_world", fake)
+    for body in ({"resume": True}, {}):
+        assert client.post("/api/v1/world/build", json=body, headers=WRITE).status_code == 200
+        with client.stream("GET", "/api/v1/worlds/create/stream", headers=AUTH) as stream:
+            "".join(stream.iter_text())
+    assert asked == [True, False]
+    done = client.get("/api/v1/worlds/progress", headers=AUTH).json()
+    assert done["what"] == "Building the world" and done["finished"] is True

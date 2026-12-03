@@ -1247,3 +1247,65 @@ test("Worlds, with your coding agent: how to connect, what it did, and your appr
     else fs.writeFileSync(log, had);
   }
 });
+
+test("Worlds: a world being created can be returned to from any page", async ({ page }) => {
+  const stages = [
+    "Generate the company",
+    "Set up the sealed network",
+    "Start each system",
+    "Load each system",
+    "Remove setup traces",
+    "Save the base snapshot",
+    "Run checks",
+    "Ready",
+  ];
+  const first = await (await page.request.get("/api/v1/worlds/progress")).json();
+  expect(first.running).toBe(false);
+  let now: Record<string, unknown> = {
+    ...first,
+    source: "portal",
+    what: "Creating the world",
+    running: true,
+    stages,
+    steps: [`Defined in ${first.folder}`, "1. Generate the company", "2. Set up the sealed network"],
+  };
+  await page.route("**/api/v1/worlds/progress", (route) => route.fulfill({ json: now }));
+
+  // Left for another page: the sidebar says what is being built, and leads back to it.
+  await page.goto("/runs");
+  const back = page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: /See progress/ });
+  await expect(back).toContainText("Stage 3 of 8");
+  await back.click();
+  await expect(page).toHaveURL(/\/worlds\/progress$/);
+  await expect(page.getByRole("heading", { name: `Creating ${first.name}` })).toBeVisible();
+  const list = page.getByRole("list", { name: "Creation stages" });
+  await expect(list.getByRole("listitem").nth(1)).toContainText("Done");
+  await expect(list.getByRole("listitem").nth(2)).toContainText("Running");
+  await expect(list.getByRole("listitem").nth(3)).toContainText("Waiting");
+  await expect(page.getByRole("log", { name: "Steps reported" })).toContainText("Defined in");
+  await accessible(page);
+  await page.screenshot({ path: "test-results/progress-running.png", fullPage: true });
+
+  // The list of worlds leads there too, and so does the card that would rebuild.
+  await page.goto("/worlds");
+  await expect(page.getByRole("row", { name: new RegExp(first.name) }).getByRole("link", { name: "See progress" })).toBeVisible();
+  await page.screenshot({ path: "test-results/progress-worlds.png", fullPage: true });
+  await page.goto("/environment");
+  await expect(page.getByRole("heading", { name: "The world is being built" })).toBeVisible();
+  await page.screenshot({ path: "test-results/progress-environment.png" });
+
+  // When it ends, the page says so and offers what comes next.
+  now = { ...now, running: false, finished: true, last_stage: 8, steps: stages.map((s, i) => `${i + 1}. ${s}`) };
+  await page.goto("/worlds/progress");
+  await expect(page.getByRole("heading", { name: `${first.name} is ready` })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open the environment map" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: /See progress/ })).toHaveCount(0);
+
+  // One that stopped part way can be resumed from the stage after the last finished one.
+  now = { ...now, finished: false, last_stage: 3, steps: [], source: "none", failed: "stage 4 (Load each system): A system did not answer." };
+  await page.reload();
+  await expect(page.getByRole("heading", { name: `${first.name} is not finished` })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume from stage 4" })).toBeVisible();
+  await accessible(page);
+  await page.screenshot({ path: "test-results/progress-stopped.png", fullPage: true });
+});

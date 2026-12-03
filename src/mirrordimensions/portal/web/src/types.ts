@@ -298,6 +298,23 @@ export interface BuildJob {
   steps: string[];
   result: ApplyResult | null;
   error: ApiError | null;
+  what?: string;
+  folder?: string;
+}
+
+export interface WorldProgress {
+  source: "portal" | "elsewhere" | "none";
+  what: string;
+  folder: string;
+  name: string;
+  current: boolean;
+  running: boolean;
+  stages: string[];
+  last_stage: number;
+  failed: string | null;
+  steps: string[];
+  error: ApiError | null;
+  finished: boolean;
 }
 
 export interface GrantSystem {

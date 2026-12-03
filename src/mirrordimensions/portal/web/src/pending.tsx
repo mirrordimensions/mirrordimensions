@@ -3,7 +3,9 @@
 // that puts them into effect now, with each step of a rebuild shown as it happens.
 
 import { useEffect, useState } from "react";
-import { API, PortalError, send, useApi } from "./api";
+import { Link } from "react-router-dom";
+import { API, PortalError, get, send, useApi } from "./api";
+import { useProgress } from "./progress";
 import type { BuildJob, Change } from "./types";
 import { ErrorBox } from "./ui";
 
@@ -20,9 +22,24 @@ export function PendingChanges({ tick, onApplied }: { tick: number; onApplied: (
   const [error, setError] = useState<PortalError>();
   const [done, setDone] = useState<string>();
   const reload = changes.reload;
+  const { progress } = useProgress(2000);
+  // Something else is building this world: a creation started on another page or in a terminal.
+  const busy = !running && progress?.running && progress.what !== "Applying the changes" ? progress : undefined;
+  const settle = !!progress && !progress.running;
+  useEffect(() => {
+    if (settle) reload();
+  }, [settle, reload]);
+
+  // Changes being applied when this page was left are still being applied: show them again.
+  useEffect(() => {
+    get<BuildJob>("/build")
+      .then((job) => job?.running && setRunning(true))
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!running) return;
+    setSteps([]); // the stream sends every step again, from the first
     const source = new EventSource(`${API}/build/stream`);
     source.addEventListener("step", (e) => setSteps((prev) => [...prev, JSON.parse((e as MessageEvent<string>).data) as string]));
     source.addEventListener("end", (e) => {
@@ -38,12 +55,12 @@ export function PendingChanges({ tick, onApplied }: { tick: number; onApplied: (
   }, [running, reload, onApplied]);
 
   const found = changes.data ?? [];
-  if (!found.length && !running && !steps.length && !error) return null;
+  if (!found.length && !running && !steps.length && !error && !busy) return null;
   const rebuild = found.some((c) => c.applies === "rebuild");
   const restart = !rebuild && found.some((c) => c.applies === "restart");
   return (
     <section className="card pending" aria-labelledby="pending-title">
-      <h2 id="pending-title">{found.length ? `${found.length} saved change${found.length === 1 ? "" : "s"} not in effect yet` : "Changes"}</h2>
+      <h2 id="pending-title">{found.length ? `${found.length} saved change${found.length === 1 ? "" : "s"} not in effect yet` : busy ? "The world is being built" : "Changes"}</h2>
       {found.length > 0 && (
         <ul className="pending-list">
           {found.map((c, i) => (
@@ -58,7 +75,7 @@ export function PendingChanges({ tick, onApplied }: { tick: number; onApplied: (
           <button
             type="button"
             className="primary"
-            disabled={running}
+            disabled={running || !!busy}
             onClick={() => {
               setSteps([]);
               setError(undefined);
@@ -78,6 +95,11 @@ export function PendingChanges({ tick, onApplied }: { tick: number; onApplied: (
                 : "These take effect at the next run anyway; applying hands the running gateway the new rules and visibility now."}
           </span>
         </div>
+      )}
+      {busy && (
+        <p role="status">
+          {busy.name} is being built now, so changes wait until it has finished. <Link to="/worlds/progress">See progress</Link>
+        </p>
       )}
       {(running || steps.length > 0) && (
         <ol className="build-steps" role="log" aria-live="polite" aria-label="Progress">
