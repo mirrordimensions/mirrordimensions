@@ -160,7 +160,7 @@ def test_what_cannot_be_sealed_is_refused_and_leaves_nothing(
         with pytest.raises(MirrorError, match=why):
             onboard.draft_agent(made, name, program=program, **more)
         assert not (made.agents_dir / f"{name}.yaml").exists(), (program, why)
-    assert NO_RECIPE == ["muse-code"]
+    assert NO_RECIPE == ["grok-cli", "muse-code"]
 
 
 @pytest.mark.parametrize("desk", [False, True], ids=["no-desk", "desk"])
@@ -207,6 +207,11 @@ def test_every_desktop_app(
             assert link.snippet.lstrip().startswith("{") and link.file
         elif how == "yaml":
             assert link.snippet.startswith("mcp_servers:")
+        elif spec and spec.desktop and spec.desktop.add:
+            # Its own command for adding a server takes the mirror's command as the rest.
+            start = spec.desktop.add.format(name=server)
+            assert link.snippet.startswith(f"{start} /opt/tools/bin/mirror --project ")
+            assert start.split()[0] in ("codex", "grok") and start.endswith(" --")
         else:
             assert link.snippet.startswith("/opt/tools/bin/mirror --project ")
 

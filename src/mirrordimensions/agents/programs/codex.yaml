@@ -30,4 +30,5 @@ desktop:
   title: Codex
   status: unchecked
   how: command
-  open: "Add a local MCP server in the app's settings, or from a terminal: codex mcp add."
+  add: "codex mcp add {name} --"
+  open: "From a terminal, with the codex command; or add a local MCP server in the app's settings."

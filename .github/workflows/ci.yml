@@ -81,13 +81,15 @@ jobs:
         run: uv run python ../../../../scripts/check_web_licenses.py
       - name: Types
         run: npm run typecheck
+      - name: Lint (promises nobody waits for, hooks, effects)
+        run: npm run lint
       - name: Unit tests
         run: npm test
       - name: Build (fonts and every asset bundled; no CDN)
         run: npm run build
       - name: Browsers for the tests
-        run: npx playwright install --with-deps chromium
-      - name: A browser test per screen, with an accessibility check
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: A browser test per screen, with an accessibility check; every control pressed, in three browsers
         run: npx playwright test
       - name: Keep the Playwright report when a test fails
         if: failure()

@@ -159,7 +159,8 @@ export function AgentStart({
                         : "Not found on this computer. "}
                       {status
                         ? `${capital(data?.words[status] ?? status)}.`
-                        : "No recipe yet: its command line has no documentation to write one from. Choose Something else and give its commands."}
+                        : p.note ||
+                          "No recipe yet: its command line has no documentation to write one from. Choose Something else and give its commands."}
                       {where === "sealed" && p.sealed_note
                         ? ` ${p.sealed_note}`
                         : ""}

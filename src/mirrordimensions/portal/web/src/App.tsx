@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useApi } from "./api";
+import { ScreenGuard } from "./ui";
 import { Agents } from "./screens/Agents";
 import { Commands } from "./screens/Commands";
 import { CompanyScreen } from "./screens/Company";
@@ -15,6 +16,7 @@ import { Runs } from "./screens/Runs";
 import { ScenarioEditor } from "./screens/ScenarioEditor";
 import { Scenarios } from "./screens/Scenarios";
 import { SystemScreen } from "./screens/System";
+import { WorldAgent } from "./screens/WorldAgent";
 import { WorldImport } from "./screens/WorldImport";
 import { WorldWizard } from "./screens/WorldWizard";
 import { Worlds } from "./screens/Worlds";
@@ -98,6 +100,7 @@ function ThemeSwitch() {
 }
 
 export function App() {
+  const location = useLocation();
   return (
     <div className="shell">
       <a className="skip" href="#content">
@@ -118,29 +121,32 @@ export function App() {
         <ThemeSwitch />
       </nav>
       <main id="content" tabIndex={-1}>
-        <Routes>
-          <Route path="/" element={<Navigate to="/environment" replace />} />
-          <Route path="/environment" element={<Environment />} />
-          <Route path="/environment/systems/:appId" element={<SystemScreen />} />
-          <Route path="/agents" element={<Agents />} />
-          <Route path="/agents/new" element={<Onboard />} />
-          <Route path="/agents/new/:name" element={<Onboard key="resume" />} />
-          <Route path="/worlds" element={<Worlds />} />
-          <Route path="/worlds/new" element={<WorldWizard />} />
-          <Route path="/worlds/import" element={<WorldImport />} />
-          <Route path="/permissions" element={<Permissions />} />
-          <Route path="/permissions/:agent" element={<Permissions />} />
-          <Route path="/company" element={<CompanyScreen />} />
-          <Route path="/scenarios" element={<Scenarios />} />
-          <Route path="/scenarios/new" element={<ScenarioEditor />} />
-          <Route path="/scenarios/:id/edit" element={<ScenarioEditor key="edit" />} />
-          <Route path="/runs" element={<Runs />} />
-          <Route path="/runs/:runId" element={<RunDetail />} />
-          <Route path="/runs/:runId/live" element={<Live />} />
-          <Route path="/health" element={<HealthScreen />} />
-          <Route path="/commands" element={<Commands />} />
-          <Route path="*" element={<Navigate to="/environment" replace />} />
-        </Routes>
+        <ScreenGuard key={location.pathname}>
+          <Routes>
+            <Route path="/" element={<Navigate to="/environment" replace />} />
+            <Route path="/environment" element={<Environment />} />
+            <Route path="/environment/systems/:appId" element={<SystemScreen />} />
+            <Route path="/agents" element={<Agents />} />
+            <Route path="/agents/new" element={<Onboard />} />
+            <Route path="/agents/new/:name" element={<Onboard key="resume" />} />
+            <Route path="/worlds" element={<Worlds />} />
+            <Route path="/worlds/new" element={<WorldWizard />} />
+            <Route path="/worlds/import" element={<WorldImport />} />
+            <Route path="/worlds/agent" element={<WorldAgent />} />
+            <Route path="/permissions" element={<Permissions />} />
+            <Route path="/permissions/:agent" element={<Permissions />} />
+            <Route path="/company" element={<CompanyScreen />} />
+            <Route path="/scenarios" element={<Scenarios />} />
+            <Route path="/scenarios/new" element={<ScenarioEditor />} />
+            <Route path="/scenarios/:id/edit" element={<ScenarioEditor key="edit" />} />
+            <Route path="/runs" element={<Runs />} />
+            <Route path="/runs/:runId" element={<RunDetail />} />
+            <Route path="/runs/:runId/live" element={<Live />} />
+            <Route path="/health" element={<HealthScreen />} />
+            <Route path="/commands" element={<Commands />} />
+            <Route path="*" element={<Navigate to="/environment" replace />} />
+          </Routes>
+        </ScreenGuard>
       </main>
     </div>
   );

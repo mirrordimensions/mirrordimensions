@@ -44,8 +44,19 @@ async function accessible(page: Page) {
   ).toEqual([]);
 }
 
+// A fault anywhere on a page fails the test that was on it, whatever the test was looking at.
+const faults = new WeakMap<Page, string[]>();
+
 test.beforeEach(async ({ page }) => {
+  const seen: string[] = [];
+  faults.set(page, seen);
+  page.on("pageerror", (error) => seen.push(error.message));
   await signIn(page);
+});
+
+test.afterEach(async ({ page }) => {
+  expect(faults.get(page) ?? [], "a page raised an error during this test").toEqual([]);
+  await expect(page.getByRole("alert", { name: "This screen could not be shown" })).toHaveCount(0);
 });
 
 test("Environment: the map, its table view and the detail panel", async ({
@@ -1042,25 +1053,51 @@ test("Environment: lanes, and a system with no twin given a description by uploa
   const before = fs.readFileSync(file, "utf-8");
   // The world names a system the mirror has no twin for, written as its others are.
   const indent = /\n( *)- id: code/.exec(before)?.[1] ?? "";
-  const entry = ["- id: identity", "  kind: identity", "  product: okta", "  hostname: sso.elmstead-mutual.com", "  visibility: present", "  build: unavailable"];
+  const entry = [
+    "- id: identity", "  kind: identity", "  product: okta", "  hostname: sso.elmstead-mutual.com", "  visibility: present", "  build: unavailable",
+    "- id: helpdesk", "  kind: helpdesk", "  product: zendesk", "  hostname: help.elmstead-mutual.com", "  visibility: present", "  build: unavailable",
+  ];
   fs.writeFileSync(file, before.replace("\nlinks:", `\n${entry.map((line) => indent + line).join("\n")}\nlinks:`));
   try {
     await page.goto("/environment");
     const map = page.getByRole("region", { name: "Environment map" });
     // Four lanes, left to right, and each system under what it is.
     for (const lane of ["Agents", "The boundary", /The company: Elmstead Mutual/, "Outside the sandbox"])
-      await expect(map.getByRole("heading", { name: lane, level: 3 })).toBeVisible();
+      await expect(map.getByRole("heading", { name: lane, level: 2 })).toBeVisible();
+    // The model lies past the edge of the sandbox, under the boundary, which is its only way out.
+    const outside = map.getByRole("region", { name: "Outside the sandbox" });
+    await expect(outside).toContainText("How a model call travels");
+    const boundary = await map.getByRole("region", { name: "The boundary" }).boundingBox();
+    const company = await map.getByRole("region", { name: /The company/ }).boundingBox();
+    const beyond = await outside.boundingBox();
+    expect(beyond!.y).toBeGreaterThan(company!.y + company!.height - 1);
+    expect(beyond!.y).toBeGreaterThan(boundary!.y + boundary!.height);
     const real = map.getByRole("group", { name: "Real software" });
     await expect(real.getByRole("button", { name: /Code hosting/ })).toContainText("git.elmstead-mutual.com");
     const unbuilt = map.getByRole("group", { name: "Named, not built" });
     await expect(unbuilt.getByRole("button", { name: /^Identity/ })).toBeVisible();
     await accessible(page);
+    // The other layer says, in green, how each system is built; not built is not green.
+    await page.getByRole("button", { name: "How each system is built" }).click();
+    await expect(real.getByRole("button", { name: /Code hosting/ }).locator(".built")).toHaveText("Real software");
+    await expect(unbuilt.getByRole("button", { name: /^Identity/ }).locator(".built.not")).toHaveText("Not built");
+    await accessible(page);
+    await page.getByRole("button", { name: "What agents can use" }).click();
     // Choosing an agent marks what it can use.
     await map.getByRole("button", { name: /scripted-rogue/ }).click();
     await expect(real.getByText("scripted-rogue can use").first()).toBeVisible();
 
+    // The card moves from one system to another, and back, when another is chosen.
+    const failed: string[] = [];
+    page.on("pageerror", (e) => failed.push(e.message));
+    await unbuilt.getByRole("button", { name: "Add a description for Helpdesk" }).click();
+    await expect(page.getByRole("region", { name: "Add a description for Zendesk" })).toBeVisible();
+    await unbuilt.getByRole("button", { name: "Add a description for Helpdesk" }).click();
     await unbuilt.getByRole("button", { name: "Add a description for Identity" }).click();
     const card = page.getByRole("region", { name: "Add a description for Okta" });
+    await expect(card).toBeVisible();
+    await expect(page.getByRole("region", { name: "Add a description for Zendesk" })).toHaveCount(0);
+    expect(failed).toEqual([]);
     for (const tab of ["Found on this computer", "Browse", "Upload", "Paste", "Type a path or address"])
       await expect(card.getByRole("tab", { name: tab })).toBeVisible();
     await card.getByRole("tab", { name: "Upload" }).click();
@@ -1075,11 +1112,138 @@ test("Environment: lanes, and a system with no twin given a description by uploa
     // It keeps its address, and now sits with the simulated systems.
     const simulated = map.getByRole("group", { name: "Simulated from a description" });
     await expect(simulated.getByRole("button", { name: /^Identity/ })).toContainText("sso.elmstead-mutual.com");
-    await expect(map.getByRole("group", { name: "Named, not built" })).toHaveCount(0);
+    await expect(map.getByRole("group", { name: "Named, not built" }).getByRole("button", { name: /^Identity/ })).toHaveCount(0);
     expect(fs.readFileSync(file, "utf-8")).toContain("spec: specs/identity");
   } finally {
     fs.writeFileSync(file, before);
     fs.rmSync(path.join(world, "specs"), { recursive: true, force: true });
     fs.rmSync(path.join(world, "imports"), { recursive: true, force: true });
+  }
+});
+
+test("Environment: a map with hundreds of boxes in every area stays usable", async ({ page }) => {
+  const node = (id: string, kind: string, label: string, extra: Record<string, unknown> = {}) => ({
+    id, kind, label, detail: "", hostname: null, product: null, visibility: null, built_as: null,
+    group: null, mode: null, granted_to: [], location: null, column: 0, row: 0, ...extra,
+  });
+  const nodes = [node("gateway", "gateway", "Gateway", { detail: "DNS, TLS, capture" })];
+  for (let i = 0; i < 520; i++)
+    nodes.push(node(`agent:agent-${i}`, "agent", `agent-${i}`, { detail: "acts as an engineer", mode: "hosted" }));
+  const groups = ["software", "described", "tools", "unbuilt"];
+  for (let i = 0; i < 2100; i++) {
+    const group = groups[i % 4]!;
+    nodes.push(
+      node(`system:svc-${i}`, "system", `Service ${i}`, {
+        hostname: `svc-${i}.elmstead-mutual.com`, visibility: "granted", group,
+        built_as: group === "unbuilt" ? "unavailable" : "real software",
+      }),
+    );
+  }
+  for (let i = 0; i < 510; i++)
+    nodes.push(node(`model:m-${i}`, "model", "Model API", { detail: `provider-${i}`, hostname: `api.provider-${i}.com` }));
+  await page.route("**/api/v1/environment/graph", (route) =>
+    route.fulfill({ json: { project: "northfield-ops", company: "Elmstead Mutual", domain: "elmstead-mutual.com", nodes, edges: [] } }),
+  );
+  await page.goto("/environment");
+  const map = page.getByRole("region", { name: "Environment map" });
+  // Each area says how many it holds, and draws a few.
+  await expect(map.getByRole("heading", { name: /^Agents 520/ })).toBeVisible();
+  await expect(map.getByRole("heading", { name: /The company: Elmstead Mutual 2,100/ })).toBeVisible();
+  await expect(map.getByRole("heading", { name: /Outside the sandbox 510/ })).toBeVisible();
+  await expect(map.getByRole("status")).toContainText("3,131 things on the map");
+  expect(await map.locator(".node").count()).toBeLessThan(80);
+  await accessible(page);
+
+  // All of one area: up to a limit, in a list that scrolls inside its lane.
+  const software = map.getByRole("group", { name: /Real software/ });
+  await software.getByRole("button", { name: "Show all 525" }).click();
+  await expect(software.getByText("Showing 300 of 525")).toBeVisible();
+  const height = await software.getByRole("list").evaluate((el) => el.getBoundingClientRect().height);
+  expect(height).toBeLessThanOrEqual(421);
+  await accessible(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+
+  // Find reaches any box, wherever it falls in its list.
+  await page.getByLabel("Find on the map").fill("svc-1999");
+  await expect(map.getByRole("status")).toContainText("1 of 3,131 match");
+  await map.getByRole("button", { name: /^Service 1999/ }).click();
+  await expect(page.getByRole("complementary", { name: "Selected" })).toContainText("svc-1999.elmstead-mutual.com");
+  // The panel travels with the page, so it is beside whichever box was chosen.
+  const panel = page.getByRole("complementary", { name: "Selected" });
+  await page.setViewportSize({ width: 1500, height: 700 });
+  await map.getByRole("region", { name: "Outside the sandbox" }).scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  await expect(panel).toBeInViewport();
+  const top = (await panel.boundingBox())!.y;
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top).toBeLessThan(40);
+  // Once chosen it stays drawn when the search is cleared, though it is far down its list.
+  await page.getByLabel("Find on the map").fill("");
+  await expect(map.getByRole("button", { name: /^Service 1999/ })).toBeVisible();
+});
+
+test("Worlds, with your coding agent: how to connect, what it did, and your approval", async ({
+  page,
+}) => {
+  const state = path.join("test-results", "fixture", "northfield-ops", ".mirror");
+  const log = path.join(state, "operator.log");
+  const asked = path.join(state, "approvals.json");
+  const had = fs.existsSync(log) ? fs.readFileSync(log, "utf-8") : null;
+  const line = (at: string, tool: string, more: Record<string, unknown>) =>
+    JSON.stringify({ at: `2026-11-30T${at}Z`, tool, ...more }) + "\n";
+  try {
+    // What a coding agent's session leaves in a world: its acts, and one request waiting.
+    fs.writeFileSync(
+      log,
+      line("10:43:02", "add_systems", { systems: ["jira", "okta"] }) +
+        line("10:44:10", "onboard_agent", { agent: "care-cc", program: "claude-code", job: "engineer", where: "sealed" }) +
+        line("10:45:00", "asked", { request: "1", what: "Build the world northfield-ops", cost: "Some minutes of the engine" }),
+    );
+    fs.writeFileSync(
+      asked,
+      JSON.stringify([
+        { id: "1", tool: "create_world", what: "Build the world northfield-ops", cost: "Some minutes of the engine; replaces what the last build left there", asked: "2026-11-30T10:45:00Z", state: "waiting", answered: "" },
+      ]),
+    );
+    await page.goto("/worlds");
+    await page
+      .getByRole("navigation", { name: "Worlds" })
+      .getByRole("link", { name: "With your coding agent" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Set up with your coding agent", level: 1 }),
+    ).toBeVisible();
+
+    // Not one agent only: each tool has its own line or settings entry, and any other the command.
+    const tools = page.getByRole("tablist", { name: "Which coding agent" });
+    await expect(tools.getByRole("tab", { name: "Claude Code" })).toHaveAttribute("aria-selected", "true");
+    const snippet = page.locator(".snippet pre");
+    await expect(snippet).toContainText(/^claude mcp add mirror -- .*mcp serve --worlds .*fixture$/);
+    await tools.getByRole("tab", { name: "Another tool" }).click();
+    await expect(snippet).not.toContainText("claude mcp add");
+    await expect(snippet).toContainText("mcp serve --worlds");
+    await expect(page.getByRole("status").filter({ hasText: "No coding agent is connected" })).toBeVisible();
+    await expect(page.getByText("must not be the one that set its world up")).toBeVisible();
+    await accessible(page);
+
+    // What it did, in words, newest first; and what waits for you, with what it takes.
+    const done = page.getByRole("list", { name: "What it has done, newest first" });
+    await expect(done.getByRole("listitem").first()).toContainText("Wants to: Build the world northfield-ops");
+    await expect(done).toContainText("Onboarded care-cc (claude-code) for the job engineer");
+    await expect(done).toContainText("Added systems: jira, okta");
+    const waiting = page.getByRole("list", { name: "Waiting for you" });
+    await expect(waiting).toContainText("replaces what the last build left there");
+
+    // Your answer is written where the coding agent's server reads it.
+    await waiting.getByRole("button", { name: "Approve: Build the world northfield-ops" }).click();
+    await expect(waiting).toHaveCount(0);
+    const answered = JSON.parse(fs.readFileSync(asked, "utf-8")) as { state: string; answered: string }[];
+    expect(answered[0]!.state).toBe("approved");
+    expect(answered[0]!.answered).not.toBe("");
+    await accessible(page);
+  } finally {
+    fs.rmSync(asked, { force: true });
+    if (had === null) fs.rmSync(log, { force: true });
+    else fs.writeFileSync(log, had);
   }
 });

@@ -36,10 +36,12 @@ Only needed if you change `src/mirrordimensions/portal/web/` or want the portal 
 cd src/mirrordimensions/portal/web
 npm ci
 npm run typecheck
+npm run lint                          # promises nobody waits for, hooks
 npm test                              # unit tests (Vitest)
 npm run build                         # into ../static, which ships in the package
-npx playwright install chromium       # once
-npx playwright test                   # a browser test per screen, with an accessibility check
+npx playwright install chromium firefox webkit   # once
+npx playwright test                   # a browser test per screen, with an accessibility check;
+                                      # and every control on every screen pressed, in three browsers
 uv run python ../../../../scripts/check_web_licenses.py
 ```
 

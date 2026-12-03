@@ -70,7 +70,7 @@ export function Permissions() {
       <PageHead eyebrow={<Link to="/agents">Agents</Link>} title={chosen ? `What ${chosen} can reach` : "Permissions"}>
         <label className="field">
           Agent
-          <select value={chosen ?? ""} onChange={(e) => navigate(`/permissions/${e.target.value}`)}>
+          <select value={chosen ?? ""} onChange={(e) => void navigate(`/permissions/${e.target.value}`)}>
             {(agents.data ?? []).map((a) => (
               <option key={a.name} value={a.name}>
                 {a.name}

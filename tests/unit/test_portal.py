@@ -4,6 +4,7 @@ answer, against a project with a generated world and recorded runs (no engine)."
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -469,3 +470,38 @@ def test_a_scenario_is_started_by_name_and_its_id_is_made(client: TestClient) ->
     assert chosen.json()["data"]["id"] == "by-hand"
     assert chosen.json()["data"]["title"] != ""
     assert client.post(api, json={"name": "   "}, headers=WRITE).status_code == 400
+
+
+def test_a_fault_in_a_page_is_kept_in_the_worlds_folder(client: TestClient, root: Path) -> None:
+    api = "/api/v1/faults"
+    log = root / ".mirror" / "portal-faults.log"
+    log.unlink(missing_ok=True)
+    told = {"kind": "screen", "screen": "/environment", "message": "l is not a function"}
+    assert client.post(api, json=told).status_code == 401  # not without the token
+    assert client.post(api, json=told, headers=WRITE).status_code == 204
+    more = {"kind": "promise", "screen": "/worlds", "message": "x", "detail": "at Describe"}
+    assert client.post(api, json=more, headers=WRITE).status_code == 204
+    lines = [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+    assert [(f["kind"], f["screen"], f["message"]) for f in lines] == [
+        ("screen", "/environment", "l is not a function"),
+        ("promise", "/worlds", "x"),
+    ]
+    assert all(f["at"].endswith("Z") for f in lines) and lines[1]["detail"] == "at Describe"
+    # What is kept is bounded: a long message is refused, and the oldest lines give way.
+    assert client.post(api, json={**told, "message": "m" * 501}, headers=WRITE).status_code == 422
+    assert client.post(api, json={**told, "kind": "other"}, headers=WRITE).status_code == 422
+    for n in range(server.FAULTS_KEPT + 5):
+        client.post(api, json={**told, "message": f"fault {n}"}, headers=WRITE)
+    kept = log.read_text("utf-8").splitlines()
+    assert len(kept) == server.FAULTS_KEPT
+    assert json.loads(kept[-1])["message"] == f"fault {server.FAULTS_KEPT + 4}"
+    log.unlink()
+
+
+def test_a_name_no_file_can_have_is_refused_with_its_reason(client: TestClient) -> None:
+    long = client.get(f"/api/v1/scenarios/{'x' * 300}/source", headers=AUTH)
+    assert long.status_code == 400 and long.json()["what"] == "That name cannot be used."
+    null = client.get("/api/v1/world/import", params={"folder": "a\x00b"}, headers=AUTH)
+    assert null.status_code == 400 and "null character" in null.json()["why"]
+    named = client.post("/api/v1/agents/drafts", json={"name": "Not A Name"}, headers=WRITE)
+    assert named.status_code == 400 and named.json()["what"] == "That value cannot be used."

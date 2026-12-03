@@ -134,8 +134,14 @@ function ArgField({
             : "";
     const other = spec?.not === "acts_as";
     const set = (next: string, not: boolean) => {
-      if (!next) return onChange(undefined);
-      if (next === "acts_as") return onChange("acts_as");
+      if (!next) {
+        onChange(undefined);
+        return;
+      }
+      if (next === "acts_as") {
+        onChange("acts_as");
+        return;
+      }
       const cut = next.indexOf(":");
       const [key, name] = [next.slice(0, cut), next.slice(cut + 1)];
       onChange({ [key]: name, ...(not ? { not: "acts_as" } : {}) });
@@ -285,7 +291,8 @@ function JsonField({
           setText(e.target.value);
           if (e.target.value.trim() === "") {
             setBad(false);
-            return onChange(undefined);
+            onChange(undefined);
+            return;
           }
           try {
             onChange(JSON.parse(e.target.value));
@@ -1134,7 +1141,7 @@ export function ScenarioEditor() {
       setSaved(true);
       setExists(true);
       if (!editing && data?.id)
-        navigate(`/scenarios/${data.id}/edit`, { replace: true });
+        void navigate(`/scenarios/${data.id}/edit`, { replace: true });
     });
 
   const rehearse = () =>
@@ -1154,13 +1161,13 @@ export function ScenarioEditor() {
         scenario: data?.id,
         agent,
       });
-      navigate(`/runs/${handle.run_id}/live`);
+      void navigate(`/runs/${handle.run_id}/live`);
     });
 
   const remove = () =>
     act("remove", async () => {
       await send("DELETE", `/scenarios/${data?.id}`);
-      navigate("/scenarios");
+      void navigate("/scenarios");
     });
 
   const delivery = useMemo<OpStep>(() => {

@@ -56,7 +56,9 @@ export function WorldImport() {
   const wizard = `/worlds/new?folder=${encodeURIComponent(folder)}`;
   const entry = (worlds.data ?? []).find((w) => (folder ? w.folder === folder || w.name === folder : w.current));
   const defining = folder !== "" && (entry === undefined || entry.state === "draft");
-  const page = (to: string) => navigate(to ? `/worlds/import?folder=${encodeURIComponent(to)}` : "/worlds/import");
+  const page = (to: string) => {
+    void navigate(to ? `/worlds/import?folder=${encodeURIComponent(to)}` : "/worlds/import");
+  };
   /** The import goes to another world: with what was read so far, when something was. */
   const retarget = (to: string, fresh: boolean) => {
     if (shown)
@@ -138,7 +140,7 @@ export function WorldImport() {
               disabled={busy || shown.open_conflicts > 0}
               onClick={() =>
                 act(send<ImportApplied>("POST", "/world/import/apply", target), (result) => {
-                  if (result.wizard) navigate(wizard);
+                  if (result.wizard) void navigate(wizard);
                   else setApplied(result);
                 })
               }
@@ -775,7 +777,7 @@ function Applied({ applied, other, folder }: { applied: ImportApplied; other: st
               type="button"
               className="primary"
               onClick={() =>
-                send<unknown>("POST", "/worlds/switch", { folder })
+                void send<unknown>("POST", "/worlds/switch", { folder })
                   .then(() => navigate("/environment"))
                   .catch((err: unknown) => err instanceof PortalError && setError(err))
               }
