@@ -1943,6 +1943,97 @@ def system_show(
         )
 
 
+@system_app.command("inside")
+def system_inside(
+    ctx: typer.Context,
+    app_id: Annotated[str, typer.Argument(help="A system built from a description.")],
+    operation: Annotated[
+        str | None,
+        typer.Option("--operation", help="One operation: what it takes and what it gives back."),
+    ] = None,
+) -> None:
+    """A described system from the inside: its groups of records, and the operations that
+    answer by shape only. With --operation, one operation in full."""
+    from mirrordimensions.service import described
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    if operation is not None:
+        op = described.operation(project, app_id, operation)
+        if st.out.json_mode:
+            st.out.document(op)
+            return
+        st.out.line(f"{op.method} {op.path} · {'keeps records' if op.keeps else 'shape only'}")
+        for f in op.fields:
+            rule = " · ".join(x for x in ("required" if f.required else "", f.rule) if x)
+            st.out.line(f"  {'  ' * f.depth}{f.name:<28}{f.kind:<22}{rule}")
+        if not op.fields:
+            st.out.line("  A request is not checked." if not op.checks else "  Any JSON body.")
+        words = {
+            "fixed": "the answer set under behavior: in mirror.yaml",
+            "record": "the record",
+            "list": "a list of records",
+            "shape": "a value of the declared shape",
+            "empty": "an empty body",
+        }[op.answer]
+        st.out.line(f"Answers {op.status} with {words}")
+        if op.limit:
+            st.out.line(f"  The description asks for a {op.limit}, which is not done.")
+        return
+    seen = described.inside(project, app_id)
+    if st.out.json_mode:
+        st.out.document(seen)
+        return
+    c = seen.counts
+    st.out.line(f"{seen.id} · {seen.hostname} · built from {seen.spec}")
+    st.out.line(
+        f"{c['operations']} operations: {c['keeps']} on {c['groups']} group(s) of records, "
+        f"{c['shape_only']} by shape only. {c['checks']} check the request; "
+        f"{c['empty']} answer with an empty body."
+    )
+    st.out.line(f"{c['examples']} example(s) kept · {c['behaviours']} operation(s) told what to do")
+    for g in seen.groups:
+        inside_of = f"  (inside each of {g.parent})" if g.parent else ""
+        st.out.line(f"  {g.name:<30}{g.operations:>4} operations  {g.path}{inside_of}")
+    for p in seen.paths:
+        st.out.line(
+            f"  {p.prefix:<30}{p.operations:>4} by shape only, {p.empty} with an empty answer"
+        )
+
+
+@system_app.command("examples")
+def system_examples(
+    ctx: typer.Context,
+    app_id: Annotated[str, typer.Argument(help="A system built from a description.")],
+    source: Annotated[
+        Path | None,
+        typer.Option("--from", help="The description to read (the file it was imported from)."),
+    ] = None,
+    keep: Annotated[
+        bool, typer.Option("--keep", help="Keep them. Without it, nothing is changed.")
+    ] = False,
+) -> None:
+    """The examples a description gives: which would be kept and which left out. With
+    --keep, they are kept with the world, and an operation answers with its example."""
+    from mirrordimensions.service import described
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    review = described.keep_examples(project, app_id, source, write=keep)
+    if st.out.json_mode:
+        st.out.document(review)
+        return
+    st.out.line(f"Read from {review.source}")
+    st.out.line(f"{review.kept} example(s) {'kept' if keep else 'would be kept'}")
+    st.out.line(f"{review.left_out} left out: each looks like a secret or a person's details")
+    for found in review.shown_left_out:
+        st.out.line(f"  {found.where}: {found.left_out}")
+    if keep:
+        st.out.line(f"Kept as {review.spec}. Rebuild to use them: mirror apply")
+    else:
+        st.out.line(f"To keep them: mirror system examples {app_id} --keep")
+
+
 @system_app.command("rules")
 def system_rules(ctx: typer.Context, app_id: Annotated[str, typer.Argument()]) -> None:
     """Active rules, in the order they apply."""

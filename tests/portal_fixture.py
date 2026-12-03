@@ -22,6 +22,7 @@ from mirrordimensions.hostos.lock import ProjectLock  # noqa: E402
 from mirrordimensions.service import init_project, load_project  # noqa: E402
 from mirrordimensions.service.agents import add_agent  # noqa: E402
 from mirrordimensions.service.changes import record_built  # noqa: E402
+from mirrordimensions.service.worlddef import add_described  # noqa: E402
 from mirrordimensions.world import naming  # noqa: E402
 from mirrordimensions.world.generate import generate, world_json  # noqa: E402
 from mirrordimensions.world.model import World  # noqa: E402
@@ -90,6 +91,10 @@ def make_project(folder: Path) -> Path:
     root = folder / "northfield-ops"
     init_project(root, seed=SEED)
     _add_tools_server(root)
+    # A system simulated from a description, for the page that shows what is inside one.
+    add_described(
+        load_project(root), REPO / "tests" / "fixtures" / "described" / "helpdesk.yaml", "support"
+    )
     manifest = Manifest.model_validate(
         YAML(typ="safe").load((root / "mirror.yaml").read_text("utf-8"))
     )

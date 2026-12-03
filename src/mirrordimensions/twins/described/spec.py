@@ -131,8 +131,26 @@ class _Reader:
             return None
         for kind, media in content.items():
             if "json" in str(kind) and isinstance(media, dict) and "schema" in media:
-                return self.schema(media["schema"])
+                schema = self.schema(media["schema"])
+                shown = _media_example(self, media)
+                if shown is not None and "example" not in schema:
+                    schema = {**schema, "example": shown}
+                return schema
         return None
+
+
+def _media_example(reader: _Reader, media: dict[str, Any]) -> Any:
+    """The example a request body or a response gives beside its schema, if it gives one:
+    `example`, or the first of `examples`."""
+    if "example" in media:
+        return media["example"]
+    named = media.get("examples")
+    if isinstance(named, dict):
+        for one in named.values():
+            one = reader.deref(one)
+            if isinstance(one, dict) and "value" in one:
+                return one["value"]
+    return None
 
 
 def _segments(path: str) -> list[str]:
@@ -510,34 +528,53 @@ LEFT_OUT = ("description", "contact", "license", "termsOfService", "externalDocs
 LEFT_OUT += ("example", "examples")  # pyright: ignore[reportConstantRedefinition]
 
 
-def shapes_only(node: Any, unwanted: Any = None, key: str = "") -> Any:
+def shapes_only(
+    node: Any,
+    unwanted: Any = None,
+    key: str = "",
+    examples: Any = None,
+    at: tuple[str, ...] = (),
+    field: str = "",
+) -> Any:
     """A description with only its shapes: paths, operations, parameters and schemas.
     Prose, examples, contacts and vendor extensions are left out, and so is any value
     `unwanted(value, key)` says to drop (a default that looks like a secret or a person).
-    What is left compiles to the same service, less the examples."""
+    What is left compiles to the same service, less the examples.
+
+    `examples(at, value, field)` is asked about each example, where it is given: one it
+    says yes to is kept as it is. `at` is where the example is in the file, and `field`
+    the record's field it is an example of, if it is one field's."""
     if isinstance(node, dict):
         out: dict[str, Any] = {}
         for name, value in node.items():
             name = str(name)
+            here = (*at, name)
             # Inside `properties`, the names are the record's own fields: all are kept.
+            if key != "properties" and name in ("example", "examples") and examples is not None:
+                if examples(here, value, field):
+                    out[name] = value
+                continue
             if key != "properties" and (name in LEFT_OUT or name.startswith("x-")):
                 continue
             if isinstance(value, str) and unwanted is not None and unwanted(value, name):
                 continue
-            out[name] = shapes_only(value, unwanted, name)
+            out[name] = shapes_only(
+                value, unwanted, name, examples, here, name if key == "properties" else field
+            )
         return out
     if isinstance(node, list):
         return [
-            shapes_only(v, unwanted, key)
-            for v in node
+            shapes_only(v, unwanted, key, examples, (*at, str(i)), field)
+            for i, v in enumerate(node)
             if not (isinstance(v, str) and unwanted is not None and unwanted(v, key))
         ]
     return node
 
 
 def apply_behavior(compiled: dict[str, Any], behavior: list[dict[str, Any]], name: str) -> None:
-    """Add what the admin says an operation does beyond its shape: fields it sets, and the
-    changes of a field's value it allows."""
+    """Add what the admin says an operation does beyond its shape: fields it sets and the
+    changes of a field's value it allows, on a record; or, for an operation that keeps
+    nothing, the answer it gives."""
     by_id = {op["id"]: op for op in compiled["operations"]}
     by_line = {f"{op['method']} {op['path']}": op for op in compiled["operations"]}
     for entry in behavior:
@@ -549,11 +586,30 @@ def apply_behavior(compiled: dict[str, Any], behavior: list[dict[str, Any]], nam
                 "An entry names an operation by its operationId, or as METHOD /path.",
                 "Use one of: " + ", ".join(sorted(by_id)[:12]),
             )
+        answers = entry.get("answer") is not None or entry.get("status") is not None
+        on_record = bool(entry.get("set") or entry.get("transitions"))
+        if answers and (op["collection"] is not None or on_record):
+            raise MirrorError(
+                f"{name} gives an answer for {on!r}, which acts on a record.",
+                "A fixed answer is for an operation that keeps nothing. One that acts on a "
+                "record answers with the record.",
+                "Use set: or transitions: for it, or name an operation that keeps nothing.",
+            )
+        if answers:
+            status = int(entry.get("status") or op["status"])
+            if not 200 <= status <= 599:
+                raise MirrorError(
+                    f"{name} answers {on!r} with status {status}.",
+                    "A status is a number from 200 to 599.",
+                    "Fix status: under behavior: in mirror.yaml.",
+                )
+            op["answer"] = {"status": status, "body": entry.get("answer")}
+            continue
         if op["collection"] is None:
             raise MirrorError(
                 f"{name} has behaviour for {on!r}, which acts on no record.",
-                "Behaviour sets or limits the fields of a record in a collection.",
-                "Name an operation on one record, such as an update or an action on it.",
+                "set: and transitions: act on the fields of a record in a collection.",
+                "Give this operation an answer: instead, or name an operation on a record.",
             )
         op["set"] = dict(entry.get("set") or {})
         op["transitions"] = {

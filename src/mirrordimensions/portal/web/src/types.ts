@@ -774,3 +774,105 @@ export interface Rehearsal {
   kept: boolean;
   seconds: number;
 }
+
+/** One operation of a described system, in a line. */
+export interface InsideOperation {
+  id: string;
+  method: string;
+  path: string;
+  role: string;
+  group: string;
+  keeps: boolean;
+  checks: boolean;
+  answer: "fixed" | "record" | "list" | "shape" | "empty";
+  limit: "" | "upload" | "stream";
+  behaviour: "" | "record" | "answer";
+}
+
+export interface InsideGroup {
+  name: string;
+  path: string;
+  parent: string;
+  operations: number;
+  methods: string[];
+  records: number;
+  fields: number;
+  refers: { field: string; group: string }[];
+}
+
+export interface InsidePathGroup {
+  prefix: string;
+  operations: number;
+  checks: number;
+  empty: number;
+}
+
+/** What a description became: its groups of records and every operation. */
+export interface Inside {
+  id: string;
+  hostname: string;
+  title: string;
+  spec: string;
+  counts: Record<string, number>;
+  groups: InsideGroup[];
+  paths: InsidePathGroup[];
+  operations: InsideOperation[];
+}
+
+export interface InsideField {
+  name: string;
+  depth: number;
+  kind: string;
+  required: boolean;
+  rule: string;
+}
+
+export interface InsideOperationDetail {
+  id: string;
+  method: string;
+  path: string;
+  sentence: string;
+  role: string;
+  group: string;
+  keeps: boolean;
+  checks: boolean;
+  fields: InsideField[];
+  request_sample: string;
+  query: string[];
+  answer: InsideOperation["answer"];
+  status: number;
+  refuses_with: number;
+  sample: string;
+  has_example: boolean;
+  limit: InsideOperation["limit"];
+  behaviour: {
+    set: Record<string, unknown>;
+    transitions: Record<string, Record<string, string[]>>;
+    answer: string | null;
+    status: number | null;
+  };
+}
+
+export interface ExampleFound {
+  where: string;
+  value: string;
+  left_out: string;
+}
+
+export interface ExamplesReview {
+  source: string;
+  kept: number;
+  left_out: number;
+  shown_kept: ExampleFound[];
+  shown_left_out: ExampleFound[];
+  operations: number;
+  operations_now: number;
+  spec: string;
+  change: Change | null;
+}
+
+export interface UsedInRun {
+  run_id: string;
+  requests: number;
+  operations: Record<string, number>;
+}

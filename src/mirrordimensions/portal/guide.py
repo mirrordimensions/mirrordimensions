@@ -275,6 +275,8 @@ JOBS: list[Job] = [
         [
             ("mirror system list", "The systems, with their rules."),
             ("mirror system show <system>", "One system's settings, pages and endpoints."),
+            ("mirror system inside <system>", "A described system's groups and operations."),
+            ("mirror system examples <system>", "The examples its description gives, to keep."),
             ("mirror set rule <system> --file <rule.yaml>", "Add a rule. It applies next run."),
             ("mirror system try <system> GET <path>", "See what the agent would get, without it."),
             ("mirror set visibility <system> <state>", "Grant, deny or hide a system for all."),

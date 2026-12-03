@@ -306,6 +306,41 @@ def description_shapes(doc: Any, unwanted: Any = None) -> Any:
     return shapes_only(doc, unwanted)
 
 
+def described_document(root: Any, app_id: str, described: dict[str, Any]) -> Any:
+    """A described system's description as data, as it is kept with its world."""
+    from mirrordimensions.twins.described.load import document
+
+    return document(root, app_id, described)
+
+
+def described_overview(doc: Any, compiled: dict[str, Any]) -> dict[str, Any]:
+    """What is inside a described system: its groups of records and every operation."""
+    from mirrordimensions.twins.described.inside import overview
+
+    return overview(doc, compiled)
+
+
+def described_operation(doc: Any, compiled: dict[str, Any], op_id: str) -> dict[str, Any] | None:
+    """One operation of a described system: what it takes and what it gives back."""
+    from mirrordimensions.twins.described.inside import detail
+
+    return detail(doc, compiled, op_id)
+
+
+def description_with_examples(doc: Any, unwanted: Any, reason: Any) -> tuple[Any, list[Any]]:
+    """A description with its shapes and its examples, and what was decided for each."""
+    from mirrordimensions.twins.described.inside import with_examples
+
+    return with_examples(doc, unwanted, reason)
+
+
+def check_behavior(compiled: dict[str, Any], behavior: list[dict[str, Any]], name: str) -> None:
+    """Refuse behaviour a described system's description cannot carry."""
+    from mirrordimensions.twins.described.spec import apply_behavior
+
+    apply_behavior(compiled, behavior, name)
+
+
 def singular_of(name: str) -> str:
     """A collection's name for one of its records, as a described system reads it."""
     from mirrordimensions.twins.described.spec import singular

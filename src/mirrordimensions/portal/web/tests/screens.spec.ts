@@ -1116,7 +1116,10 @@ test("Environment: lanes, and a system with no twin given a description by uploa
     expect(fs.readFileSync(file, "utf-8")).toContain("spec: specs/identity");
   } finally {
     fs.writeFileSync(file, before);
-    fs.rmSync(path.join(world, "specs"), { recursive: true, force: true });
+    // Only what this test made: the world's own described system keeps its file there.
+    const specs = path.join(world, "specs");
+    for (const name of fs.existsSync(specs) ? fs.readdirSync(specs) : [])
+      if (name.startsWith("identity")) fs.rmSync(path.join(specs, name), { force: true });
     fs.rmSync(path.join(world, "imports"), { recursive: true, force: true });
   }
 });
@@ -1308,4 +1311,80 @@ test("Worlds: a world being created can be returned to from any page", async ({ 
   await expect(page.getByRole("button", { name: "Resume from stage 4" })).toBeVisible();
   await accessible(page);
   await page.screenshot({ path: "test-results/progress-stopped.png", fullPage: true });
+});
+
+test("A described system from the inside: its groups, one operation, an answer given, its examples", async ({
+  page,
+}) => {
+  const given = path.resolve(process.cwd(), "../../../../tests/fixtures/described/helpdesk.yaml");
+  const file = path.join("test-results", "fixture", "northfield-ops", "mirror.yaml");
+  const before = fs.readFileSync(file, "utf-8");
+  try {
+    await page.goto("/environment");
+    await page
+      .getByRole("region", { name: "Environment map" })
+      .getByRole("button", { name: /^Support/ })
+      .click();
+    await page.getByRole("link", { name: /See inside/ }).click();
+    await expect(page).toHaveURL(/\/environment\/systems\/support$/);
+    await expect(page.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
+    await expect(page.getByLabel("What the description holds")).toContainText("Groups of records 3");
+
+    // Groups of records, with a record's own list drawn inside it.
+    const records = page.getByRole("region", { name: "Keeps records" });
+    await expect(records.getByRole("button", { name: /^tickets/ })).toContainText("12 records to start");
+    await expect(
+      records.getByRole("list", { name: "Inside each of tickets" }).getByRole("button", { name: /^comments/ }),
+    ).toBeVisible();
+
+    // A search narrows every group; a group lists its operations.
+    await page.getByLabel("Find a path, a group or an operation").fill("customers");
+    await expect(records.getByRole("button", { name: /^tickets/ })).toContainText("0 of");
+    await page.getByLabel("Find a path, a group or an operation").fill("");
+    const shape = page.getByRole("region", { name: "Answers by shape only" });
+    await shape.getByRole("button", { name: /^\/status/ }).click();
+    const operations = page.getByRole("region", { name: "Operations in /status" });
+    await expect(operations.getByRole("status")).toContainText("1 of");
+    await operations.getByRole("button", { name: "GET /status" }).click();
+
+    // One operation: what comes back, and an answer given in its place.
+    const side = page.getByRole("complementary", { name: "Selected operation" });
+    await expect(side.getByRole("heading", { name: /GET \/status/ })).toBeVisible();
+    await expect(side).toContainText("Made from the examples its description gives");
+    await expect(side.locator("pre.inside-sample")).toContainText("general");
+    await side.getByLabel("The body it answers with, as JSON").fill("{not json");
+    await side.getByRole("button", { name: "Save the answer" }).click();
+    await expect(side.getByRole("alert")).toContainText("That is not JSON");
+    await side.getByLabel("The body it answers with, as JSON").fill('{"open": false, "queue": "night"}');
+    await side.getByRole("textbox", { name: "Status", exact: true }).fill("503");
+    await side.getByRole("button", { name: "Save the answer" }).click();
+    await expect(page.getByRole("region", { name: /not in effect yet/ })).toContainText("Described service: settings");
+    await expect(side).toContainText("Answer given by you");
+    expect(fs.readFileSync(file, "utf-8")).toContain("queue: night");
+    await expect(operations.getByRole("row", { name: /GET \/status/ })).toContainText("Told what to do");
+    await accessible(page);
+    await side.getByRole("button", { name: "Take it away" }).click();
+    await expect(side).toContainText("Made from the examples its description gives");
+
+    // An operation on a record says what a request must carry.
+    await page.getByRole("button", { name: "Show every group" }).click();
+    await page.getByRole("region", { name: "Operations" }).getByRole("button", { name: "POST /tickets", exact: true }).click();
+    await expect(side.getByRole("row", { name: /subject/ })).toContainText("Required");
+    await expect(side).toContainText("The record, as the service keeps it");
+
+    // Its examples are reviewed before any is kept.
+    const closer = page.getByRole("region", { name: "Bring it closer to the real system" });
+    await closer.getByText("Read them from another file").click();
+    await closer.getByLabel("A file on this computer, or an https address").fill(given);
+    await closer.getByRole("button", { name: "Review its examples" }).click();
+    await expect(closer.getByRole("status").first()).toContainText("would be kept");
+    await closer.getByRole("button", { name: "Keep none" }).click();
+
+    // What a run used: the recorded run made no request here.
+    await closer.getByLabel("Show what a run used").selectOption(FINISHED);
+    await expect(closer).toContainText("That run made 0 requests to this system");
+    await expect(page.getByRole("region", { name: "Operations" })).toContainText("That run made no request to this system.");
+  } finally {
+    fs.writeFileSync(file, before);
+  }
 });
