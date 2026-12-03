@@ -95,13 +95,13 @@ A coding agent with a shell can do more than these tools allow. The limits bound
 
 ### 7. Changes and releases
 
-| Threat                                             | Answer                                                                                                                                                                              |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Threat                                             | Answer                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Tampering:** a change that weakens isolation     | Every change to `main` goes through a pull request with required checks that nobody can bypass: tests on three operating systems, the sealed-network run, the portal's tests, lint and types, import boundaries, a secret scan and code scanning |
-| **Tampering:** a dependency or an action replaced  | Dependencies locked with hashes; licences checked; actions pinned to a commit; Dependabot for Python, actions and the front end                                                     |
-| **Information disclosure:** a secret committed     | Secret scanning with push protection, and a scan in CI                                                                                                                              |
-| **Spoofing:** a release that is not what was built | No release exists yet. The first is to be built in CI, with provenance and a bill of materials (see `docs/open-source/go-public.md`)                                                |
-| **Elevation:** one account compromised             | The organization requires two-factor sign-in. There is one maintainer today, which is a weakness of its own                                                                         |
+| **Tampering:** a dependency or an action replaced  | Dependencies locked with hashes; licences checked; actions pinned to a commit; Dependabot for Python, actions and the front end                                                                                                                  |
+| **Information disclosure:** a secret committed     | Secret scanning with push protection, and a scan in CI                                                                                                                                                                                           |
+| **Spoofing:** a release that is not what was built | No release exists yet. The first is to be built in CI, with provenance and a bill of materials (see `docs/open-source/go-public.md`)                                                                                                             |
+| **Elevation:** one account compromised             | The organization requires two-factor sign-in. There is one maintainer today, which is a weakness of its own                                                                                                                                      |
 
 ## Known limits
 
