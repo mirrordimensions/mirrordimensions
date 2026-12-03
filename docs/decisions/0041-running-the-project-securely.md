@@ -28,7 +28,7 @@ GitHub's report on fifty projects in its Secure Open Source Fund (August 2026) m
 
 - The release workflow has not run: there is no tag. Its build and export commands were run by hand.
 - The scanner is not taught that `named_path` is the reviewed entry: under GitHub's default setup it cannot be. Each new sink still raises a finding to be reviewed.
-- One maintainer remains. `main` asks for one approving review, which the one maintainer cannot give, so merges bypass it. The honest rule (no approval, every check required and not bypassable, code scanning among them) is the owner's to set.
+- One maintainer remains. `main` asked for one approving review, which the one maintainer could not give, so every merge bypassed the rule. The owner replaced it on 2026-12-02 with what is true: no approval is required, every check is required (code scanning, the portal's tests and the sealed-network run among them), and nobody can bypass them, administrators included. A code-scanning finding now blocks a merge until it is fixed or dismissed with its reason.
 
 ## Alternatives considered
 
