@@ -116,3 +116,25 @@ def _run(args: list[str]) -> str:
             "Check that the command is available and that you own the folder.",
         ) from exc
     return done.stdout
+
+
+def named_path(text: str) -> Path:
+    """A file or folder the owner named, as a path: `~` opened out, made absolute.
+
+    The owner may name anything on their own computer; reading what they name is the
+    purpose (docs/security/threat-model.md, "Files the owner names"). What is refused
+    here is a name no file can have, so that it is said as a refusal where it was given
+    and not as a fault further in. Every place that takes a path from a person comes
+    through this, so there is one place to read when asking what such a path may be."""
+    from mirrordimensions.errors import MirrorError
+
+    name = text.strip()
+    if not name:
+        raise MirrorError("No file was named.", "", "Give its path.")
+    if "\x00" in name or any(len(part) > 255 for part in Path(name).parts):
+        raise MirrorError(
+            "That name cannot be used.",
+            "A name holds no null character and no part longer than 255 characters.",
+            "Give the path as this computer shows it.",
+        )
+    return Path(name).expanduser().absolute()

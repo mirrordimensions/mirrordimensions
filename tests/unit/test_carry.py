@@ -86,7 +86,13 @@ class Stand(BaseHTTPRequestHandler):
             else:
                 self._send(200, found[0], Content_Type=found[1])
         elif "/blobs/" in self.path:
-            self._send(307, Location=f"{Stand.elsewhere}/cdn/{self.path.rsplit('/', 1)[1]}")
+            # Only a digest this stand holds is sent on, never what the request named.
+            wanted = self.path.rsplit("/", 1)[1]
+            digest = next((d for d in Stand.blobs if d == wanted), None)
+            if digest is None:
+                self._send(404)
+            else:
+                self._send(307, Location=f"{Stand.elsewhere}/cdn/{digest}")
         else:
             self._send(404)
 

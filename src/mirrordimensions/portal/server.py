@@ -40,7 +40,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from mirrordimensions.errors import LockHeldError, MirrorError
-from mirrordimensions.hostos.files import write_text
+from mirrordimensions.hostos.files import named_path, write_text
 from mirrordimensions.portal import guide
 from mirrordimensions.project import MANIFEST, Project
 from mirrordimensions.seed.content import SeedReview
@@ -738,7 +738,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
     @app.post(f"{api}/agents")
     def post_agent(body: AddAgent) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
-        agent = agents_svc.add_agent(holder.project, Path(body.path).expanduser())
+        agent = agents_svc.add_agent(holder.project, named_path(body.path))
         return {"name": agent.name}
 
     @app.delete(f"{api}/agents/{{name}}")
@@ -1051,7 +1051,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     @app.post(f"{api}/world/import")
     def post_import(body: ImportRead) -> imports_svc.ImportReview:  # pyright: ignore[reportUnusedFunction]
         paths: list[Path | str] = [
-            p.strip() if imports_svc.is_address(p) else Path(p.strip()).expanduser()
+            p.strip() if imports_svc.is_address(p) else named_path(p)
             for p in body.paths
             if p.strip()
         ]
@@ -1111,7 +1111,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         elif imports_svc.is_address(body.source):
             spec, _ = imports_svc.fetch_description(project, body.source)
         elif body.source.strip():
-            spec = Path(body.source.strip()).expanduser()
+            spec = named_path(body.source)
         else:
             raise MirrorError(
                 "No description was given.", "", "Give a file, an https address, or paste it."
@@ -1144,7 +1144,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
             raise MirrorError("Name the seed folder.", "", "Type its full path.")
         # Only the world's own copy changes; the next build uses it, as with `mirror world seed`.
         return worlds_svc.read_seed(
-            holder.project, body.folder, Path(body.path.strip()), body.accept_personal
+            holder.project, body.folder, named_path(body.path), body.accept_personal
         )
 
     @app.delete(f"{api}/world/seed")

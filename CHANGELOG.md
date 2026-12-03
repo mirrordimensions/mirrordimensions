@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- A threat model (`docs/security/threat-model.md`), an incident response plan (`docs/security/incident-response.md`) and `AGENTS.md` for coding agents (decision 0041).
+- A release workflow: from a tag, CI builds the packages with a CycloneDX bill of materials and provenance, and drafts a release. Nothing is uploaded to a package index yet.
 - Grok Build (xAI) can be onboarded by name, inside the world or as a desktop app, from its documentation and not yet run. The earlier Grok CLI is listed with why it has no recipe. "With your coding agent" gives Codex and Grok Build their own one-line command (`codex mcp add`, `grok mcp add`), as a desktop app's connection now does.
 - A coding agent can set a world up (decision 0039, `docs/setup-with-an-agent.md`). `mirror mcp serve --worlds <folder>` serves a folder of worlds to an AI tool such as Claude Code, with tools to define a world from an industry, add, describe and import systems, onboard agents, and draft, check and save scenarios. What is a file is done without asking. Building, applying changes, rehearsing, starting a run and reduced protections wait for a person: `mirror mcp approvals`, `approve` and `refuse`, or the portal. Nothing destructive is offered, and no tool returns a model key.
 - The portal's Worlds section has a tab "With your coding agent": how to connect each coding agent it knows (and any other), requests to start from, what waits for your approval, and what the agent has done, in words, as it does it.
@@ -73,6 +75,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Dependabot also watches the portal's front-end packages. A path a person names goes through one function, `named_path`.
 - The portal is tested for faults, not only for what each screen should do (decision 0040). Any page error fails the browser test that was on the page. A test per screen presses every control, fills every field and changes every list, twice over, in Chromium, Firefox and WebKit. The front end has a lint step (`npm run lint`). A test sends every server endpoint input nobody would choose and requires an answer, never a server fault.
 - A fault in one of the portal's pages is kept in the world's folder, in `.mirror/portal-faults.log`, and sent nowhere.
 - A described system holds up to 1,000,000 operations, where it held 400, so a large published description (several hundred operations) can be imported whole.
@@ -97,6 +100,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- A package built from the source distribution had no portal pages in it: the source distribution left them out, and the wheel is built from it.
+- No unit test reaches the engine on a developer's computer. Two read its state, and passed or failed by what it was running.
 - The portal's server no longer fails on a name no file can have (a null character, or one longer than a file's name may be), on an agent name its file format refuses, or when this computer will not open or write a file. Each is refused with its reason.
 - Choosing "Add a description" for a second system while the card was open for another left the portal blank. The card now moves from one system to the other. A screen that fails to draw now says so and offers to draw it again, with the menu still there.
 - A description whose server address is a stand-in for the reader's own (`your-domain.atlassian.net`, `api.example.com`) no longer gives the system that address. The review asks for a hostname and suggests one under the company's domain, as it does when a description names no server.

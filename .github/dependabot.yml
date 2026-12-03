@@ -9,3 +9,11 @@ updates:
     directory: /
     schedule: {interval: weekly}
     commit-message: {prefix: "chore(ci)"}
+  - package-ecosystem: npm
+    directory: /src/mirrordimensions/portal/web
+    schedule: {interval: weekly}
+    commit-message: {prefix: "chore(web)"}
+    groups:
+      # Tools that only build and test the front end, updated together.
+      development:
+        dependency-type: development

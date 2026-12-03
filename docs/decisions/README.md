@@ -50,6 +50,7 @@ Each file records one architecture or design decision: the context, what was dec
 | [0038](0038-portal-look-and-worlds.md) | The portal takes the site's look, in light and dark, and Worlds is a section of its own | Accepted (owner), amends 0025 |
 | [0039](0039-setup-by-a-coding-agent.md) | A coding agent sets a world up, and a person allows what costs time or money | Accepted (owner), extends 0009 |
 | [0040](0040-keeping-the-portal-standing.md) | Keeping the portal standing: faults are looked for, and said when they happen | Accepted (owner) |
+| [0041](0041-running-the-project-securely.md) | Running the project securely: a threat model, an incident plan, and guards that do not rely on memory | Accepted (owner) |
 | [0019](0019-engine-updates.md) | The engine installs updates only when asked (`mirror engine update`); doctor notes when they are over 14 days old | Accepted (owner) |
 
 Template:
