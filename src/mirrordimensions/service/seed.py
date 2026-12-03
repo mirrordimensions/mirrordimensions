@@ -37,7 +37,19 @@ def seed_world(
             "; ".join(p.message for p in problems[:3]),
             "Fix it first: mirror validate",
         )
-    content, review = read_seed(folder, manifest.company.domain)
+    try:
+        content, review = read_seed(folder, manifest.company.domain)
+    except MirrorError:
+        raise
+    except Exception as exc:  # a folder is whatever someone points at
+        # Any folder may be named, and its files are other programs' exports: one that
+        # is not what its name says is reported with what was wrong, not as a fault.
+        raise MirrorError(
+            "The seed folder could not be read.",
+            f"{type(exc).__name__}: {str(exc).splitlines()[0][:300] if str(exc) else 'no detail'}",
+            "Name a folder that holds only the data the world should be built from, "
+            "or remove the file it stopped at.",
+        ) from exc
     review.personal_accepted = accept_personal or not review.personal
     make_dir(_dir(project), owner_only=True)
     write_text(

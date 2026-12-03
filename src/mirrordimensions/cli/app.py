@@ -2980,6 +2980,63 @@ def usecase_setup(ctx: typer.Context) -> None:
     st.out.next_step(f"Next: mirror world create, then grant an agent: {wanted}")
 
 
+def _answer_request(ctx: typer.Context, request: str, state: str) -> None:
+    from mirrordimensions.service import approvals
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    done = approvals.answer(project, request, state)  # pyright: ignore[reportArgumentType]
+    if st.out.json_mode:
+        st.out.document(done.model_dump())
+        return
+    st.out.ok(f"{done.state.capitalize()}: {done.what}")
+
+
+@mcp_app.command("approvals")
+def mcp_approvals(ctx: typer.Context) -> None:
+    """What a coding agent has asked to do in this world and is waiting on you for."""
+    from mirrordimensions.service import approvals
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    waiting = approvals.waiting(project)
+    if st.out.json_mode:
+        st.out.document([r.model_dump() for r in waiting])
+        return
+    if not waiting:
+        st.out.line("Nothing is waiting for you.")
+        return
+    for r in waiting:
+        st.out.line(f"{r.id}  {r.what}")
+        if r.cost:
+            st.out.line(f"   {r.cost}")
+    st.out.next_step(
+        "Allow one with: mirror mcp approve <number>; refuse with: mirror mcp refuse <number>"
+    )
+
+
+@mcp_app.command("approve")
+def mcp_approve(
+    ctx: typer.Context,
+    request: Annotated[
+        str, typer.Argument(help="The request's number, from mirror mcp approvals.")
+    ],
+) -> None:
+    """Allow what a coding agent asked to do. It goes ahead at once."""
+    _answer_request(ctx, request, "approved")
+
+
+@mcp_app.command("refuse")
+def mcp_refuse(
+    ctx: typer.Context,
+    request: Annotated[
+        str, typer.Argument(help="The request's number, from mirror mcp approvals.")
+    ],
+) -> None:
+    """Refuse what a coding agent asked to do. It is told, and does not ask again unasked."""
+    _answer_request(ctx, request, "refused")
+
+
 @mcp_app.command("serve")
 def mcp_serve(
     ctx: typer.Context,
@@ -2990,16 +3047,39 @@ def mcp_serve(
     port: Annotated[
         int, typer.Option("--port", min=1024, max=65535, help="Port on 127.0.0.1 (--http).")
     ] = 7421,
+    worlds: Annotated[
+        Path | None,
+        typer.Option(
+            "--worlds",
+            help="A folder of worlds, for a coding agent to set worlds up in: it can define "
+            "new ones there and move between them, and what costs time or money waits for "
+            "your approval (mirror mcp approve, or the portal).",
+        ),
+    ] = None,
 ) -> None:
     """Serve the operator MCP server for this world. By default over stdio, for an AI tool
     to launch (no port at all); with --http on 127.0.0.1, with a token in the header.
     Run content it returns is marked untrusted; tools that act or edit need confirm=true.
-    Nothing destructive is offered."""
+    Nothing destructive is offered. With --worlds, serve a folder of worlds instead, so a
+    coding agent can set one up from nothing (docs/setup-with-an-agent.md)."""
     import secrets as _secrets
 
     from mirrordimensions.mcp.operator import server
+    from mirrordimensions.project import Project
 
     st = _state(ctx)
+    if worlds is not None:
+        folder = worlds.expanduser().resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        if http:
+            raise MirrorError(
+                "A folder of worlds is served over stdio.",
+                "",
+                "Leave --http out, and let your coding agent launch the server.",
+            )
+        # No world is chosen until the agent defines one or names one.
+        server.serve(Project(root=folder / server.NO_WORLD), worlds=folder)
+        return
     project = service.load_project(st.start())
     if not http:
         server.serve(project)  # stdout belongs to the protocol: nothing else is printed

@@ -151,7 +151,7 @@ export function Onboard() {
         setDraft(d);
         setStep(Math.min(d.step, 6));
         if (!resumed)
-          navigate(`/agents/new/${encodeURIComponent(d.name)}`, {
+          void navigate(`/agents/new/${encodeURIComponent(d.name)}`, {
             replace: true,
           });
       })

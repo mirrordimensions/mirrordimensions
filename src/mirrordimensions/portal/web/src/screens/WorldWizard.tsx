@@ -716,13 +716,13 @@ export function WorldWizard() {
                       <button
                         type="button"
                         className="primary"
-                        onClick={() => navigate("/environment")}
+                        onClick={() => void navigate("/environment")}
                       >
                         Open the environment map
                       </button>
                       <button
                         type="button"
-                        onClick={() => navigate("/agents/new")}
+                        onClick={() => void navigate("/agents/new")}
                       >
                         Onboard an agent
                       </button>

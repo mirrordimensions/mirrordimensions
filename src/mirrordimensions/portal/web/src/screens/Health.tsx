@@ -22,7 +22,7 @@ const OUTCOME: Record<string, [string, string]> = {
 
 export function HealthScreen() {
   const health = useApi<Health>("/health");
-  const [busy, setBusy] = useState<"doctor" | string>();
+  const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<PortalError>();
   const [done, setDone] = useState<string>();
   const h = health.data;

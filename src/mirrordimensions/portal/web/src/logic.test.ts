@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import { checkEvent } from "./screens/RunDetail";
-import { lanes } from "./screens/Environment";
+import { MOST, builtWords, lanes, shown } from "./screens/Environment";
 import type { Graph } from "./types";
 
 const graph: Graph = {
@@ -44,6 +44,57 @@ describe("the environment map's lanes", () => {
     expect(ids("unbuilt")).toEqual(["system:sso", "system:old"]);
     const all = found.groups.flatMap((g) => g.nodes);
     expect(all.length).toBe(more.nodes.filter((n) => n.kind === "system").length);
+  });
+});
+
+describe("how a system is built, in words", () => {
+  it("says what runs for it, and that nothing runs for one not built", () => {
+    const system = graph.nodes.find((n) => n.id === "system:code")!;
+    const as = (group: string | null, built_as: string) => builtWords({ ...system, group: group as never, built_as });
+    expect(as("software", "real software")).toEqual({ words: "Real software", runs: true });
+    // A described system is not the product: it says so, whatever the build status reads.
+    expect(as("described", "real software")).toEqual({ words: "Simulated from a description", runs: true });
+    expect(as("tools", "real software")).toEqual({ words: "Tool server", runs: true });
+    expect(as("unbuilt", "unavailable")).toEqual({ words: "Not built", runs: false });
+    expect(as(null, "unavailable")).toEqual({ words: "Not built", runs: false });
+    expect(as(null, "stand-in page")).toEqual({ words: "Stand-in page", runs: true });
+  });
+});
+
+describe("a list on the map with very many boxes", () => {
+  const system = graph.nodes.find((n) => n.id === "system:code")!;
+  const many = Array.from({ length: 640 }, (_, i) => ({
+    ...system,
+    id: `system:svc-${i}`,
+    label: `Service ${i}`,
+    hostname: `svc-${i}.x.com`,
+    product: i % 2 ? "gitea" : null,
+  }));
+
+  it("draws a few, or up to a limit, and says how many it left out", () => {
+    expect(shown(many, "", 12)).toMatchObject({ found: 640, left: 628 });
+    expect(shown(many, "", 12).list.map((n) => n.id)).toEqual(many.slice(0, 12).map((n) => n.id));
+    const all = shown(many, "", MOST);
+    expect(all.list.length).toBe(MOST);
+    expect(all.left).toBe(640 - MOST);
+  });
+
+  it("always draws the one selected, wherever it falls", () => {
+    const far = shown(many, "", 12, "system:svc-600");
+    expect(far.list.length).toBe(13);
+    expect(far.list.at(-1)!.id).toBe("system:svc-600");
+    expect(far.left).toBe(627);
+    // One already among the few is not drawn twice.
+    expect(shown(many, "", 12, "system:svc-3").list.length).toBe(12);
+  });
+
+  it("finds by name, product or address, every word, whatever the case", () => {
+    expect(shown(many, "svc-617.x", 12).list.map((n) => n.id)).toEqual(["system:svc-617"]);
+    expect(shown(many, "SERVICE 61", 100).found).toBe(16); // 61 to 561 by hundreds, and 610 to 619
+    expect(shown(many, "gitea", MOST).found).toBe(320);
+    expect(shown(many, "gitea svc-7.x", 12).list.map((n) => n.id)).toEqual(["system:svc-7"]);
+    expect(shown(many, "no such thing", 12)).toEqual({ list: [], found: 0, left: 0 });
+    expect(shown(many, "   ", 12).found).toBe(640);
   });
 });
 

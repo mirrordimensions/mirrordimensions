@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The earlier Grok CLI. Its maker's documentation (docs.grok.com/build, read 2026-12-02)
+# now describes Grok Build, whose terminal edition is the same `grok` command, and mentions
+# the earlier one only as something to go back to (`grok update --legacy-stable`). No
+# documentation of its own was found, so there is no recipe.
+title: Grok CLI
+maker: xAI
+order: 3
+detect: [grok, version]
+note: "The earlier Grok CLI has no documentation of its own now: its maker documents Grok Build, whose command is also grok. Choose Grok Build; or Something else, and give its commands."

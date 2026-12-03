@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Facts from docs.grok.com/build, read 2026-12-02: the overview (install, sign-in for scripts),
+# cli/reference and cli/headless-scripting (flags), features/mcp-servers, settings/reference
+# (environment variables). Its terminal edition is the `grok` command.
+title: Grok Build
+maker: xAI
+order: 3
+detect: [grok, version]
+sealed:
+  status: unchecked
+  runs: once
+  base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+  home: true
+  install: curl -fsSL https://x.ai/cli/unified/install.sh | bash
+  providers: [openai]
+  env:
+    GROK_DISABLE_AUTOUPDATER: "1"
+  note: Calls xAI's API at api.x.ai, so its model route must be xAI's. Its installer takes the newest release and its documentation does not say where it puts the command, so expect to correct the install line. No setting to switch off usage reporting is documented.
+  run: |
+    export PATH="$HOME/.grok/bin:$HOME/.local/bin:$PATH"
+    exec grok --no-auto-update --always-approve -p "$(cat "$ASSIST_BRIEF")"
+desktop:
+  title: Grok Build
+  status: unchecked
+  how: command
+  add: "grok mcp add {name} --"
+  open: "From a terminal, with the grok command. It writes the server into ~/.grok/config.toml; the documentation does not say whether the desktop app reads the same file."

@@ -17,6 +17,7 @@ export function WorldTabs() {
       </NavLink>
       <NavLink to="/worlds/new">Define a new world</NavLink>
       <NavLink to="/worlds/import">Import a description</NavLink>
+      <NavLink to="/worlds/agent">With your coding agent</NavLink>
     </nav>
   );
 }

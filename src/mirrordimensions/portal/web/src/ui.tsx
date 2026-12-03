@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared pieces: the page header, errors, and the words every status is shown with.
 
-import type { ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportFault } from "./faults";
 import type { PortalError } from "./api";
 
 export function PageHead(props: { eyebrow?: ReactNode; title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
@@ -101,4 +102,36 @@ export function Steps(props: { steps: string[]; current: number; reached: number
       </ol>
     </nav>
   );
+}
+
+/** A screen that fails to draw says so and offers to draw it again, and the menu stays:
+ * without this, one fault in one screen leaves the whole portal blank. */
+export class ScreenGuard extends Component<{ children: ReactNode }, { failed: string | null }> {
+  state: { failed: string | null } = { failed: null };
+
+  static getDerivedStateFromError(error: unknown): { failed: string } {
+    return { failed: error instanceof Error ? error.message : String(error) };
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo): void {
+    reportFault("screen", error, info.componentStack ?? "");
+  }
+
+  render(): ReactNode {
+    if (this.state.failed === null) return this.props.children;
+    return (
+      <section className="notice" role="alert" aria-label="This screen could not be shown">
+        <p>
+          <b>This screen could not be shown.</b> Nothing was changed in the world. The fault is the portal&rsquo;s own, and is
+          recorded in the world&rsquo;s folder, in <span className="mono">.mirror/portal-faults.log</span>.
+        </p>
+        <p className="note mono">{this.state.failed}</p>
+        <div className="toolbar">
+          <button type="button" className="primary" onClick={() => this.setState({ failed: null })}>
+            Show it again
+          </button>
+        </div>
+      </section>
+    );
+  }
 }

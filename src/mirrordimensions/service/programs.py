@@ -76,6 +76,11 @@ class Desktop(BaseModel):
     how: Literal["config", "yaml", "command"]
     key: str = "mcpServers"
     config: dict[str, str] = Field(default_factory=dict[str, str])
+    add: str = Field(
+        default="",
+        description="Its own command that adds a local MCP server, up to the server's "
+        "command: `codex mcp add {name} --`",
+    )
     open: str = ""
     after: str = ""
 
@@ -85,6 +90,9 @@ class Spec(BaseModel):
     maker: str = ""
     order: int = 99
     detect: list[str] = Field(default_factory=list[str])
+    note: str = Field(
+        default="", description="Said of a program with no recipe: why, and what to choose"
+    )
     sealed: Sealed | None = None
     desktop: Desktop | None = None
 
@@ -98,6 +106,7 @@ class Program(BaseModel):
     found: str | None = Field(default=None, description="Its version on this computer")
     sealed: Status | None = None
     sealed_note: str = ""
+    note: str = Field(default="", description="Why it has no recipe, and what to choose")
     providers: list[str] = Field(default_factory=list[str])
     desktop: Status | None = None
     desktop_title: str = ""
@@ -192,6 +201,7 @@ def list_programs(*, look: bool = True) -> list[Program]:
                 found=found.get(key),
                 sealed=spec.sealed.status if spec.sealed else None,
                 sealed_note=spec.sealed.note if spec.sealed else "",
+                note=spec.note,
                 providers=spec.sealed.providers if spec.sealed else [],
                 desktop=spec.desktop.status if spec.desktop else None,
                 desktop_title=spec.desktop.title if spec.desktop else "",
@@ -552,10 +562,14 @@ def connection(project: Project, name: str, program: str, app_id: str) -> Connec
         )
     else:
         snippet = " ".join(json.dumps(c) if " " in c else c for c in command)
+        if desktop and desktop.add:  # its own command for adding one takes the rest
+            snippet = f"{desktop.add.format(name=app_id)} {snippet}"
     steps: list[str] = []
     if desktop and desktop.open:
         steps.append(desktop.open)
-    if how == "command":
+    if how == "command" and desktop and desktop.add:
+        steps.append("Run this in a terminal, then start it again.")
+    elif how == "command":
         steps.append(
             f"Add a local MCP server named {app_id} that runs this command (a program with "
             "arguments, speaking over standard input and output)."

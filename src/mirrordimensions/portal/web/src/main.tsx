@@ -11,8 +11,10 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./styles.css";
 import { App, applyTheme, storedTheme } from "./App";
+import { watchForFaults } from "./faults";
 
 applyTheme(storedTheme());
+watchForFaults();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

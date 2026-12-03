@@ -48,7 +48,27 @@ export function lanes(graph: Graph): Lanes {
   };
 }
 
-const MODES: Record<string, string> = { hosted: "Hosted", browser: "Browser", remote: "Remote" };
+/** The most boxes one list draws at once. Past it, the list says so and Find narrows it. */
+export const MOST = 300;
+
+/** The boxes of one list to draw: those the search finds, up to a limit, and always the
+ * one selected. Says how many it found and how many it left out. */
+export function shown(
+  nodes: GraphNode[],
+  query: string,
+  limit: number,
+  selected?: string,
+): { list: GraphNode[]; found: number; left: number } {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (n: GraphNode) => [n.label, n.id, n.detail, n.hostname, n.product, n.location].filter(Boolean).join(" ").toLowerCase();
+  const matches = words.length ? nodes.filter((n) => words.every((w) => text(n).includes(w))) : nodes;
+  const list = matches.slice(0, limit);
+  const chosen = matches.find((n) => n.id === selected);
+  if (chosen && !list.includes(chosen)) list.push(chosen);
+  return { list, found: matches.length, left: matches.length - list.length };
+}
+
+const MODES: Record<string, string> = { hosted: "Hosted", browser: "Browser", remote: "Remote · runs outside" };
 
 /** A system's own name: a described one is known by its id, the others by their kind. */
 function nodeName(n: GraphNode): string {
@@ -56,13 +76,25 @@ function nodeName(n: GraphNode): string {
   return n.label;
 }
 
-function nodeMeta(n: GraphNode, layer: Layer): string {
+function nodeMeta(n: GraphNode): string {
   if (n.kind === "system") {
     const product = n.product ? capitalize(n.product) : n.detail;
-    if (layer === "build") return `${product} · ${capitalize(n.built_as ?? "")}`;
     return `${product} · ${VISIBILITY_WORDS[n.visibility ?? ""]?.[0] ?? n.visibility ?? ""}`;
   }
   return n.detail;
+}
+
+/** How a system is held in this world, in words, and whether anything runs for it. */
+export function builtWords(n: GraphNode): { words: string; runs: boolean } {
+  const group = n.group ?? (n.built_as === "unavailable" ? "unbuilt" : n.built_as === "stand-in page" ? "page" : "software");
+  const words: Record<string, string> = {
+    software: "Real software",
+    described: "Simulated from a description",
+    tools: "Tool server",
+    page: "Stand-in page",
+    unbuilt: "Not built",
+  };
+  return { words: words[group] ?? capitalize(n.built_as ?? ""), runs: group !== "unbuilt" };
 }
 
 export function Environment() {
@@ -159,7 +191,7 @@ export function Environment() {
               Sandbox: nothing here can reach a real system. The model API is the only exit.
             </p>
           </section>
-          <aside className="card narrow" aria-label="Selected">
+          <aside className="card narrow follows" aria-label="Selected">
             <Detail
               key={selected ?? ""}
               node={graph.data.nodes.find((n) => n.id === selected)}
@@ -213,7 +245,14 @@ function MapView(props: {
           onClick={() => props.onSelect(n.id)}
         >
           <span className="name">{nodeName(n)}</span>
-          <span className="meta">{n.kind === "device" ? [n.detail, n.location].filter(Boolean).join(" · ") : nodeMeta(n, props.layer)}</span>
+          {n.kind === "system" && props.layer === "build" ? (
+            <span className="meta">
+              {n.product && n.group !== "described" && n.group !== "tools" ? `${capitalize(n.product)} · ` : ""}
+              <span className={builtWords(n).runs ? "built" : "built not"}>{builtWords(n).words}</span>
+            </span>
+          ) : (
+            <span className="meta">{n.kind === "device" ? [n.detail, n.location].filter(Boolean).join(" · ") : nodeMeta(n)}</span>
+          )}
           {n.hostname && (
             <span className="host" title={n.hostname}>
               {n.hostname}
@@ -231,74 +270,147 @@ function MapView(props: {
       </li>
     );
   };
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<string[]>([]);
+  /** One area's boxes: a few at first, all on request or when searching, in rows that take
+   * less room once there are many, and scrolling inside the lane when there are very many. */
+  const list = (key: string, nodes: GraphNode[], first: number, grid = false) => {
+    const all = open.includes(key) || query.trim() !== "";
+    const { list: some, found: count, left } = shown(nodes, query, all ? MOST : first, props.selected);
+    if (count === 0) return <p className="note">Nothing here matches.</p>;
+    const dense = nodes.length > 12;
+    return (
+      <>
+        <ul
+          className={`boxes${grid ? " grid-boxes" : ""}${dense ? " dense" : ""}${some.length > 24 ? " scroll" : ""}`}
+          tabIndex={some.length > 24 ? 0 : undefined}
+          aria-label={some.length > 24 ? `${count} in this list` : undefined}
+        >
+          {some.map(box)}
+        </ul>
+        {!query.trim() && nodes.length > first && (
+          <button type="button" className="link more" aria-expanded={all} onClick={() => setOpen(all ? open.filter((k) => k !== key) : [...open, key])}>
+            {all ? "Show fewer" : `Show all ${nodes.length.toLocaleString()}`}
+          </button>
+        )}
+        {all && left > 0 && (
+          <p className="note">
+            Showing {some.length.toLocaleString()} of {count.toLocaleString()}. Type in Find to narrow them.
+          </p>
+        )}
+      </>
+    );
+  };
+  const count = (n: number) => <span className="count">{n.toLocaleString()}</span>;
+  const everything = props.graph.nodes.length;
+  const matching = query.trim() ? shown(props.graph.nodes, query, everything).found : everything;
   const company = props.graph.company || "the company";
   return (
     <div className="lanes">
-      <section className="lane" aria-labelledby="lane-agents">
+      {everything > 24 && (
+        <div className="lane-find">
+          <label className="field">
+            Find on the map
+            <input type="search" value={query} placeholder="a name, a product or an address" onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <p className="note" role="status">
+            {query.trim() ? `${matching.toLocaleString()} of ${everything.toLocaleString()} match.` : `${everything.toLocaleString()} things on the map.`}
+          </p>
+        </div>
+      )}
+      <section className="lane agents" aria-labelledby="lane-agents">
         <header>
           <span className="label">01</span>
-          <h3 id="lane-agents">Agents</h3>
+          <h2 id="lane-agents">Agents {count(found.agents.length)}</h2>
           <p>What is being tested. Each acts as a person in the company.</p>
         </header>
-        {found.agents.length === 0 ? <p className="note">No agent yet.</p> : <ul className="boxes">{found.agents.map(box)}</ul>}
+        {found.agents.length === 0 ? <p className="note">No agent yet.</p> : list("agents", found.agents, 8)}
         <Link to="/agents/new" className="lane-link">
           Add an agent
         </Link>
       </section>
-      <div className="lane-arrow" aria-hidden="true">
+      <div className="lane-arrow first" aria-hidden="true">
         <span>every request</span>
       </div>
       <section className="lane boundary" aria-labelledby="lane-boundary">
         <header>
           <span className="label">02</span>
-          <h3 id="lane-boundary">The boundary</h3>
+          <h2 id="lane-boundary">The boundary</h2>
           <p>Everything an agent does passes through here and is recorded.</p>
         </header>
         {found.gateway && <ul className="boxes">{box(found.gateway)}</ul>}
-        <ul className="plain-list">
-          <li>Grants decide what each agent may use</li>
-          <li>Rules can refuse or change a request</li>
+        <ul className="ways">
+          <li>
+            <b>Inward, to the company</b>
+            <span className="note">Requests to its systems, where a grant allows them.</span>
+          </li>
+          <li>
+            <b>Outward, to the model</b>
+            <span className="note">The agent&rsquo;s model calls, and nothing else.</span>
+          </li>
         </ul>
       </section>
-      <div className="lane-arrow" aria-hidden="true">
+      <div className="lane-arrow second" aria-hidden="true">
         <span>granted requests</span>
       </div>
       <section className="lane company" aria-labelledby="lane-company">
         <header>
           <span className="label">03</span>
-          <h3 id="lane-company">The company: {company}</h3>
-          <p>Its systems, as an agent sees them{props.graph.domain ? ` at ${props.graph.domain}` : ""}.</p>
+          <h2 id="lane-company">
+            The company: {company} {count(found.groups.reduce((n, g) => n + g.nodes.length, 0) + found.devices.length)}
+          </h2>
+          <p>
+            Its systems, as an agent sees them{props.graph.domain ? ` at ${props.graph.domain}` : ""}. None of them can reach outside.
+          </p>
         </header>
         {found.groups.map((g) => (
           <div className="group" key={g.key} role="group" aria-labelledby={`group-${g.key}`}>
             <div className="group-head">
-              <h4 id={`group-${g.key}`}>{g.title}</h4>
+              <h3 id={`group-${g.key}`}>
+                {g.title} {count(g.nodes.length)}
+              </h3>
               <span className="note">{g.note}</span>
             </div>
-            <ul className="boxes grid-boxes">{g.nodes.map(box)}</ul>
+            {list(g.key, g.nodes, 12, true)}
           </div>
         ))}
         {found.devices.length > 0 && (
           <div className="group" role="group" aria-labelledby="group-devices">
             <div className="group-head">
-              <h4 id="group-devices">Devices</h4>
+              <h3 id="group-devices">Devices {count(found.devices.length)}</h3>
               <span className="note">Reached through the company&rsquo;s device platform.</span>
             </div>
-            <ul className="boxes grid-boxes">{found.devices.map(box)}</ul>
+            {list("devices", found.devices, 12, true)}
           </div>
         )}
       </section>
-      <div className="lane-arrow dashed" aria-hidden="true">
+      <div className="lane-down" aria-hidden="true">
         <span>model calls only</span>
       </div>
-      <section className="lane outside" aria-labelledby="lane-outside">
+      <div className="lane-edge" aria-hidden="true">
+        <span>Edge of the sandbox</span>
+      </div>
+      <section className="outside" aria-labelledby="lane-outside">
         <header>
           <span className="label">04</span>
-          <h3 id="lane-outside">Outside the sandbox</h3>
-          <p>The only way out.</p>
+          <h2 id="lane-outside">Outside the sandbox {count(found.models.length)}</h2>
+          <p>The real world. The model endpoint is the only address the boundary lets a call out to.</p>
         </header>
-        {found.models.length === 0 ? <p className="note">No model endpoint is set.</p> : <ul className="boxes">{found.models.map(box)}</ul>}
-        <p className="note">Calls to the model leave through the boundary and are recorded.</p>
+        <div className="models">
+          {found.models.length === 0 ? <p className="note">No model endpoint is set.</p> : list("models", found.models, 4)}
+        </div>
+        <div className="how">
+          <p>
+            <b>How a model call travels.</b> The agent calls its provider&rsquo;s usual address. Inside the sandbox that address leads to
+            the gateway, which swaps the agent&rsquo;s placeholder key for the real one, sends the call out and records it.
+          </p>
+          {found.agents.some((n) => n.mode === "remote") && (
+            <p>
+              <b>Remote agents.</b> An agent on its vendor&rsquo;s platform runs out here, and comes in through the boundary to use the
+              company&rsquo;s tools.
+            </p>
+          )}
+        </div>
       </section>
     </div>
   );
@@ -403,7 +515,9 @@ function Detail({
   const [saved, setSaved] = useState<Change>();
   const [error, setError] = useState<PortalError>();
   const [choice, setChoice] = useState(node?.visibility ?? undefined);
-  useEffect(() => setChoice(node?.visibility ?? undefined), [node?.visibility]);
+  useEffect(() => {
+    setChoice(node?.visibility ?? undefined);
+  }, [node?.visibility]);
   if (!node) {
     return (
       <>
@@ -546,7 +660,11 @@ function Describe(props: { id: string; label: string; hostname: string; onDone: 
   const [error, setError] = useState<PortalError>();
   const [made, setMade] = useState<Described>();
   const ref = useRef<HTMLElement>(null);
-  useEffect(() => ref.current?.scrollIntoView({ block: "nearest" }), []);
+  // In braces: a browser may answer scrollIntoView with a promise, and whatever an effect
+  // returns is called when the card closes.
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   const source = how === "type" ? typed.trim() : how === "paste" || how === "upload" ? "" : picked;
   const sent = how === "paste" ? text : how === "upload" ? (uploaded?.text ?? "") : "";
   const ready = how === "paste" || how === "upload" ? sent.trim() !== "" : source !== "";

@@ -606,6 +606,7 @@ export interface AgentProgram {
   found: string | null;
   sealed: ProgramStatus | null;
   sealed_note: string;
+  note?: string;
   providers: string[];
   desktop: ProgramStatus | null;
   desktop_title: string;

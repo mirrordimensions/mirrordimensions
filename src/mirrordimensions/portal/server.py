@@ -29,6 +29,7 @@ import secrets
 import threading
 import webbrowser
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal
@@ -36,7 +37,7 @@ from typing import Any, Literal
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from mirrordimensions.errors import LockHeldError, MirrorError
 from mirrordimensions.hostos.files import write_text
@@ -44,6 +45,7 @@ from mirrordimensions.portal import guide
 from mirrordimensions.project import MANIFEST, Project
 from mirrordimensions.seed.content import SeedReview
 from mirrordimensions.service import agents as agents_svc
+from mirrordimensions.service import assistant as assistant_svc
 from mirrordimensions.service import authoring as authoring_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import company as company_svc
@@ -339,6 +341,24 @@ class SystemDescription(BaseModel):
     text: str = Field(default="", description="The description itself, pasted")
 
 
+FAULTS_FILE = "portal-faults.log"  # what the portal's own pages failed at, for the owner
+FAULTS_KEPT = 200
+
+
+class Fault(BaseModel):
+    """A fault in one of the portal's own pages, as the page saw it."""
+
+    screen: str = Field(max_length=200, description="The page's address in the portal")
+    message: str = Field(max_length=500)
+    detail: str = Field(default="", max_length=4000, description="Where in the page's code")
+    kind: Literal["screen", "error", "promise"] = "error"
+
+
+class RequestAnswer(BaseModel):
+    world: str = Field(max_length=200, description="The name of the world the request is about")
+    allow: bool
+
+
 class ImportMove(BaseModel):
     folder: str | None = Field(default=None, description="The world the import is in now")
     to: str | None = Field(default=None, description="The world it is for; none for this one")
@@ -525,6 +545,9 @@ class AddAgent(BaseModel):
     path: str
 
 
+NAME_MOST = 240  # a name in an address: no longer than a file's name may be
+
+
 def _error(exc: MirrorError, status: int = 400) -> JSONResponse:
     return JSONResponse({"what": exc.what, "why": exc.why, "fix": exc.fix}, status_code=status)
 
@@ -561,6 +584,22 @@ def guard(token: str, port: int) -> Callable[[Request, Next], Awaitable[Response
                     status_code=401,
                 )
             return HTMLResponse(_LOCKED, status_code=401)
+        # A name in the address is a file's name sooner or later: one no file can have is
+        # refused here, with its reason, before it reaches a folder and fails there.
+        from urllib.parse import unquote
+
+        named = [unquote(request.url.path), *request.query_params.values()]
+        if any("\x00" in text for text in named) or any(
+            len(part) > NAME_MOST for text in named for part in text.split("/")
+        ):
+            return JSONResponse(
+                {
+                    "what": "That name cannot be used.",
+                    "why": f"A name is at most {NAME_MOST} characters and holds no null character.",
+                    "fix": "Give a shorter, plainer name.",
+                },
+                status_code=400,
+            )
         if (
             request.method not in ("GET", "HEAD", "OPTIONS")
             and request.headers.get(WRITE_HEADER) != "1"
@@ -622,6 +661,54 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     @app.exception_handler(LockHeldError)
     async def _locked(_: Request, exc: LockHeldError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
         return _error(exc, 409)
+
+    @app.exception_handler(OSError)
+    async def _refused_by_the_computer(_: Request, exc: OSError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        """A file or folder this computer would not open, make or write: said as a refusal
+        with its reason, where it was a server fault with none."""
+        why = exc.strerror or str(exc)
+        where = f" ({exc.filename})" if exc.filename else ""
+        return JSONResponse(
+            {
+                "what": "This computer would not do that.",
+                "why": f"{why}{where}"[:400],
+                "fix": "Check the name and that the folder can be read and written.",
+            },
+            status_code=400,
+        )
+
+    @app.exception_handler(ValidationError)
+    async def _not_valid(_: Request, exc: ValidationError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        """A value a file's format refuses (an agent's name, a field of a definition),
+        met past the request's own checks: said as the refusal it is."""
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first.get("loc", ()))
+        return JSONResponse(
+            {
+                "what": "That value cannot be used.",
+                "why": f"{where}: {first.get('msg', '')}".strip(": ")[:400],
+                "fix": "Correct it and try again.",
+            },
+            status_code=400,
+        )
+
+    @app.exception_handler(ValueError)
+    async def _bad_value(_: Request, exc: ValueError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        """A name holding a null character reaches a folder as a ValueError: a refusal.
+        Any other is the portal's own fault, and is said as one a page can show."""
+        if "null" in str(exc):
+            return JSONResponse(
+                {
+                    "what": "That name cannot be used.",
+                    "why": "A name holds no null character.",
+                    "fix": "Give a plainer name.",
+                },
+                status_code=400,
+            )
+        return JSONResponse(
+            {"what": "The portal could not do that.", "why": str(exc)[:400], "fix": ""},
+            status_code=500,
+        )
 
     @app.exception_handler(MirrorError)
     async def _mirror_error(_: Request, exc: MirrorError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
@@ -716,6 +803,29 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     @app.get(f"{api}/worlds")
     def get_worlds() -> list[worlds_svc.WorldEntry]:  # pyright: ignore[reportUnusedFunction]
         return worlds_svc.list_worlds(holder.project)
+
+    @app.post(f"{api}/faults", status_code=204)
+    def post_fault(body: Fault) -> Response:  # pyright: ignore[reportUnusedFunction]
+        """Keep a fault a page reported in the world's own folder. It goes nowhere else:
+        the owner reads it, or sends it with a report."""
+        path = holder.project.state_dir / FAULTS_FILE
+        kept = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        line = {"at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), **body.model_dump()}
+        kept = [*kept, json.dumps(line)][-FAULTS_KEPT:]
+        write_text(path, "\n".join(kept) + "\n", owner_only=True)
+        return Response(status_code=204)
+
+    # -- a coding agent setting worlds up (decision 0039) --------------------------------
+
+    @app.get(f"{api}/assistant")
+    def get_assistant() -> assistant_svc.Assistant:  # pyright: ignore[reportUnusedFunction]
+        return assistant_svc.overview(holder.project)
+
+    @app.post(f"{api}/assistant/requests/{{request_id}}")
+    def post_assistant_answer(  # pyright: ignore[reportUnusedFunction]
+        request_id: str, body: RequestAnswer
+    ) -> assistant_svc.approvals.Request:
+        return assistant_svc.answer(holder.project, body.world, request_id, body.allow)
 
     @app.get(f"{api}/worlds/industries")
     def get_industries() -> list[IndustryChoice]:  # pyright: ignore[reportUnusedFunction]
