@@ -505,3 +505,18 @@ def test_a_name_no_file_can_have_is_refused_with_its_reason(client: TestClient) 
     assert null.status_code == 400 and "null character" in null.json()["why"]
     named = client.post("/api/v1/agents/drafts", json={"name": "Not A Name"}, headers=WRITE)
     assert named.status_code == 400 and named.json()["what"] == "That value cannot be used."
+
+
+def test_a_path_a_person_names_is_opened_out_and_one_no_file_can_have_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mirrordimensions.errors import MirrorError
+    from mirrordimensions.hostos.files import named_path
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert named_path("  ~/apis/crm.json ") == tmp_path / "apis" / "crm.json"
+    assert named_path("specs/crm.json").is_absolute()
+    for bad in ("", "   ", "a\x00b", "x" * 300, f"ok/{'y' * 256}/crm.json"):
+        with pytest.raises(MirrorError):
+            named_path(bad)

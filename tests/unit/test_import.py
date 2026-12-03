@@ -434,7 +434,10 @@ def test_changing_the_company_in_the_wizard_keeps_it(portal: tuple[TestClient, P
     ).json()
     assert view["company"]["domain"] == "halvorsen-freight.com"
     assert "domain: halvorsen-freight.com" in view["yaml"]  # not put back by the import
-    assert "git.northfield-logistics.com" in view["yaml"]  # the systems keep their hostnames
+    # The systems keep their hostnames.
+    assert "hostname: git.northfield-logistics.com" in [
+        ln.strip() for ln in view["yaml"].splitlines()
+    ]
 
 
 def test_an_internal_service_s_specification_becomes_a_described_system(project: Project) -> None:

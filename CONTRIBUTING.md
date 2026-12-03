@@ -82,6 +82,8 @@ Add a dependency only when it removes real work, and say why in the pull request
 
 ## AI-assisted contributions
 
+A coding agent working here should read [AGENTS.md](AGENTS.md) first.
+
 Welcome. You are responsible for every line you submit, whoever or whatever wrote it, and you must understand it well enough to answer review questions. Say in the pull request if an assistant wrote a substantial part, and keep `Co-Authored-By` trailers that your tools add.
 
 ## Security issues

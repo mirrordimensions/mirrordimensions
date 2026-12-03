@@ -60,6 +60,12 @@ packages = ["src/mirrordimensions"]
 artifacts = ["src/mirrordimensions/portal/static/**"]
 exclude = ["src/mirrordimensions/portal/web/**"]
 
+[tool.hatch.build.targets.sdist]
+# The same for the source distribution: a wheel is built from it, and one built from a
+# source distribution without the front end has a portal with no pages.
+artifacts = ["src/mirrordimensions/portal/static/**"]
+exclude = ["src/mirrordimensions/portal/web/node_modules/**", "src/mirrordimensions/portal/web/test-results/**", "src/mirrordimensions/portal/web/playwright-report/**", "enterprise-mirror-package/**", ".mirror/**"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

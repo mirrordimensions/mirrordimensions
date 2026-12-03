@@ -41,7 +41,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from mirrordimensions.errors import LockHeldError, MirrorError
-from mirrordimensions.hostos.files import write_text
+from mirrordimensions.hostos.files import named_path, write_text
 from mirrordimensions.project import Project
 from mirrordimensions.service.assistant import connected, serving
 
@@ -523,7 +523,7 @@ def build_server(project: Project, worlds: Path | None = None) -> MCPServer:
         if imports_svc.is_address(source):
             return imports_svc.fetch_description(here, source)[0]
         if source.strip():
-            return Path(source.strip()).expanduser()
+            return named_path(source)
         raise ToolError("Give the description: a file's path, an https address, or its text.")
 
     @server.tool()
@@ -672,9 +672,7 @@ def build_server(project: Project, worlds: Path | None = None) -> MCPServer:
         understood. Nothing is added to the world until import_apply."""
         here = chosen()
         paths: list[Path | str] = [
-            s.strip() if imports_svc.is_address(s) else Path(s.strip()).expanduser()
-            for s in sources
-            if s.strip()
+            s.strip() if imports_svc.is_address(s) else named_path(s) for s in sources if s.strip()
         ]
         review = _call(lambda: worlds_svc.read_import(here, None, paths, each=True))
         log("import_descriptions", read=len(review.sources), problems=len(review.problems))
