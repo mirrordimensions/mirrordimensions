@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useApi } from "./api";
+import { ProgressLink } from "./progress";
 import { ScreenGuard } from "./ui";
 import { Agents } from "./screens/Agents";
 import { Commands } from "./screens/Commands";
@@ -18,6 +19,7 @@ import { Scenarios } from "./screens/Scenarios";
 import { SystemScreen } from "./screens/System";
 import { WorldAgent } from "./screens/WorldAgent";
 import { WorldImport } from "./screens/WorldImport";
+import { WorldProgress } from "./screens/WorldProgress";
 import { WorldWizard } from "./screens/WorldWizard";
 import { Worlds } from "./screens/Worlds";
 
@@ -113,6 +115,7 @@ export function App() {
           <span>Dimensions</span>
         </Link>
         <CurrentWorld />
+        <ProgressLink />
         {SECTIONS.map(([path, label]) => (
           <NavLink key={path} to={path}>
             {label}
@@ -132,6 +135,7 @@ export function App() {
             <Route path="/worlds" element={<Worlds />} />
             <Route path="/worlds/new" element={<WorldWizard />} />
             <Route path="/worlds/import" element={<WorldImport />} />
+            <Route path="/worlds/progress" element={<WorldProgress />} />
             <Route path="/worlds/agent" element={<WorldAgent />} />
             <Route path="/permissions" element={<Permissions />} />
             <Route path="/permissions/:agent" element={<Permissions />} />

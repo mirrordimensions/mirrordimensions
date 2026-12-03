@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from mirrordimensions.errors import LockHeldError, MirrorError
 from mirrordimensions.hostos.files import named_path, write_text
+from mirrordimensions.hostos.lock import ProjectLock
 from mirrordimensions.portal import guide
 from mirrordimensions.project import MANIFEST, Project
 from mirrordimensions.seed.content import SeedReview
@@ -134,6 +135,44 @@ class BuildJob(BaseModel):
     steps: list[str] = []
     result: Any = None
     error: dict[str, str] | None = None
+    what: str = Field(default="", description="What it is doing, in a few words")
+    folder: str = Field(default="", description="The world it works on")
+
+
+class WorldProgress(BaseModel):
+    """A world being created or rebuilt, for a page that was left and is returned to: who
+    is doing it, the stages, and each step so far. With nothing under way, how far the
+    world this portal serves got."""
+
+    source: Literal["portal", "elsewhere", "none"] = Field(
+        description="portal: started here. elsewhere: another mirror process holds the world"
+    )
+    what: str
+    folder: str
+    name: str
+    current: bool = Field(description="Whether it is the world this portal serves")
+    running: bool
+    stages: list[str]
+    last_stage: int = Field(description="The last stage recorded as finished for that world")
+    failed: str | None = Field(description="Where the last attempt stopped, if it failed")
+    steps: list[str]
+    error: dict[str, str] | None
+    finished: bool = Field(description="A job started here ended without an error")
+
+
+class BuildWorld(BaseModel):
+    resume: bool = Field(
+        default=False, description="Continue from the first unfinished stage, not from the start"
+    )
+
+
+def _recorded(root: Path) -> tuple[int, str | None]:
+    """The last finished creation stage a world's folder records, and why it stopped."""
+    try:
+        record = json.loads((Project(root=root).state_dir / "create.json").read_text("utf-8"))
+        return int(record.get("last_stage", 0)), record.get("failed") or None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0, None
 
 
 def _start(job: BuildJob, what: str, work: Callable[[], Any]) -> BuildJob:
@@ -141,6 +180,7 @@ def _start(job: BuildJob, what: str, work: Callable[[], Any]) -> BuildJob:
     if job.running:
         raise MirrorError(f"{what} is already under way.", "", "Wait for it to finish.")
     job.running, job.steps, job.result, job.error = True, [], None, None
+    job.what, job.folder = what, ""
 
     def run() -> None:
         try:
@@ -767,14 +807,19 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         return env_svc.pending_changes(holder.project)
 
     job = BuildJob()
+    recent: dict[str, BuildJob] = {}  # the job started last, for the progress page
 
     @app.post(f"{api}/build")
     def post_build() -> BuildJob:  # pyright: ignore[reportUnusedFunction]
-        return _start(
+        project = holder.project
+        _start(
             job,
             "Applying the changes",
-            lambda: env_svc.apply_changes(holder.project, on_step=job.steps.append),
+            lambda: env_svc.apply_changes(project, on_step=job.steps.append),
         )
+        job.folder = str(project.root)
+        recent["job"] = job
+        return job
 
     @app.get(f"{api}/build")
     def get_build() -> BuildJob:  # pyright: ignore[reportUnusedFunction]
@@ -855,17 +900,46 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
         def work() -> dict[str, Any]:
             root = worlds_svc.finish(origin, body.folder)
+            creating.folder = str(root)
             creating.steps.append(f"Defined in {root}")
             made = load_project(root)
             last = world_svc.create_world(made, on_stage=creating.steps.append)
             holder.switch(made)  # the portal now serves the new world
             return {"folder": str(root), "last_stage": last}
 
-        return _start(creating, "Creating the world", work)
+        _start(creating, "Creating the world", work)
+        recent["job"] = creating
+        return creating
 
     @app.get(f"{api}/worlds/create")
     def get_world_create() -> BuildJob:  # pyright: ignore[reportUnusedFunction]
         return creating
+
+    @app.get(f"{api}/worlds/progress")
+    def get_world_progress() -> WorldProgress:  # pyright: ignore[reportUnusedFunction]
+        """What is creating or rebuilding a world now, so a page that was left can be
+        returned to. A job started here is reported with its steps; a world held by another
+        process (`mirror world create` in a terminal) by the stages its folder records."""
+        served = holder.project.root.resolve()
+        active = next((j for j in (creating, job) if j.running), None)
+        held = None if active else ProjectLock(holder.project.state_dir, "progress").held()
+        last = active or (None if held == "build" else recent.get("job"))
+        root = Path(last.folder).resolve() if last and last.folder else served
+        last_stage, failed = _recorded(root)
+        return WorldProgress(
+            source="portal" if last else "elsewhere" if held == "build" else "none",
+            what=last.what if last else "mirror build" if held == "build" else "",
+            folder=str(root),
+            name=root.name,
+            current=root == served,
+            running=last.running if last else held == "build",
+            stages=worlddef_svc.STAGES,
+            last_stage=last_stage,
+            failed=failed,
+            steps=list(last.steps) if last else [],
+            error=last.error if last else None,
+            finished=bool(last and not last.running and last.error is None),
+        )
 
     @app.get(f"{api}/worlds/create/stream")
     async def stream_world_create(request: Request) -> StreamingResponse:  # pyright: ignore[reportUnusedFunction]
@@ -1078,16 +1152,20 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         return _places(holder.project)
 
     @app.post(f"{api}/world/build")
-    def post_world_build() -> BuildJob:  # pyright: ignore[reportUnusedFunction]
+    def post_world_build(body: BuildWorld | None = None) -> BuildJob:  # pyright: ignore[reportUnusedFunction]
         """Build the world this portal serves from its definition, as `mirror world create`."""
         _quiet_engine()
         project = holder.project
+        resume = bool(body and body.resume)
 
         def work() -> dict[str, Any]:
-            last = world_svc.create_world(project, on_stage=creating.steps.append)
+            last = world_svc.create_world(project, resume=resume, on_stage=creating.steps.append)
             return {"folder": str(project.root), "last_stage": last}
 
-        return _start(creating, "Building the world", work)
+        _start(creating, "Building the world", work)
+        creating.folder = str(project.root)
+        recent["job"] = creating
+        return creating
 
     @app.patch(f"{api}/world/import/findings/{{subject}}")
     def patch_import(subject: str, body: ImportDecision) -> imports_svc.ImportReview:  # pyright: ignore[reportUnusedFunction]

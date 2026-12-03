@@ -2,9 +2,10 @@
 // The worlds on this machine beside the current one: switch the portal to another, or
 // define a new one. Every world shares the one engine; only one world's sandbox runs.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { PortalError, send, useApi } from "../api";
+import { useProgress } from "../progress";
 import type { WorldEntry } from "../types";
 import { ErrorBox, Loading, PageHead, capitalize } from "../ui";
 
@@ -26,6 +27,12 @@ export function Worlds() {
   const worlds = useApi<WorldEntry[]>("/worlds");
   const navigate = useNavigate();
   const [error, setError] = useState<PortalError>();
+  const { progress } = useProgress(2000);
+  const building = progress?.running ? progress.folder : "";
+  const reload = worlds.reload;
+  useEffect(() => {
+    if (progress && !progress.running) reload(); // a world's state changes when its build ends
+  }, [progress?.running, reload]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <PageHead
@@ -76,11 +83,20 @@ export function Worlds() {
                   <th scope="row">{w.name}</th>
                   <td>{w.company}</td>
                   <td>
-                    <span className={`tag ${w.state === "ready" ? "good" : w.state === "failed" ? "bad" : ""}`}>{capitalize(w.state)}</span>
+                    {w.folder === building ? (
+                      <span className="tag">{progress?.what === "Applying the changes" ? "Rebuilding" : "Creating"}</span>
+                    ) : (
+                      <span className={`tag ${w.state === "ready" ? "good" : w.state === "failed" ? "bad" : ""}`}>{capitalize(w.state)}</span>
+                    )}
                   </td>
                   <td className="mono note">{w.folder}</td>
                   <td>
-                    {w.current ? (
+                    {w.folder === building || (w.current && (w.state === "creating" || w.state === "failed")) ? (
+                      <span className="row-actions">
+                        {w.current && <span className="tag good">Served now</span>}
+                        <Link to="/worlds/progress">{w.folder === building ? "See progress" : "See where it stopped"}</Link>
+                      </span>
+                    ) : w.current ? (
                       <span className="tag good">Served now</span>
                     ) : w.state === "draft" ? (
                       <Link to={`/worlds/new?folder=${encodeURIComponent(w.folder)}`}>Continue defining {w.name}</Link>

@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { API, PortalError, get, send } from "../api";
+import { useProgress } from "../progress";
 import type { BuildJob, WorldDraftView } from "../types";
 import { ErrorBox, PageHead, Steps } from "../ui";
 import { WorldTabs } from "./Worlds";
@@ -75,6 +76,7 @@ export function WorldWizard() {
   const [stages, setStages] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<BuildJob>();
+  const { progress } = useProgress(3000);
 
   const fail = (err: unknown) => err instanceof PortalError && setError(err);
   const open = (name: string) => {
@@ -158,6 +160,12 @@ export function WorldWizard() {
         sub="A world is a company and the systems attached to it. Define it first; nothing is built until the last step."
       />
       <WorldTabs />
+      {!creating && progress?.running && (
+        <p role="status" className="card">
+          {progress.name} is being {progress.what === "Applying the changes" ? "rebuilt" : "created"} now.{" "}
+          <Link to="/worlds/progress">See progress</Link>. Another world can be defined meanwhile, and created once that has finished.
+        </p>
+      )}
       {!view ? (
         <section className="card wizard" aria-labelledby="where-title">
           <h2 id="where-title">Where should it live?</h2>

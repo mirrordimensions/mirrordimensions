@@ -81,6 +81,7 @@ p { margin: 0; }
 }
 @media (max-width: 800px) { .sidebar { position: static; height: auto; flex: 1 1 100%; } }
 .sidebar .brand { font: 300 26px/0.95 var(--display); letter-spacing: -0.01em; padding: 0 12px 22px; color: var(--bar-text); text-decoration: none; min-height: 0; }
+.sidebar > * { flex-shrink: 0; } /* a short window scrolls the bar; nothing in it is squeezed */
 .sidebar a.brand { display: block; text-transform: none; letter-spacing: -0.01em; font: 300 26px/0.95 var(--display); color: var(--bar-text); }
 .sidebar .brand span { display: block; }
 .sidebar a {
@@ -245,6 +246,11 @@ ol.stages li { display: flex; gap: 10px; align-items: baseline; }
 .sidebar .world { margin: 0 12px 14px; padding: 12px 0; border-top: 1px solid var(--term-rule); border-bottom: 1px solid var(--term-rule); display: flex; flex-direction: column; gap: 4px; }
 .sidebar .world .label { font: 500 11px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--bar-dim); }
 .sidebar .world b { font: 600 14px/20px var(--sans); overflow-wrap: anywhere; }
+.sidebar a.building { flex: none; margin: -4px 12px 14px; padding: 10px 12px; border: 1px solid var(--bar-dim); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-height: 0; color: var(--bar-text); font: 400 13px/18px var(--sans); letter-spacing: 0; text-transform: none; }
+.sidebar a.building .label { font: 500 11px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--bar-dim); }
+.sidebar a.building b { font: 600 14px/20px var(--sans); overflow-wrap: anywhere; }
+.sidebar a.building span:last-child { text-decoration: underline; text-underline-offset: 3px; }
+.row-actions { display: inline-flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 
 /* The live view */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
