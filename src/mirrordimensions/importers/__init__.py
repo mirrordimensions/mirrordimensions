@@ -57,9 +57,21 @@ class Importer(Protocol):
 
 
 def builtin() -> list[Importer]:
-    from mirrordimensions.importers import mcp_config, mcp_tools, openapi, terraform
+    from mirrordimensions.importers import (
+        cloudformation,
+        mcp_config,
+        mcp_tools,
+        openapi,
+        terraform,
+    )
 
-    return [mcp_config.McpConfig(), mcp_tools.McpTools(), openapi.OpenApi(), terraform.Terraform()]
+    return [
+        mcp_config.McpConfig(),
+        mcp_tools.McpTools(),
+        openapi.OpenApi(),
+        terraform.Terraform(),
+        cloudformation.CloudFormation(),
+    ]
 
 
 def available() -> list[Importer]:

@@ -152,7 +152,8 @@ JOBS: list[Job] = [
             ),
             (
                 "mirror world import <file>",
-                "Read systems from an MCP configuration, a tool list, OpenAPI or Terraform state.",
+                "Read systems from an MCP configuration, a tool list, OpenAPI, Terraform state "
+                "or a CloudFormation template.",
             ),
             ("mirror world add <system>", "Add a system by name, keeping the rest of the file."),
             (

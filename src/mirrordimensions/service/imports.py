@@ -42,7 +42,15 @@ DECISION_TEXT: dict[str, str] = {
     "keep": "Keep the world's company",
 }
 # Precedence for what the agent can call, when a first proposal needs a default.
-PRECEDENCE = ("mcp-config", "mcp-tools", "openapi", "identity", "catalog", "terraform")
+PRECEDENCE = (
+    "mcp-config",
+    "mcp-tools",
+    "openapi",
+    "identity",
+    "catalog",
+    "terraform",
+    "cloudformation",
+)
 KIND_IDS = {"code-hosting": "code", "team-chat": "chat"}  # the ids the templates use
 GAPS = (
     ("Business rules", "Approval chains and validation are in no file. Product defaults are used."),
@@ -223,7 +231,8 @@ def detect_source(path: Path, as_: str | None = None) -> Importer:
     raise MirrorError(
         f"{path.name} is not a kind of file import reads.",
         "Import reads MCP client configuration and exported tool lists, OpenAPI 3 "
-        "specifications, and Terraform state from `terraform show -json`.",
+        "specifications, Terraform state from `terraform show -json`, and CloudFormation "
+        "templates (for an AWS CDK app, the templates `cdk synth` writes to cdk.out).",
         "Pass the kind with --as if it was not recognized: " + ", ".join(i.name for i in importers),
     )
 
