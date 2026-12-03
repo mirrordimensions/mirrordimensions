@@ -355,7 +355,7 @@ class Fault(BaseModel):
 
 
 class RequestAnswer(BaseModel):
-    folder: str = Field(description="The world the request is about")
+    world: str = Field(max_length=200, description="The name of the world the request is about")
     allow: bool
 
 
@@ -825,7 +825,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     def post_assistant_answer(  # pyright: ignore[reportUnusedFunction]
         request_id: str, body: RequestAnswer
     ) -> assistant_svc.approvals.Request:
-        return assistant_svc.answer(holder.project, body.folder, request_id, body.allow)
+        return assistant_svc.answer(holder.project, body.world, request_id, body.allow)
 
     @app.get(f"{api}/worlds/industries")
     def get_industries() -> list[IndustryChoice]:  # pyright: ignore[reportUnusedFunction]

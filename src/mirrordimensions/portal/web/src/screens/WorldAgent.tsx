@@ -96,7 +96,7 @@ export function WorldAgent() {
   const answer = (w: Waiting, allow: boolean) => {
     setBusy(w.folder + w.id);
     setError(undefined);
-    send<unknown>("POST", `/assistant/requests/${encodeURIComponent(w.id)}`, { folder: w.folder, allow })
+    send<unknown>("POST", `/assistant/requests/${encodeURIComponent(w.id)}`, { world: w.world, allow })
       .then(reload)
       .catch((err: unknown) => err instanceof PortalError && setError(err))
       .finally(() => setBusy(""));

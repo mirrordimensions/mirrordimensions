@@ -510,10 +510,12 @@ def test_what_costs_time_or_money_waits_for_the_person(
     ]
     assert "Wants to: Build the world northfield-ops" in [a.what for a in shown.acts]
     assert not any(a.state == "waiting" for a in shown.acts)  # each of those was answered
-    assert assistant.answer(project, str(root), waiting.id, allow=False).state == "refused"
+    assert assistant.answer(project, root.name, waiting.id, allow=False).state == "refused"
     assert assistant.overview(project).waiting == []
-    with pytest.raises(Exception, match="no world"):
-        assistant.answer(project, str(root.parent.parent), waiting.id, allow=True)
+    # A world is named, and found among those here: a folder's path names none.
+    for not_a_world in (str(root), str(root.parent.parent), "../northfield-ops", "nowhere"):
+        with pytest.raises(Exception, match="no world"):
+            assistant.answer(project, not_a_world, waiting.id, allow=True)
     assert built == ["northfield-ops"]
 
     # For one world, as before, confirm=true is the asking.

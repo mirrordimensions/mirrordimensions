@@ -255,9 +255,14 @@ def overview(current: Project) -> Assistant:
     )
 
 
-def answer(current: Project, folder: str, request: str, allow: bool) -> approvals.Request:
-    """A person's answer to a request, for a world beside the one the portal serves."""
-    root = Path(folder).resolve()
-    if root.parent != current.root.resolve().parent or not (root / "mirror.yaml").is_file():
-        raise MirrorError(f"There is no world at {folder}.", "", "Reload the page.")
+def answer(current: Project, world: str, request: str, allow: bool) -> approvals.Request:
+    """A person's answer to a request, for a world beside the one the portal serves. The
+    world is named, and found among the worlds on this computer: no folder is taken from
+    what a page sends."""
+    folders = {
+        Path(entry.folder).name: Path(entry.folder) for entry in worlds_svc.list_worlds(current)
+    }
+    root = folders.get(world)
+    if root is None:
+        raise MirrorError(f"There is no world called {world!r} here.", "", "Reload the page.")
     return approvals.answer(Project(root=root), request, "approved" if allow else "refused")
