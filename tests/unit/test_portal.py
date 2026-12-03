@@ -593,3 +593,43 @@ def test_an_unfinished_world_can_be_resumed_from_the_portal(
     assert asked == [True, False]
     done = client.get("/api/v1/worlds/progress", headers=AUTH).json()
     assert done["what"] == "Building the world" and done["finished"] is True
+
+
+def test_a_described_system_is_served_from_the_inside(client: TestClient, root: Path) -> None:
+    seen = client.get("/api/v1/systems/support/inside", headers=AUTH).json()
+    assert seen["counts"]["groups"] == 3 and seen["counts"]["behaviours"] == 0
+    assert {g["name"]: g["parent"] for g in seen["groups"]}["comments"] == "tickets"
+    one = client.get("/api/v1/systems/support/operations/createTicket", headers=AUTH).json()
+    assert one["answer"] == "record" and any(f["required"] for f in one["fields"])
+    assert client.get("/api/v1/systems/support/operations/nope", headers=AUTH).status_code == 404
+    assert client.get("/api/v1/systems/code/inside", headers=AUTH).status_code == 400
+
+    before = (root / "mirror.yaml").read_text("utf-8")
+    url = "/api/v1/systems/support/operations/serviceStatus/behaviour"
+    try:
+        saved = client.put(url, json={"answer": {"open": False}, "status": 503}, headers=WRITE)
+        assert saved.status_code == 200 and saved.json()["applies"] == "rebuild"
+        now = client.get("/api/v1/systems/support/operations/serviceStatus", headers=AUTH).json()
+        assert now["answer"] == "fixed" and now["status"] == 503
+        # An answer for an operation on a record is refused, with the reason.
+        refused = client.put(
+            "/api/v1/systems/support/operations/closeTicket/behaviour",
+            json={"answer": {}},
+            headers=WRITE,
+        )
+        assert refused.status_code == 400 and "acts on a record" in refused.text
+        assert client.delete(url, headers=WRITE).status_code == 200
+    finally:
+        (root / "mirror.yaml").write_text(before, encoding="utf-8")
+
+    # Its examples are listed for review from the file named, and nothing is changed.
+    given = Path(__file__).resolve().parent.parent / "fixtures" / "described" / "helpdesk.yaml"
+    review = client.post(
+        "/api/v1/systems/support/examples", json={"source": str(given)}, headers=WRITE
+    ).json()
+    assert review["kept"] > 0 and review["spec"] == ""
+    assert (root / "mirror.yaml").read_text("utf-8") == before
+    used = client.get(
+        f"/api/v1/systems/support/used/{portal_fixture.FINISHED}", headers=AUTH
+    ).json()
+    assert used == {"run_id": portal_fixture.FINISHED, "requests": 0, "operations": {}}

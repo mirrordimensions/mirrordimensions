@@ -66,6 +66,13 @@ class Behavior(StrictModel):
         default_factory=dict[str, dict[str, list[str]]],
         description="For a field, the values each value may change to; any other change is refused",
     )
+    answer: Any = Field(
+        default=None,
+        description="For an operation that keeps nothing: the body it answers with",
+    )
+    status: int | None = Field(
+        default=None, description="With answer: the status it answers with (the declared one)"
+    )
 
 
 class Described(StrictModel):

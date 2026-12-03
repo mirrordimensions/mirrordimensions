@@ -624,6 +624,12 @@ function Detail({
           </button>
         </div>
       )}
+      {node.kind === "system" && node.group === "described" && (
+        <p style={{ marginTop: 12 }}>
+          <Link to={`/environment/systems/${node.id.slice("system:".length)}`}>See inside {node.label}</Link>
+          <span className="note"> Its groups of records, every operation, and what each takes and gives back.</span>
+        </p>
+      )}
       {node.kind === "system" && node.built_as === "real software" && node.product && (
         <p style={{ marginTop: 12 }}>
           <Link to={`/environment/systems/${node.id.slice("system:".length)}`}>Inputs and outputs of {node.label}</Link>

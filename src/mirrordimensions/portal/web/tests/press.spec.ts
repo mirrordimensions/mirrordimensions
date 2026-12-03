@@ -14,6 +14,7 @@ const FINISHED = "r_fixture0001";
 const SCREENS = [
   "/environment",
   "/environment/systems/code",
+  "/environment/systems/support",
   "/agents",
   "/agents/new",
   "/permissions",

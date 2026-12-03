@@ -451,6 +451,9 @@ def answer(
                     op["invalid"], "invalid_request", wrong[0][:1].upper() + wrong[0][1:] + "."
                 )
     role = op["role"]
+    fixed = op.get("answer")
+    if fixed is not None:  # what the admin said this operation answers
+        return int(fixed["status"]), fixed.get("body"), {}
     with service.lock:
         if name and not service.parent_exists(name, params):
             raise Refused(404, "not_found", "No such resource.")

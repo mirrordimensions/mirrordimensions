@@ -50,6 +50,7 @@ from mirrordimensions.service import assistant as assistant_svc
 from mirrordimensions.service import authoring as authoring_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import company as company_svc
+from mirrordimensions.service import described as described_svc
 from mirrordimensions.service import environment as env_svc
 from mirrordimensions.service import health as health_svc
 from mirrordimensions.service import imports as imports_svc
@@ -379,6 +380,21 @@ class ImportTarget(BaseModel):
 class SystemDescription(BaseModel):
     source: str = Field(default="", description="A file on this computer, or an https address")
     text: str = Field(default="", description="The description itself, pasted")
+
+
+class BehaviourBody(BaseModel):
+    """What an operation of a described system does beyond its shape."""
+
+    set: dict[str, Any] = Field(default_factory=dict[str, Any])
+    transitions: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict[str, dict[str, list[str]]]
+    )
+    answer: Any = Field(default=None, description="The body it answers with")
+    status: int | None = None
+
+
+class KeepExamples(SystemDescription):
+    write: bool = Field(default=False, description="False to review, true to keep them")
 
 
 FAULTS_FILE = "portal-faults.log"  # what the portal's own pages failed at, for the owner
@@ -1195,6 +1211,44 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
                 "No description was given.", "", "Give a file, an https address, or paste it."
             )
         return systems_svc.describe(project, system_id, spec)
+
+    def _description_given(system_id: str, body: SystemDescription) -> Path | None:
+        if body.text.strip():
+            return imports_svc.keep_pasted(holder.project, system_id, body.text)[0]
+        if imports_svc.is_address(body.source):
+            return imports_svc.fetch_description(holder.project, body.source)[0]
+        return named_path(body.source) if body.source.strip() else None
+
+    @app.get(f"{api}/systems/{{system_id}}/inside")
+    def get_system_inside(system_id: str) -> described_svc.Inside:  # pyright: ignore[reportUnusedFunction]
+        """A described system's groups of records and every operation."""
+        return described_svc.inside(holder.project, system_id)
+
+    @app.get(f"{api}/systems/{{system_id}}/operations/{{op_id}}")
+    def get_system_operation(system_id: str, op_id: str) -> described_svc.Operation:  # pyright: ignore[reportUnusedFunction]
+        return described_svc.operation(holder.project, system_id, op_id)
+
+    @app.put(f"{api}/systems/{{system_id}}/operations/{{op_id}}/behaviour")
+    def put_behaviour(system_id: str, op_id: str, body: BehaviourBody) -> Change:  # pyright: ignore[reportUnusedFunction]
+        return described_svc.set_behaviour(
+            holder.project, system_id, op_id, body.model_dump(exclude_defaults=True)
+        )
+
+    @app.delete(f"{api}/systems/{{system_id}}/operations/{{op_id}}/behaviour")
+    def delete_behaviour(system_id: str, op_id: str) -> Change:  # pyright: ignore[reportUnusedFunction]
+        return described_svc.remove_behaviour(holder.project, system_id, op_id)
+
+    @app.post(f"{api}/systems/{{system_id}}/examples")
+    def post_examples(system_id: str, body: KeepExamples) -> described_svc.ExamplesReview:  # pyright: ignore[reportUnusedFunction]
+        """The examples a description gives, for review, or kept with `write`. With no
+        file, address or text given, the file the system was imported from is read again."""
+        return described_svc.keep_examples(
+            holder.project, system_id, _description_given(system_id, body), write=body.write
+        )
+
+    @app.get(f"{api}/systems/{{system_id}}/used/{{run_id}}")
+    def get_system_used(system_id: str, run_id: str) -> described_svc.Used:  # pyright: ignore[reportUnusedFunction]
+        return described_svc.used_in_run(holder.project, system_id, run_id)
 
     @app.post(f"{api}/world/import/move")
     def post_import_move(body: ImportMove) -> ImportMoved:  # pyright: ignore[reportUnusedFunction]

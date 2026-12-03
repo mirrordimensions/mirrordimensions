@@ -11,6 +11,7 @@ import { PendingChanges } from "../pending";
 import { type RuleForm, formFromRule, ruleFromForm, ruleWords } from "../rules";
 import type { AgentSummary, Change, Rule, Surface, SystemDetail, TryResult } from "../types";
 import { ErrorBox, Loading, PageHead, capitalize } from "../ui";
+import { SystemInside } from "./SystemInside";
 
 type Show = "all" | "customized";
 
@@ -44,6 +45,10 @@ export function SystemScreen() {
   const surface = d?.surfaces.find((s) => s.id === chosen);
   const label = d ? capitalize(d.summary.kind?.replace(/-/g, " ") ?? d.summary.product ?? d.summary.id) : appId;
 
+  // A system simulated from a description is shown from the inside: its groups and operations.
+  if (d?.summary.kind === "described-service") {
+    return <SystemInside appId={appId} system={d} agents={(agents.data ?? []).map((a) => a.name)} tick={tick} onEdited={edited} />;
+  }
   return (
     <>
       <PageHead
@@ -144,7 +149,7 @@ export function SystemScreen() {
   );
 }
 
-function RuleEditor(props: {
+export function RuleEditor(props: {
   appId: string;
   surface: Surface;
   existing: Rule | undefined;
@@ -288,7 +293,7 @@ export function examplePath(path: string): string {
   return path.replace(/\{(\w+)\+?\}/g, (_m, name: string) => name);
 }
 
-function TryPanel({ appId, surface }: { appId: string; surface: Surface }) {
+export function TryPanel({ appId, surface }: { appId: string; surface: Surface }) {
   const [path, setPath] = useState(examplePath(surface.path));
   const [body, setBody] = useState("");
   const [result, setResult] = useState<TryResult>();

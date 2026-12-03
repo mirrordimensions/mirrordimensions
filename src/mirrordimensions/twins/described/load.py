@@ -81,6 +81,11 @@ def _description(path: Path) -> Any:
         return _parsed(str(path), at.st_mtime_ns, at.st_size)
 
 
+def document(root: Path, app_id: str, described: dict[str, Any]) -> Any:
+    """A described system's description as data. Shared: read it, never change it."""
+    return _description(_inside(root, str(described["spec"]), app_id))
+
+
 def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
     """A described system as compiled, with what its records are to be made from."""
     name = str(described["spec"])

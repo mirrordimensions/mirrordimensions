@@ -193,6 +193,14 @@ def _load(project: Project) -> ImportDraft | None:
     return ImportDraft.model_validate_json(path.read_text(encoding="utf-8"))
 
 
+def read_sources(project: Project, importer: str = "") -> list[SourceRead]:
+    """What this world's imports read, oldest first: every file, or one importer's."""
+    draft = _load(project)
+    if draft is None:
+        return []
+    return [s for s in draft.sources if not importer or s.importer == importer]
+
+
 def _save(project: Project, draft: ImportDraft) -> None:
     make_dir(_dir(project), owner_only=True)
     write_text(_path(project), draft.model_dump_json(indent=2) + "\n", owner_only=True)
