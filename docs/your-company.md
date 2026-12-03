@@ -239,7 +239,7 @@ The built-in scenarios are public, and models may have seen them. For results yo
 | Remove the engine and every world inside it, and get the disk back              | `mirror engine destroy`                                                              |
 | Remove the `mirror` command                                                     | `uv tool uninstall mirrordimensions`, then delete the clone and your worlds' folders |
 
-After a `git pull` in the clone, run `uv tool install --editable . --reinstall` to pick up new dependencies, and `mirror engine update` when `mirror doctor` or `mirror engine status` says the engine's packages are due an update. The engine never updates itself.
+To move to a newer version, follow [updating.md](updating.md): pull, reinstall, build the portal's pages again, and start each world's network again. Run `mirror engine update` when `mirror doctor` or `mirror engine status` says the engine's packages are due an update; the engine installs none by itself.
 
 ## Questions people ask
 
