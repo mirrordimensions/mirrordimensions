@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from mirrordimensions.config.openapi import as_openapi3
 from mirrordimensions.config.plain import as_json
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.twins.described import records
@@ -52,12 +53,13 @@ def _inside(root: Path, name: str, app_id: str) -> Path:
 
 
 def read_document(path: Path) -> Any:
-    """A YAML or JSON file as data. Nothing in it is run."""
+    """A YAML or JSON file as data. Nothing in it is run. A Swagger 2.0 description is
+    given as the OpenAPI 3 one it corresponds to, so every reader sees one form."""
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
         if path.suffix.lower() == ".json":
-            return json.loads(text)
-        return as_json(YAML(typ="safe").load(text))
+            return as_openapi3(json.loads(text))
+        return as_openapi3(as_json(YAML(typ="safe").load(text)))
     except (ValueError, YAMLError) as exc:
         raise MirrorError(
             f"{path.name} could not be read.",

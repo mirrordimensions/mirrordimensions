@@ -399,7 +399,8 @@ def catalog_list(
         return
     for e in entries:
         if published and e.published is not None:
-            st.out.line(f"  {e.slug:<28}{e.name:<32}{e.published.licence:<16}{e.published.source}")
+            # A licence can be a sentence, so it goes last, where it cannot run into a column.
+            st.out.line(f"  {e.slug:<28}{e.name:<32}{e.published.licence}")
         else:
             st.out.line(f"  {e.slug:<28}{e.name:<32}{e.category:<40}{e.twin_status}")
     if published:
@@ -799,6 +800,17 @@ def world_industries(ctx: typer.Context) -> None:
     st.out.next_step("Use one: mirror world new <folder> --industry <slug>")
 
 
+def _unresolved(st: Any, made: dict[str, Any]) -> None:
+    """Say when a description refers to shapes it does not hold."""
+    missing = list(made.get("unresolved") or [])
+    if missing:
+        st.out.note(
+            f"The description refers to {len(missing)} shape(s) it does not hold, such as "
+            f"{missing[0]}. Each is read as a shape that says nothing, so a field of that "
+            "shape is not checked or filled."
+        )
+
+
 @world_app.command("add")
 def world_add(
     ctx: typer.Context,
@@ -864,6 +876,7 @@ def world_add(
         st.out.line(f"  Description kept as {made['spec']}: {made['operations']} operation(s)")
         if made["left_out"]:
             st.out.line(f"  {made['left_out']} value(s) that look like credentials were left out")
+        _unresolved(st, made)
         for caution in made["cautions"]:
             st.out.note(caution)
         st.out.note(
@@ -888,6 +901,7 @@ def world_add(
                 + ", ".join(made["answered_by_shape"][:6])
                 + (" and more" if len(made["answered_by_shape"]) > 6 else "")
             )
+        _unresolved(st, made)
         st.out.note(
             "This system is simulated from your description, not real software: results say "
             "so. See docs/described-systems.md for what it does and does not do."

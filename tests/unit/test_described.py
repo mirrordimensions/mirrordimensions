@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from mirrordimensions.cli.app import app
 from mirrordimensions.config.manifest import Manifest
+from mirrordimensions.config.openapi import as_openapi3
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.network import sandbox
 from mirrordimensions.runner import coverage, evaluate
@@ -109,8 +110,168 @@ def test_a_description_is_read_into_collections_operations_and_surfaces() -> Non
     assert spec.compile_spec(_doc(), "helpdesk.yaml") == made
 
 
+def _swagger2() -> dict[str, Any]:
+    """A small helpdesk described the older way, with each thing 2.0 says differently."""
+    ticket = {
+        "type": "object",
+        "required": ["subject"],
+        "properties": {
+            "id": {"type": "integer"},
+            "subject": {"type": "string"},
+            "status": {"type": "string", "enum": ["open", "closed"]},
+        },
+    }
+    return {
+        "swagger": "2.0",
+        "info": {"title": "Helpdesk", "version": "1"},
+        "host": "desk.northfield-logistics.com",
+        "basePath": "/api/v1",
+        "schemes": ["https"],
+        "securityDefinitions": {"key": {"type": "apiKey", "in": "header", "name": "X-Desk-Key"}},
+        "security": [{"key": []}],
+        "parameters": {
+            "ticketId": {"name": "ticketId", "in": "path", "required": True, "type": "integer"}
+        },
+        "responses": {
+            "Missing": {
+                "description": "No such ticket",
+                "schema": {"$ref": "#/definitions/Problem"},
+            }
+        },
+        "definitions": {
+            "Ticket": ticket,
+            "Problem": {"type": "object", "properties": {"message": {"type": "string"}}},
+        },
+        "paths": {
+            "/tickets": {
+                "get": {
+                    "operationId": "listTickets",
+                    "parameters": [{"name": "limit", "in": "query", "type": "integer"}],
+                    "responses": {
+                        "200": {
+                            "description": "",
+                            "schema": {"type": "array", "items": {"$ref": "#/definitions/Ticket"}},
+                        }
+                    },
+                },
+                "post": {
+                    "operationId": "createTicket",
+                    "parameters": [
+                        {"name": "body", "in": "body", "schema": {"$ref": "#/definitions/Ticket"}}
+                    ],
+                    "responses": {
+                        "201": {"description": "", "schema": {"$ref": "#/definitions/Ticket"}}
+                    },
+                },
+            },
+            "/tickets/{ticketId}": {
+                "parameters": [{"$ref": "#/parameters/ticketId"}],
+                "get": {
+                    "operationId": "getTicket",
+                    "responses": {
+                        "200": {"description": "", "schema": {"$ref": "#/definitions/Ticket"}},
+                        "404": {"$ref": "#/responses/Missing"},
+                    },
+                },
+            },
+            "/attachments": {
+                "post": {
+                    "operationId": "addAttachment",
+                    "consumes": ["multipart/form-data"],
+                    "parameters": [
+                        {"name": "file", "in": "formData", "type": "file", "required": True},
+                        {"name": "note", "in": "formData", "type": "string"},
+                    ],
+                    "responses": {"204": {"description": ""}},
+                }
+            },
+        },
+    }
+
+
+def test_a_swagger_2_description_is_read_as_the_openapi_3_one_it_is() -> None:
+    doc = as_openapi3(_swagger2())
+    assert doc["openapi"].startswith("3.")
+    assert doc["servers"] == [{"url": "https://desk.northfield-logistics.com/api/v1"}]
+    assert "Ticket" in doc["components"]["schemas"]
+    created = doc["paths"]["/tickets"]["post"]
+    assert created["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/Ticket"
+    }
+    assert "parameters" not in created  # its body is no longer a parameter
+    upload = doc["paths"]["/attachments"]["post"]["requestBody"]["content"]
+    assert upload["multipart/form-data"]["schema"]["properties"]["file"]["format"] == "binary"
+    assert upload["multipart/form-data"]["schema"]["required"] == ["file"]
+    # A description already in the newer form is given back as it is.
+    assert as_openapi3(_doc()) == _doc()
+
+    made = spec.compile_spec(_swagger2(), "old.json")
+    assert made["base_path"] == "/api/v1"
+    assert made["auth"] == {"kind": "header", "header": "X-Desk-Key"}
+    assert made["error"]["message"] == "message"
+    assert made["unresolved"] == []
+    tickets = made["collections"]["tickets"]
+    assert (tickets["item"], tickets["param"], tickets["id_type"]) == (
+        "/tickets/{ticketId}",
+        "ticketId",
+        "integer",
+    )
+    ops = {op["id"]: op for op in made["operations"]}
+    assert (ops["createTicket"]["role"], ops["createTicket"]["status"]) == ("create", 201)
+    assert ops["createTicket"]["request"]["required"] == ["subject"]
+    assert (ops["listTickets"]["role"], ops["listTickets"]["limit"]) == ("list", "limit")
+    assert ops["getTicket"]["role"] == "read"
+
+    # And it answers: a ticket made is a ticket read back.
+    service = server.Service({**made, "records": {}, "seed": 3})
+    token = service.add_user({"username": "ops", "email": "", "grants": None})
+    headers = {"X-Desk-Key": token, "Content-Type": "application/json"}
+    body = json.dumps({"subject": "Scanner offline at dock 4"}).encode()
+    status, ticket, _ = server.answer(service, "POST", "/api/v1/tickets", headers, body)
+    assert status == 201 and ticket["subject"] == "Scanner offline at dock 4"
+    status, again, _ = server.answer(
+        service, "GET", f"/api/v1/tickets/{ticket['id']}", headers, b""
+    )
+    assert status == 200 and again == ticket
+
+
+def test_a_reference_to_a_missing_shape_is_read_as_unknown_and_reported() -> None:
+    doc = _doc()
+    first = next(iter(doc["paths"].values()))
+    op = next(v for k, v in first.items() if k in ("get", "post"))
+    code = next(iter(op["responses"]))
+    op["responses"][code] = {
+        "description": "",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Gone"}}},
+    }
+    made = spec.compile_spec(doc, "helpdesk.yaml")
+    assert made["unresolved"] == ["#/components/schemas/Gone"]
+    assert spec.compile_spec(_doc(), "helpdesk.yaml")["unresolved"] == []
+
+
+def test_a_description_split_across_files_is_refused_not_built_hollow() -> None:
+    # A path, or an operation, kept in another file: nothing is behind it here.
+    by_path = {"openapi": "3.0.3", "paths": {"/a": {"$ref": "paths/a.yaml"}}}
+    with pytest.raises(MirrorError, match="split across several"):
+        spec.compile_spec(by_path, "split.yaml")
+    by_operation = {"openapi": "3.0.3", "paths": {"/a": {"get": {"$ref": "ops/a.yaml"}}}}
+    with pytest.raises(MirrorError, match="outside the file"):
+        spec.compile_spec(by_operation, "split.yaml")
+    # A path kept elsewhere in the same file is followed.
+    local = {
+        "openapi": "3.0.3",
+        "paths": {"/a": {"$ref": "#/components/pathItems/a"}},
+        "components": {"pathItems": {"a": {"get": {"responses": {"204": {"description": ""}}}}}},
+    }
+    assert [op["path"] for op in spec.compile_spec(local, "local.yaml")["operations"]] == ["/a"]
+    with pytest.raises(MirrorError, match="no operations"):
+        spec.compile_spec({"openapi": "3.0.3", "paths": {"/a": {"summary": "x"}}}, "bare.yaml")
+
+
 def test_a_description_that_cannot_be_used_is_refused_with_the_reason() -> None:
-    with pytest.raises(MirrorError, match="not an OpenAPI 3"):
+    with pytest.raises(MirrorError, match="not an OpenAPI description"):
+        spec.compile_spec({"swaggerVersion": "1.2", "apis": []}, "older.json")
+    with pytest.raises(MirrorError, match="no paths"):
         spec.compile_spec({"swagger": "2.0", "paths": {}}, "old.json")
     with pytest.raises(MirrorError, match="no paths"):
         spec.compile_spec({"openapi": "3.0.3", "info": {"title": "x"}}, "empty.yaml")
@@ -540,7 +701,7 @@ def test_the_command_adds_a_system_from_its_description(tmp_path: Path) -> None:
     refused = run.invoke(
         app, ["--no-color", "--project", str(root), "world", "add", "--spec", str(bad)]
     )
-    assert refused.exit_code != 0 and "not an OpenAPI 3" in str(refused.exception)
+    assert refused.exit_code != 0 and "not an OpenAPI description" in str(refused.exception)
     assert (root / "mirror.yaml").read_text(encoding="utf-8").count("described-service") == 2
     # A description that stops being readable is a problem `mirror validate` names.
     (root / "specs" / "helpdesk.yaml").write_text("openapi: 3.0.3\n", encoding="utf-8")
