@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from mirrordimensions.portal import server
 from mirrordimensions.service import load_project
 from mirrordimensions.service import runs as runs_svc
+from mirrordimensions.world.names import suggest_company
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import portal_fixture
@@ -396,6 +397,22 @@ def test_the_portal_lists_the_commands_and_the_way_to_an_mcp_server(client: Test
     assert setup["notice"] and isinstance(setup["servers"], list)
     assert setup["steps"][0]["command"].startswith("mirror world import ")
     assert client.get("/api/v1/commands").status_code == 401
+
+
+def test_another_suggestion_is_a_different_company(client: TestClient) -> None:
+    api = "/api/v1/worlds/draft"
+    client.post(api, json={"folder": "kestrel-cable"}, headers=WRITE)
+
+    def change(**fields: Any) -> dict[str, Any]:
+        sent = client.patch(api, json={"folder": "kestrel-cable", "fields": fields}, headers=WRITE)
+        assert sent.status_code == 200, sent.text
+        return sent.json()
+
+    change(start_industry="telecommunications", step=2)
+    # With this seed the next attempt draws the same name as the first; it is passed over.
+    first = change(seed=331)["company"]["name"]
+    assert suggest_company(331, "telecommunications", attempt=1).name == first
+    assert change(another_company=True)["company"]["name"] != first
 
 
 def test_a_world_starts_from_an_industry_and_the_systems_it_runs(client: TestClient) -> None:
