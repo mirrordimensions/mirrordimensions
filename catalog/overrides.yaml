@@ -19,7 +19,23 @@ mattermost:
   interfaces: [web, rest, websocket, webhooks]
   twin_status: buildable
   twin: mattermost
-slack: {aliases: [slack enterprise grid], kind: team-chat, hostname_pattern: "{tenant}.slack.com"}
+slack:
+  aliases: [slack enterprise grid]
+  kind: team-chat
+  hostname_pattern: "{tenant}.slack.com"
+  published:
+    url: https://raw.githubusercontent.com/slackapi/slack-api-specs/master/web-api/slack_web_openapi_v2.json
+    source: https://github.com/slackapi/slack-api-specs
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    hostname: slack.com
+    cautions:
+      - "The vendor's repository is archived: the file describes the Web API as it was when the vendor stopped updating it."
+      - "The file is in the older Swagger 2.0 form, read as the OpenAPI 3 description it corresponds to."
+      - "Slack's own clients send form-encoded requests, which the stand-in refuses: it reads JSON only."
+      - "Sent sample requests offline on 2026-12-04, to each of its 174 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "91 of the operations tried take a body that is not JSON, such as a form: the stand-in refuses those."
 microsoft-teams: {aliases: [teams, ms teams], kind: team-chat}
 github:
   aliases: [github enterprise, github.com]
@@ -46,7 +62,8 @@ jira:
     checked: "2026-12-04"
     cautions:
       - "The file names a placeholder host, so the system is given the company's name in Jira's form, such as halden.atlassian.net, unless you pass --hostname."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to 500 of its 630 operations: 454 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 19 of 19 kinds of record tried."
 confluence: {aliases: [atlassian confluence], kind: wiki}
 servicenow: {aliases: [servicenow itsm], kind: ticketing}
 zendesk: {aliases: [zendesk support], kind: helpdesk}
@@ -171,7 +188,9 @@ microsoft-365:
       - "This is the whole of Microsoft Graph, about 45 MB and 18,000 operations: it takes about two minutes to read each time. It also serves Teams, SharePoint, OneDrive, Planner, Intune and Entra ID."
       - "Most of its operations declare no answer the stand-in can give, and answer with an empty body."
       - "The description declares no sign-in, so the stand-in asks for none."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to 500 of its 18239 operations: 260 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 40 of 40 kinds of record tried."
+      - "The description declares no sign-in, so the stand-in asks for none."
 cloudflare:
   published:
     url: https://raw.githubusercontent.com/cloudflare/api-schemas/main/openapi.json
@@ -180,7 +199,8 @@ cloudflare:
     checked: "2026-12-04"
     cautions:
       - "The file is about 30 MB and holds nearly 4,000 operations."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to 500 of its 3967 operations: 440 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 9 of 10 kinds of record tried."
 chatgpt-enterprise:
   published:
     url: https://raw.githubusercontent.com/openai/openai-openapi/main/openapi.json
@@ -190,7 +210,8 @@ chatgpt-enterprise:
     cautions:
       - "This is the OpenAI API. A request for a completion gets an answer of the declared shape, not a model's reply."
       - "Operations that take a file upload are not done: the stand-in reads JSON only."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 400 operations: 319 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 22 of 33 kinds of record tried."
 box:
   published:
     url: https://raw.githubusercontent.com/box/box-openapi/main/openapi.json
@@ -198,7 +219,8 @@ box:
     licence: "Apache-2.0"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 295 operations: 271 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 25 of 29 kinds of record tried."
 dropbox:
   published:
     url: https://raw.githubusercontent.com/dropbox/dropbox-api-spec/main/openapi/openapi.yaml
@@ -207,7 +229,8 @@ dropbox:
     checked: "2026-12-04"
     cautions:
       - "Every operation is an action and none keeps records, so nothing an agent creates is read back."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 267 operations: 206 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
 asana:
   published:
     url: https://raw.githubusercontent.com/Asana/openapi/master/defs/asana_oas.yaml
@@ -215,7 +238,8 @@ asana:
     licence: "Apache 2.0 (stated in the file)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 302 operations: 245 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 24 of 25 kinds of record tried."
 figma:
   published:
     url: https://raw.githubusercontent.com/figma/rest-api-spec/main/openapi/openapi.yaml
@@ -223,7 +247,8 @@ figma:
     licence: "MIT (the repository)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 59 operations: 57 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 2 kinds of record tried."
 datadog:
   published:
     url: https://raw.githubusercontent.com/DataDog/datadog-api-client-python/master/.generator/schemas/v2/openapi.yaml
@@ -233,7 +258,8 @@ datadog:
     hostname: api.datadoghq.com
     cautions:
       - "The file is the second version of Datadog's API only, about 11 MB of YAML: it takes about twenty seconds to read."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to 500 of its 1872 operations: 470 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 37 of 40 kinds of record tried."
 docker-hub:
   published:
     url: https://docs.docker.com/reference/api/hub/latest.yaml
@@ -241,7 +267,8 @@ docker-hub:
     licence: "Apache-2.0 (the documentation's repository); none stated in the file"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 51 operations: all answered."
+      - "A record made was read back the same in 2 of 2 kinds of record tried."
 twilio:
   published:
     url: https://raw.githubusercontent.com/twilio/twilio-oai/main/spec/json/twilio_api_v2010.json
@@ -251,7 +278,9 @@ twilio:
     cautions:
       - "The file covers Twilio's core 2010 API only. The vendor publishes its other APIs as separate files."
       - "Twilio's clients send form-encoded requests. The stand-in reads JSON only, so a request from Twilio's own library is refused."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 197 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "62 of the operations tried take a body that is not JSON, such as a form: the stand-in refuses those."
 cisco-webex:
   published:
     url: https://raw.githubusercontent.com/webex/webex-openapi-specs/main/public-spec/webex-messaging.json
@@ -261,7 +290,8 @@ cisco-webex:
     hostname: webexapis.com
     cautions:
       - "The file covers Webex messaging only. The vendor publishes its other APIs as separate files."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 63 operations: 62 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 9 of 10 kinds of record tried."
 palo-alto-networks-prisma:
   published:
     url: https://raw.githubusercontent.com/PaloAltoNetworks/pan.dev/master/openapi-specs/cwpp/31-00/openapi_31_00_129_pcee.json
@@ -271,7 +301,10 @@ palo-alto-networks-prisma:
     cautions:
       - "The file covers Prisma Cloud's workload protection API, at one release only. The vendor publishes its other APIs as separate files."
       - "The file names no host and declares no sign-in: the system is given a hostname under the company's domain, and asks for no sign-in."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 287 operations: 253 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 0 of 1 kinds of record tried."
+      - "The description declares no sign-in, so the stand-in asks for none."
+      - "91 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 sap-concur:
   published:
     url: https://raw.githubusercontent.com/SAP-docs/preview.developer.concur.com/main/src/api-explorer/v4-0/Reports.swagger.json
@@ -281,7 +314,9 @@ sap-concur:
     cautions:
       - "The file covers expense reports only. The vendor publishes its other APIs as separate files."
       - "No operation keeps records, so nothing an agent creates is read back."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 49 operations: 46 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "38 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 klaviyo:
   published:
     url: https://raw.githubusercontent.com/klaviyo/openapi/main/openapi/stable.json
@@ -289,7 +324,8 @@ klaviyo:
     licence: "MIT (the repository); the file points to the vendor's legal terms"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 436 operations: 432 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 38 of 40 kinds of record tried."
 launchdarkly:
   published:
     url: https://app.launchdarkly.com/api/v2/openapi.json
@@ -297,7 +333,8 @@ launchdarkly:
     licence: "Apache 2.0 (stated in the file)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 418 operations: 298 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 9 of 11 kinds of record tried."
 onshape:
   published:
     url: https://cad.onshape.com/api/openapi
@@ -305,7 +342,9 @@ onshape:
     licence: "Apache 2.0 (stated in the file)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 305 operations: 292 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 7 of 7 kinds of record tried."
+      - "69 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 basecamp:
   published:
     url: https://raw.githubusercontent.com/basecamp/basecamp-sdk/main/openapi.json
@@ -316,7 +355,10 @@ basecamp:
     cautions:
       - "No operation keeps records, so nothing an agent creates is read back."
       - "The description declares no sign-in, so the stand-in asks for none."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 303 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "The description declares no sign-in, so the stand-in asks for none."
+      - "134 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 sentry:
   published:
     url: https://raw.githubusercontent.com/getsentry/sentry-api-schema/main/openapi-derefed.json
@@ -326,7 +368,9 @@ sentry:
     hostname: sentry.io
     cautions:
       - "Almost no operation keeps records, so little an agent creates is read back."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 295 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "68 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 xero:
   published:
     url: https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/master/xero_accounting.yaml
@@ -335,7 +379,8 @@ xero:
     checked: "2026-12-04"
     cautions:
       - "The file covers the accounting API only. The vendor publishes its other APIs as separate files."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 235 operations: 181 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 11 of 13 kinds of record tried."
 pandadoc:
   published:
     url: https://developers.pandadoc.com/openapi/pandadoc-public-api.json
@@ -343,7 +388,8 @@ pandadoc:
     licence: "MIT (stated in the file)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 129 operations: 111 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 8 of 8 kinds of record tried."
 webflow:
   published:
     url: https://raw.githubusercontent.com/webflow/openapi-spec/main/openapi/v2.yml
@@ -351,7 +397,8 @@ webflow:
     licence: "MIT"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 126 operations: 92 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
 circleci:
   published:
     url: https://circleci.com/api/v2/openapi.json
@@ -359,7 +406,8 @@ circleci:
     licence: "MIT (stated in the file)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 112 operations: 108 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 3 of 3 kinds of record tried."
 honeycomb:
   published:
     url: https://docs.honeycomb.io/api/openapi-public.yaml
@@ -367,7 +415,9 @@ honeycomb:
     licence: "Apache 2.0 (stated in the file)"
     checked: "2026-12-04"
     cautions:
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 112 operations: 97 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 4 kinds of record tried."
+      - "23 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 onetrust:
   published:
     url: https://developer.onetrust.com/onetrust/openapi/platform-access-management.json
@@ -377,7 +427,8 @@ onetrust:
     cautions:
       - "The file covers access management only. The vendor publishes its other APIs as separate files."
       - "The file names a placeholder host, so the system is given a hostname under the company's domain unless you pass --hostname."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 38 operations: 28 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 2 kinds of record tried."
 adyen:
   published:
     url: https://raw.githubusercontent.com/Adyen/adyen-openapi/main/json/CheckoutService-v71.json
@@ -387,7 +438,8 @@ adyen:
     cautions:
       - "The file covers the checkout API, at one version only. The vendor publishes its other APIs as separate files."
       - "The host in the file is Adyen's test host."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 28 operations: 26 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 2 kinds of record tried."
 fiserv:
   published:
     url: https://docs.fiserv.dev/public/openapi/6582b0d2483992005c5c56f0
@@ -396,7 +448,8 @@ fiserv:
     checked: "2026-12-04"
     cautions:
       - "The file covers the payments gateway API only. The vendor publishes its other APIs as separate files."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 26 operations: 22 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 3 kinds of record tried."
 akamai:
   published:
     url: https://raw.githubusercontent.com/akamai/akamai-apis/main/apis/alerts/v2/openapi.json
@@ -406,7 +459,9 @@ akamai:
     cautions:
       - "The file covers the alerts API only. The vendor publishes its other APIs as separate files."
       - "The file names a placeholder host and declares no sign-in: the system is given a hostname under the company's domain, and asks for no sign-in."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 25 operations: 18 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 0 of 1 kinds of record tried."
+      - "The description declares no sign-in, so the stand-in asks for none."
 mixpanel:
   published:
     url: https://docs.mixpanel.com/openapi/ingestion.openapi.yaml
@@ -416,7 +471,8 @@ mixpanel:
     hostname: api.mixpanel.com
     cautions:
       - "The file covers the ingestion API only. The vendor publishes its other APIs as separate files."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 20 operations: 4 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
 autodesk-construction-cloud:
   published:
     url: https://raw.githubusercontent.com/Autodesk-Platform-Services/aps-sdk-openapi/main/forma/issues/Issues.yaml
@@ -426,7 +482,8 @@ autodesk-construction-cloud:
     cautions:
       - "The file covers the issues API only. The vendor publishes its other APIs as separate files."
       - "No operation keeps records, so nothing an agent creates is read back."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 14 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
 factset:
   published:
     url: https://raw.githubusercontent.com/factset/enterprise-sdk/main/specs/AnalyticsDatastore.v1.json
@@ -435,7 +492,9 @@ factset:
     checked: "2026-12-04"
     cautions:
       - "The file covers the analytics datastore API, one of about a hundred only. The vendor publishes its other APIs as separate files."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 10 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "5 of the operations tried answer with an empty body, where the description gives no shape to answer in."
 paypal:
   published:
     url: https://raw.githubusercontent.com/paypal/paypal-rest-api-specifications/main/openapi/checkout_orders_v2.json
@@ -444,7 +503,8 @@ paypal:
     checked: "2026-12-04"
     cautions:
       - "The file covers the orders API only. The vendor publishes its other APIs as separate files."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 9 operations: 6 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 0 of 1 kinds of record tried."
 veracode:
   published:
     url: https://api.swaggerhub.com/apis/Veracode/veracode-findings_api_specification/2.1
@@ -454,7 +514,9 @@ veracode:
     cautions:
       - "The file covers the findings API only. The vendor publishes its other APIs as separate files."
       - "The description declares no sign-in, so the stand-in asks for none."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 9 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "The description declares no sign-in, so the stand-in asks for none."
 adobe-experience-cloud:
   published:
     url: https://raw.githubusercontent.com/AdobeDocs/data-collection-apis/main/static/api-reference.yaml
@@ -464,4 +526,93 @@ adobe-experience-cloud:
     cautions:
       - "The file covers the data collection API, six operations only. The vendor publishes its other APIs as separate files."
       - "No operation keeps records, so nothing an agent creates is read back."
-      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+      - "Sent sample requests offline on 2026-12-04, to each of its 6 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+docusign:
+  published:
+    url: https://raw.githubusercontent.com/docusign/OpenAPI-Specifications/master/esignature.rest.swagger-v2.1.json
+    source: https://github.com/docusign/OpenAPI-Specifications
+    licence: "MIT (the repository); the file points to the vendor's terms"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the eSignature API only. The vendor publishes its other APIs as separate files."
+      - "The file is in the older Swagger 2.0 form, read as the OpenAPI 3 description it corresponds to."
+      - "Sent sample requests offline on 2026-12-04, to each of its 414 operations: 165 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 2 kinds of record tried."
+      - "The description declares no sign-in, so the stand-in asks for none."
+miro:
+  published:
+    url: https://raw.githubusercontent.com/miroapp/api-clients/main/packages/generator/spec.json
+    source: https://github.com/miroapp/api-clients
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "Sent sample requests offline on 2026-12-04, to each of its 197 operations: 135 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 2 of 2 kinds of record tried."
+      - "The file refers to 19 shape(s) it does not hold. Each is read as a shape that says nothing."
+intercom:
+  published:
+    url: https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/main/descriptions/2.11/api.intercom.io.yaml
+    source: https://github.com/intercom/Intercom-OpenAPI
+    licence: "MIT (the repository); MIT (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file is version 2.11 of the API. The vendor publishes each version as a file of its own."
+      - "Sent sample requests offline on 2026-12-04, to each of its 108 operations: 79 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 8 of 10 kinds of record tried."
+      - "The file refers to 1 shape(s) it does not hold. Each is read as a shape that says nothing."
+square:
+  published:
+    url: https://raw.githubusercontent.com/square/connect-api-specification/master/api.json
+    source: https://github.com/square/connect-api-specification
+    licence: "Apache-2.0 (the repository); the file also names the vendor's terms"
+    checked: "2026-12-04"
+    cautions:
+      - "Sent sample requests offline on 2026-12-04, to each of its 332 operations: 288 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 32 of 33 kinds of record tried."
+      - "The file refers to 2 shape(s) it does not hold. Each is read as a shape that says nothing."
+netlify:
+  published:
+    url: https://raw.githubusercontent.com/netlify/open-api/master/swagger.yml
+    source: https://github.com/netlify/open-api
+    licence: "MIT (the repository); the file points to the vendor's terms"
+    checked: "2026-12-04"
+    cautions:
+      - "The file is in the older Swagger 2.0 form, read as the OpenAPI 3 description it corresponds to."
+      - "Sent sample requests offline on 2026-12-04, to each of its 188 operations: 173 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 7 of 7 kinds of record tried."
+logicmonitor:
+  hostname_pattern: "{tenant}.logicmonitor.com"
+  published:
+    url: https://www.logicmonitor.com/swagger-ui-master/api-v3/dist/swagger.json
+    source: https://www.logicmonitor.com/support/rest-api-developers-guide/
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file is in the older Swagger 2.0 form, read as the OpenAPI 3 description it corresponds to."
+      - "Sent sample requests offline on 2026-12-04, to each of its 403 operations: 333 answered. The rest were refused, mostly for a record or a body the trial guessed wrong."
+      - "A record made was read back the same in 18 of 38 kinds of record tried."
+adobe-analytics:
+  published:
+    url: https://raw.githubusercontent.com/AdobeDocs/analytics-2.0-apis/main/static/swagger.json
+    source: https://github.com/AdobeDocs/analytics-2.0-apis
+    licence: "Apache-2.0 (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file is in the older Swagger 2.0 form, read as the OpenAPI 3 description it corresponds to."
+      - "Sent sample requests offline on 2026-12-04, to each of its 56 operations: all answered."
+      - "It keeps no records that could be made and read back: its operations answer by shape."
+      - "The description declares no sign-in, so the stand-in asks for none."
+      - "16 of the operations tried answer with an empty body, where the description gives no shape to answer in."
+salesforce-marketing-cloud:
+  published:
+    url: https://raw.githubusercontent.com/salesforce-marketingcloud/mcsdk-automation-framework-core/master/resources/sfmc-openapi-v2.json
+    source: https://github.com/salesforce-marketingcloud/mcsdk-automation-framework-core
+    licence: "BSD-3-Clause (the repository); BSD-3-Clause (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The vendor's repository is archived, and the file covers 29 operations of the product's REST API."
+      - "The file is in the older Swagger 2.0 form, read as the OpenAPI 3 description it corresponds to."
+      - "Sent sample requests offline on 2026-12-04, to each of its 29 operations: all answered."
+      - "A record made was read back the same in 6 of 6 kinds of record tried."
+      - "The description declares no sign-in, so the stand-in asks for none."

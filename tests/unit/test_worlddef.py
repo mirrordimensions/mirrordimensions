@@ -250,8 +250,8 @@ def test_a_product_is_added_from_its_vendors_published_description(
 
     monkeypatch.setattr(imports, "fetch_description", fetch)
     # A product the catalog lists nothing for is refused, and nothing is fetched.
-    with pytest.raises(MirrorError, match="lists no published description for Slack"):
-        add_published(project, "slack")
+    with pytest.raises(MirrorError, match="lists no published description for Salesforce"):
+        add_published(project, "salesforce")
     with pytest.raises(MirrorError, match="No catalog entry"):
         add_published(project, "no-such-product")
     assert asked == []

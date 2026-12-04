@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
+from mirrordimensions.config.openapi import as_openapi3, is_swagger2
 from mirrordimensions.importers import ImportResult
 from mirrordimensions.importers._common import fact, host_of, product, subject_for
 
@@ -44,12 +45,13 @@ class OpenApi:
     label = "API specification"
 
     def detect(self, path: Path, data: Any) -> bool:
-        return isinstance(data, dict) and str(
-            cast(dict[str, Any], data).get("openapi", "")
-        ).startswith("3.")
+        return is_swagger2(data) or (
+            isinstance(data, dict)
+            and str(cast(dict[str, Any], data).get("openapi", "")).startswith("3.")
+        )
 
     def read(self, path: Path, data: Any) -> ImportResult:
-        doc = cast(dict[str, Any], data)
+        doc = cast(dict[str, Any], as_openapi3(data))
         title = str(cast(dict[str, Any], doc.get("info") or {}).get("title") or path.stem)
         entry = product(title)
         subject = subject_for(entry, title)

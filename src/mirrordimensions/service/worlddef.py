@@ -944,6 +944,8 @@ def add_described(
         "answered_by_shape": sorted(
             f"{op['method']} {op['path']}" for op in compiled["operations"] if op["role"] == "other"
         ),
+        # References to shapes the file does not hold: each is read as an unknown shape.
+        "unresolved": list(compiled.get("unresolved") or []),
     }
 
 

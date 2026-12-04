@@ -87,6 +87,22 @@ def test_an_exported_tool_list_belongs_to_its_server() -> None:
     assert server["server_info"] == {"name": "eng-tools", "version": "2.3.1"}
 
 
+def test_a_swagger_2_description_is_imported_like_an_openapi_3_one() -> None:
+    old = {
+        "swagger": "2.0",
+        "info": {"title": "Dock Scheduling"},
+        "host": "docks.northfield-logistics.com",
+        "basePath": "/v2",
+        "paths": {"/slots": {"get": {"operationId": "listSlots", "responses": {"200": {}}}}},
+    }
+    reader = openapi.OpenApi()
+    assert reader.detect(Path("docks.json"), old)
+    result = reader.read(Path("docks.json"), old)
+    kinds = {f.kind: f.value for f in result.facts}
+    assert kinds["hostname"] == {"hostname": "docks.northfield-logistics.com", "base_path": "/v2"}
+    assert kinds["endpoint"] == {"method": "GET", "path": "/slots", "operation": "listSlots"}
+
+
 def test_an_openapi_description_gives_the_system_its_hostname_and_endpoints() -> None:
     result = _read(openapi.OpenApi(), "payments-api.yaml")
     system = next(f for f in result.facts if f.kind == "system")

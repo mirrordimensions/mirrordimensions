@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read an OpenAPI 3 description into what a described service needs (decision 0034):
+"""Read an OpenAPI 3 description, or a Swagger 2.0 one, into what a described service
+needs (decision 0034):
 its collections of records, each operation's part in them, and the surfaces the gateway
 knows it by.
 
@@ -7,7 +8,8 @@ A description gives shapes, not behaviour. What can be inferred from paths is: a
 lists or creates (`/tickets`) with a path for one of them beside it (`/tickets/{id}`) is a
 collection, and its operations create, read, change and delete records. Every other
 operation answers with a value of the shape its response declares. Nothing is fetched: a
-reference that leaves the file is refused.
+reference that leaves the file is refused. A reference to something the file does not hold
+is read as a shape that says nothing, and is reported.
 """
 
 # An OpenAPI document is untyped JSON.
@@ -18,6 +20,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from mirrordimensions.config.openapi import as_openapi3
 from mirrordimensions.errors import MirrorError
 
 METHODS = ("get", "post", "put", "patch", "delete")
@@ -52,15 +55,19 @@ class _Reader:
     def __init__(self, doc: dict[str, Any], name: str) -> None:
         self.doc = doc
         self.name = name
+        self.missing: set[str] = set()
 
     def deref(self, node: Any, seen: tuple[str, ...] = ()) -> Any:
         """A node with a local reference followed. One that leaves the file is refused."""
         while isinstance(node, dict) and "$ref" in node:
             ref = str(node["$ref"])
             if not ref.startswith("#/"):
-                raise _refuse(
+                raise MirrorError(
                     f"{self.name} refers to {ref}, outside the file.",
-                    "A description is read from one file; nothing else is opened or fetched.",
+                    "A description is read from one file; nothing else is opened or fetched. "
+                    "This one is split across several.",
+                    "Use a version of it bundled into one file, if its publisher offers one. "
+                    "See docs/described-systems.md.",
                 )
             if ref in seen:
                 return {}
@@ -70,7 +77,9 @@ class _Reader:
                 part = part.replace("~1", "/").replace("~0", "~")
                 target = target.get(part) if isinstance(target, dict) else None
             if target is None:
-                raise _refuse(f"{self.name} refers to {ref}, which it does not hold.", "")
+                # A slip in the file: what it names is read as a shape that says nothing.
+                self.missing.add(ref)
+                return {}
             node = target
         return node
 
@@ -291,21 +300,27 @@ def base_path(doc: dict[str, Any]) -> str:
 def compile_spec(doc: Any, name: str = "the description") -> dict[str, Any]:
     """A description as the service and the gateway use it. Deterministic: the same file
     gives the same result."""
+    doc = as_openapi3(doc)
     if not isinstance(doc, dict) or not str(doc.get("openapi", "")).startswith("3."):
         raise _refuse(
-            f"{name} is not an OpenAPI 3 description.",
-            "A described system is built from an OpenAPI 3.0 or 3.1 file (YAML or JSON).",
+            f"{name} is not an OpenAPI description.",
+            "A described system is built from an OpenAPI 3.0 or 3.1 file, or a Swagger 2.0 "
+            "one (YAML or JSON).",
         )
-    paths = {str(p): v for p, v in (doc.get("paths") or {}).items() if isinstance(v, dict)}
+    reader = _Reader(doc, name)
+    paths: dict[str, dict[str, Any]] = {}
+    for route, entry in (doc.get("paths") or {}).items():
+        entry = reader.deref(entry)  # a path may be kept elsewhere in the file
+        if isinstance(entry, dict):
+            paths[str(route)] = entry
     if not paths:
         raise _refuse(f"{name} describes no paths.", "There is nothing for a service to answer.")
-    reader = _Reader(doc, name)
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for path, item in sorted(paths.items()):
         shared = [reader.deref(p) for p in item.get("parameters") or []]
         for method in METHODS:
-            raw = item.get(method)
-            if not isinstance(raw, dict):
+            raw = reader.deref(item.get(method))
+            if not isinstance(raw, dict) or not raw:
                 continue
             status, response = _success(raw.get("responses") or {})
             params = [*shared, *(reader.deref(p) for p in raw.get("parameters") or [])]
@@ -327,6 +342,10 @@ def compile_spec(doc: Any, name: str = "the description") -> dict[str, Any]:
                 "open": raw.get("security") == [],
                 "declares": sorted(str(c) for c in (raw.get("responses") or {})),
             }
+    if not found:
+        raise _refuse(
+            f"{name} describes no operations.", "There is nothing for a service to answer."
+        )
     if len(found) > MAX_OPERATIONS:
         raise _refuse(
             f"{name} describes {len(found)} operations.",
@@ -522,6 +541,8 @@ def compile_spec(doc: Any, name: str = "the description") -> dict[str, Any]:
         "collections": collections,
         "operations": [operations[i] for i in order],
         "surfaces": [surfaces[i] for i in order],
+        # References to something the file does not hold: each was read as an unknown shape.
+        "unresolved": sorted(reader.missing),
     }
 
 
