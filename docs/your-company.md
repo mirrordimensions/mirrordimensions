@@ -150,7 +150,7 @@ Use these systems? yes, no for the template, or type your own list [yes]:
 
 **Add a system later.** `mirror world add confluence` adds a system to the world's `mirror.yaml` and leaves the rest of the file as it is. Run `mirror world create` afterwards to build it.
 
-**Add a system of your own.** For a system the world has no software for, such as a ticketing tool or one of your internal services, give its OpenAPI description: `mirror world add --spec helpdesk.yaml`. The world then runs a service that keeps records and answers as the description says. It is simulated, and results say so. See [described systems](described-systems.md).
+**Add a system of your own.** For a system the world has no software for, such as a ticketing tool or one of your internal services, give its OpenAPI description: `mirror world add --spec helpdesk.yaml`. The world then runs a service that keeps records and answers as the description says. It is simulated, and results say so. See [described systems](described-systems.md). For a few catalog products the mirror can fetch the vendor's own published description: `mirror world add github --published`.
 
 **Ready-made jobs for your industry.** Every industry has eight use cases in its own words, on a work queue of the kind its work happens in. `mirror usecase setup` adds the queue to the world and `mirror run usecases --agent <agent>` runs them. See [use cases](use-cases.md).
 

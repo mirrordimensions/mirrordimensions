@@ -227,3 +227,48 @@ def test_a_world_that_could_build_nothing_is_refused(tmp_path: Path) -> None:
     with pytest.raises(MirrorError, match="None of these systems can be built yet"):
         new_world(tmp_path / "w", systems=["Jira", "ServiceNow"], seed=7)
     assert not (tmp_path / "w" / "mirror.yaml").exists()
+
+
+def test_a_product_is_added_from_its_vendors_published_description(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from mirrordimensions.service import imports
+    from mirrordimensions.service.worlddef import add_published
+
+    root = new_world(tmp_path / "w", systems=["Gitea", "Mattermost"], seed=7)
+    project = Project(root=root)
+    asked: list[str] = []
+
+    def fetch(_: Project, url: str) -> tuple[Path, int]:
+        asked.append(url)
+        kept = root / "imports" / "fetched.yaml"
+        kept.parent.mkdir(exist_ok=True)
+        shutil.copyfile(Path(__file__).parent.parent / "fixtures/described/helpdesk.yaml", kept)
+        return kept, 2
+
+    monkeypatch.setattr(imports, "fetch_description", fetch)
+    # A product the catalog lists nothing for is refused, and nothing is fetched.
+    with pytest.raises(MirrorError, match="lists no published description for Slack"):
+        add_published(project, "slack")
+    with pytest.raises(MirrorError, match="No catalog entry"):
+        add_published(project, "no-such-product")
+    assert asked == []
+
+    made = add_published(project, "GitHub")
+    assert len(asked) == 1 and asked[0].startswith("https://raw.githubusercontent.com/github/")
+    assert (made["id"], made["product"], made["licence"]) == ("github", "GitHub", "MIT")
+    assert made["cautions"] and made["left_out"] == 2 and made["fetched_from"] == asked[0]
+    # The world keeps its own copy; the fetched one is not left behind.
+    assert (root / made["spec"]).is_file() and not (root / "imports" / "fetched.yaml").exists()
+    manifest, _ = load_model(root / "mirror.yaml", Manifest)
+    assert manifest is not None
+    app = next(a for a in manifest.apps if a.id == "github")
+    assert app.kind == "described-service" and app.described is not None
+    # A second time, the id is taken: said before anything is fetched.
+    with pytest.raises(MirrorError, match="already has a system called github"):
+        add_published(project, "github")
+    assert len(asked) == 1
+    again = add_published(project, "github", app_id="github-two", hostname="gh.halden.com")
+    assert again["hostname"] == "gh.halden.com" and len(asked) == 2

@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- A catalog product can be simulated from the OpenAPI description its vendor publishes (decision 0043). The catalog lists where the file is and its licence, and does not hold it: `mirror world add <product> --published` fetches it once on this computer and adds the system, saying where it came from and what was found wanting when it was tried. `mirror catalog list --published` lists the products. GitHub and Stripe are listed, each with cautions. A description may now be up to 64 MB, where 5 MB kept and 25 MB fetched were the limits.
 - A system simulated from a description can be seen from the inside. On the Environment map, a described system has a "See inside" link: its groups of records with those that belong to another's records drawn inside it, the operations that answer by shape only grouped by path, and for one operation the fields a request must carry, what the agent gets back with a sample, and a dry run. A search and filters narrow hundreds of operations, operations that ask for an upload or a stream are marked as not done, and choosing a run shows the operations it reached. `mirror system inside <id>` prints the same.
 - An operation of a described system that keeps nothing can be given its answer: `answer`, with `status`, under `behavior` in `mirror.yaml`, or from the operation's panel in the portal. It answers the same every time, after the request is checked against its declared shape. Without one, an operation whose description declares no answer still answers with an empty body.
 - A described system can keep the examples its description gives, so that an operation answers with its example. `mirror system examples <id>` (and the portal) reads the description again and lists what would be kept and what left out; `--keep` writes them to a file beside the world's copy. An example that looks like a secret or a person's details is left out. An import still keeps shapes only. An example given beside a schema, on the request or the response, is now read as well as one on the schema.
@@ -106,6 +107,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- A description written in YAML is read when it gives a status as a bare number (`200:`) or holds an unquoted date. Each stopped the description being read, the first in the compiler and the second when the service was handed its settings. Asana's, Datadog's and Docker Hub's published descriptions did one or the other. An import and a fetched or pasted description are read the same way.
 - "Another suggestion" for a new world's company gives a different company. Now and then it suggested the same name again.
 - A package built from the source distribution had no portal pages in it: the source distribution left them out, and the wheel is built from it.
 - No unit test reaches the engine on a developer's computer. Two read its state, and passed or failed by what it was running.

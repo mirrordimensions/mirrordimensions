@@ -178,9 +178,11 @@ def singular(name: str) -> str:
 
 def _success(responses: dict[str, Any]) -> tuple[int, Any]:
     """The lowest success status an operation declares, and that response."""
-    found = sorted(int(code) for code in responses if str(code).isdigit() and str(code)[0] == "2")
+    # A description read from YAML may give a status as a number: both are looked for.
+    by_code = {str(code): answer for code, answer in responses.items()}
+    found = sorted(int(code) for code in by_code if code.isdigit() and code[0] == "2")
     if found:
-        return found[0], responses[str(found[0])]
+        return found[0], by_code[str(found[0])]
     if "default" in responses:
         return 200, responses["default"]
     return 200, None

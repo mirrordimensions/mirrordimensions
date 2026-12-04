@@ -43,3 +43,24 @@ def test_no_alias_collisions_and_unique_slugs() -> None:
     assert index.collisions() == []
     slugs = [e.slug for e in index.load()]
     assert len(slugs) == len(set(slugs))
+
+
+def test_a_published_description_is_an_address_and_a_licence_never_a_file() -> None:
+    listed = [e for e in index.load() if e.published is not None]
+    assert {e.slug for e in listed} >= {"github", "stripe"}
+    for entry in listed:
+        found = entry.published
+        assert found is not None
+        assert found.url.startswith("https://") and found.source.startswith("https://")
+        assert found.licence and found.checked
+        assert not index._buildable(entry), entry.slug  # pyright: ignore[reportPrivateUsage]
+    # An entry written twice keeps what both say: the alias and the published description.
+    github = index.resolve("github.com")
+    assert github is not None and github.published is not None and github.kind == "code-hosting"
+    # No vendor's description is kept in the catalog's folder.
+    assert sorted(p.name for p in index.catalog_dir().iterdir()) == [
+        "README.md",
+        "apps.csv",
+        "backlog.csv",
+        "overrides.yaml",
+    ]

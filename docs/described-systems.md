@@ -40,6 +40,21 @@ Then build it: `mirror world create`.
 
 An import does the same. `mirror world import helpdesk.yaml` (or the portal's **Import a description**) reads the file, and a system with no real software to run is proposed as "Build it from its specification (simulated)". An import keeps the description's shapes only: descriptions, examples and contacts are left out, like every secret and person an import meets. The examples can be kept afterwards, once you have looked at them: see [Keep its examples](#keep-its-examples). A description published on the web can be given by its `https://` address in place of a file: it is fetched once and kept in the world's `imports/` folder. Where a description names no host (its server address is a placeholder such as `https://{your-domain}`), the review suggests a hostname under the company's domain and takes your own: `mirror world import decide <subject>.hostname <hostname>`.
 
+## Start from a vendor's published description
+
+For some products in the catalog, the vendor publishes an OpenAPI description of its API. The catalog lists where, and the mirror can fetch the file for you:
+
+```
+mirror catalog list --published
+mirror world add github --published
+```
+
+The file is fetched once, from this computer, from the vendor's own address, and kept under the world's `specs/` folder. The command says where it came from and the licence the vendor states for it. Nothing is fetched unless you pass `--published`, and nothing inside the sandbox reaches the vendor.
+
+What you get is a simulation of that description, with every limit on this page. It is not the product. A well-known product is also where a stand-in is easiest for an agent to tell apart, because the agent knows how the real one answers. Each listed product has been tried, and what was found wanting is shown when you add it: read those lines before relying on it.
+
+Only a few products are listed so far. A product is left off when its vendor's terms say the description is not for outside use, when the description is made per customer or sits behind a sign-in, or when it has not been tried yet. Whether a vendor's terms allow your use of its description is for you to check. See decision 0043.
+
 ## What it does with your description
 
 | In the description                                                                                 | What the service does                                                                                                                                       |

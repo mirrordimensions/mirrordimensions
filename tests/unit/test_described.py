@@ -807,3 +807,77 @@ def test_a_description_is_read_once_for_each_version_of_its_file(tmp_path: Path)
     changed["info"]["title"] = "Another desk entirely"
     path.write_text(json.dumps(changed), encoding="utf-8")
     assert loading._description(path)["info"]["title"] == "Another desk entirely"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_yaml_description_with_a_number_for_a_status_and_a_bare_date_is_read(
+    tmp_path: Path,
+) -> None:
+    # YAML reads an unquoted 200 as a number and an unquoted 2024-05-01 as a date. Both are
+    # common in descriptions vendors publish, and each used to stop the description being read.
+    import json
+
+    from mirrordimensions.twins.described import load
+
+    path = tmp_path / "notes.yaml"
+    path.write_text(
+        """\
+openapi: 3.0.0
+info: {title: Notes, version: 2024-05-01}
+servers: [{url: https://notes.halden.com}]
+paths:
+  /notes:
+    get:
+      responses:
+        200:
+          description: The notes
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Note'}}
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Note'}
+      responses:
+        201:
+          description: Made
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Note'}
+  /notes/{id}:
+    get:
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        200:
+          description: One note
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Note'}
+components:
+  schemas:
+    Note:
+      type: object
+      properties:
+        id: {type: string}
+        text: {type: string}
+        due: {type: string, format: date, example: 2024-06-30}
+        made: {type: string, format: date-time, example: 2024-05-01T09:30:00Z}
+""",
+        encoding="utf-8",
+    )
+    doc = load.read_document(path)
+    assert set(doc["paths"]["/notes"]["get"]["responses"]) == {"200"}
+    note = doc["components"]["schemas"]["Note"]["properties"]
+    assert (note["due"]["example"], note["made"]["example"]) == (
+        "2024-06-30",
+        "2024-05-01T09:30:00Z",
+    )
+    made = spec.compile_spec(doc, "notes.yaml")
+    json.dumps(made)  # the service is handed this as JSON
+    assert "notes" in made["collections"]
+    create = next(o for o in made["operations"] if o["method"] == "POST")
+    assert create["status"] == 201
+
+
+def test_a_status_given_as_a_number_is_found_without_the_reader() -> None:
+    assert spec._success({200: {"description": "ok"}, "404": {}}) == (200, {"description": "ok"})  # pyright: ignore[reportPrivateUsage, reportArgumentType]
