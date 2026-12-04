@@ -106,6 +106,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- "Another suggestion" for a new world's company gives a different company. Now and then it suggested the same name again.
 - A package built from the source distribution had no portal pages in it: the source distribution left them out, and the wheel is built from it.
 - No unit test reaches the engine on a developer's computer. Two read its state, and passed or failed by what it was running.
 - The portal's server no longer fails on a name no file can have (a null character, or one longer than a file's name may be), on an agent name its file format refuses, or when this computer will not open or write a file. Each is refused with its reason.

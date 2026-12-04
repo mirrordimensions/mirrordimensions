@@ -91,6 +91,9 @@ def list_worlds(current: Project) -> list[WorldEntry]:
     return sorted(seen.values(), key=lambda w: (not w.current, w.name))
 
 
+_ANOTHER_TRIES = 20  # how many attempts "another suggestion" moves on before it gives up
+
+
 def _start_from_industry(draft: worlddef.Draft, industry: str) -> None:
     """The world starts from an industry: the systems such a company usually runs, and a
     company named for it. No particular industry gives code hosting and team chat."""
@@ -304,8 +307,13 @@ def update_draft(current: Project, folder: str, fields: DraftFields) -> WorldDra
     if fields.another_company:
         if draft.imported:
             imports.keep_company(Project(root=root))
-        draft.attempt += 1
-        draft.company = suggest_company(draft.seed, draft.industry, attempt=draft.attempt)
+        # Two attempts can draw the same name, so move on until the suggestion differs.
+        shown = draft.company.name if draft.company else None
+        for _ in range(_ANOTHER_TRIES):
+            draft.attempt += 1
+            draft.company = suggest_company(draft.seed, draft.industry, attempt=draft.attempt)
+            if draft.company.name != shown:
+                break
     if fields.company_name or fields.domain or fields.industry:
         base = draft.company or suggest_company(draft.seed, attempt=draft.attempt)
         name = (fields.company_name or base.name).strip()
