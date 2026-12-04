@@ -272,3 +272,8 @@ def test_a_product_is_added_from_its_vendors_published_description(
     assert len(asked) == 1
     again = add_published(project, "github", app_id="github-two", hostname="gh.halden.com")
     assert again["hostname"] == "gh.halden.com" and len(asked) == 2
+    # A product each customer reaches at its own name gets the company's, in the product's
+    # form; one whose file gives no host gets the host the catalog lists.
+    domain = manifest.company.domain.split(".")[0]
+    assert add_published(project, "jira")["hostname"] == f"{domain}.atlassian.net"
+    assert add_published(project, "sentry")["hostname"] == "sentry.io"

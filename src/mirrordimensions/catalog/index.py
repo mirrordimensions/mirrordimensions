@@ -52,6 +52,10 @@ class Published(BaseModel, extra="forbid"):
     # As the vendor states it. "none stated" when it states none.
     licence: str = Field(min_length=1)
     checked: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")  # when the address was last read
+    # The API's own hostname, where the file gives a placeholder or none and there is one.
+    hostname: str | None = Field(
+        default=None, pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    )
     # What a person should know before relying on the stand-in built from it.
     cautions: list[str] = Field(default_factory=list[str])
 
