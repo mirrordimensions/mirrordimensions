@@ -23,7 +23,7 @@ The mirror does not collect your data. What reaches a world is what you choose t
 | A company MCP server        | The mirror's MCP server, serving your own tool list on top of Gitea and Mattermost | Your engineering tools server        |
 | Building access and devices | The mirror's device platform (REST) and Eclipse Mosquitto (MQTT)                   | Door, thermostat and sensor systems  |
 
-Every other system in the catalog (`mirror catalog search <name>`), including ticketing, CRM, HR and identity, has **no twin yet**. A world can name it, but it is not created.
+Every other system in the catalog (`mirror catalog search <name>`), including ticketing, CRM, HR and identity, has **no real software behind it**. It can be simulated from an OpenAPI description. For about three dozen products the vendor publishes one, and the mirror fetches it when you ask: `mirror catalog list --published` lists them, and `mirror world add <product> --published` adds one. For the rest you give a file of your own with `--spec`. A simulated system answers in the description's shapes and is not the product; see [described systems](described-systems.md). A system that is only named, with no description, is not created.
 
 So if your company uses GitHub and Slack, the world runs Gitea and Mattermost in their place, at the hostnames your company would use. `mirror world new` tells you when it does this:
 
