@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Load and search the catalog. Names resolve through slugs and aliases, ignoring case and
-punctuation; unknown names are reported, never guessed (build spec, "App catalog")."""
+punctuation; unknown names are reported, never guessed (build spec, "App catalog").
+
+The product names in the catalog are trademarks of their respective owners, used for
+identification only. The project claims no ownership of them (see TRADEMARKS.md)."""
 
 from __future__ import annotations
 
