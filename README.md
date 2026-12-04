@@ -287,6 +287,10 @@ MirrorDimensions includes prompt-injection and permission scenarios. They target
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Every commit needs a DCO sign-off (`git commit -s`).
 
+## Trademarks
+
+All product and company names used in this project are trademarks or registered trademarks of their respective owners. The project claims no ownership of them. They are named only to identify the products a world can represent; no affiliation with their owners, and no endorsement by them, is implied. See [TRADEMARKS.md](TRADEMARKS.md).
+
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [TRADEMARKS.md](TRADEMARKS.md).

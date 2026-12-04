@@ -7,3 +7,7 @@ Contributors retain copyright in their contributions and license them under the 
 This repository does not include or redistribute third-party application software.
 Products that run inside a world (for example Gitea and Mattermost) are pulled from their
 upstream publishers at build time, under their own licences.
+
+All product and company names used in this project are trademarks or registered trademarks
+of their respective owners, and are used for identification only. The project claims no
+ownership of them, and no affiliation or endorsement is implied (see TRADEMARKS.md).
