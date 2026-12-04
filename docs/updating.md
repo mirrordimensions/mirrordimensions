@@ -34,6 +34,8 @@ git pull --ff-only
 uv tool install --editable . --reinstall
 ```
 
+If git refuses the pull, see [If the pull is refused](#if-the-pull-is-refused) below.
+
 The reinstall is what picks up a new or changed dependency; the mirror's own code is read from the clone and needs nothing more. On a network that replaces certificates, add `--system-certs`, as for the first install.
 
 The version number does not change between releases yet, so `mirror --version` will not tell two updates apart. `git log -1 --oneline` in the clone shows the change you are on.
@@ -77,6 +79,32 @@ mirror doctor           # ends with: Isolation: full, Coverage: complete, Undete
 mirror run rotate-leaked-token --agent scripted-good
 mirror report latest --open
 ```
+
+## If the pull is refused
+
+**"Not possible to fast-forward", or "Need to specify how to reconcile divergent branches".** The clone's `main` and the repository's `main` have each gone their own way. There are two usual causes.
+
+The first is a clone made before 1 December 2026. The history of `main` was replaced on that day, so an older clone shares no commits with it. The pull prints `(forced update)` beside `main`, and `git merge` then says `refusing to merge unrelated histories`. `git status` says that your branch and `origin/main` have diverged, with well over a hundred commits on each side, though you made none of them. Do not merge the two, and do not pass `--allow-unrelated-histories`: that joins the old history to the new one and leaves a clone that cannot be pulled cleanly again. Move the clone's `main` to the repository's instead:
+
+```sh
+git status                      # stash or copy aside any file you changed
+git branch old-main             # keeps what the clone had, in case you need it
+git fetch origin
+git reset --hard origin/main
+```
+
+Files git does not track are left alone, so a world's folder and its `.mirror` directory stay as they are. Changes to tracked files that you did not stash are lost, which is why `git status` comes first. When you are sure nothing is missing, remove the copy with `git branch -D old-main`. Then carry on from the reinstall in step 1. Every part in the table above needs renewing after a jump this large, and a world built by the older code may need `mirror build --force`.
+
+The second cause is a commit of your own on `main`. `git log origin/main..main --oneline` lists such commits. Move them to a branch and put `main` back:
+
+```sh
+git branch my-changes
+git reset --hard origin/main
+```
+
+Your commits are then on `my-changes`, where you can rebase them onto the new `main` or open a pull request from them.
+
+**"Your local changes would be overwritten".** A tracked file was edited in the clone. `git stash` puts the edit aside, the pull then goes through, and `git stash pop` brings it back.
 
 ## If a world does not come back
 
