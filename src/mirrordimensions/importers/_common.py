@@ -107,7 +107,9 @@ def _try(load: Any, text: str) -> Any:
 def _load_plain(text: str) -> Any:
     from ruamel.yaml import YAML
 
-    return YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
+    from mirrordimensions.config.plain import as_json
+
+    return as_json(YAML(typ="safe").load(text))  # pyright: ignore[reportUnknownMemberType]
 
 
 def _load_tagged(text: str) -> Any:

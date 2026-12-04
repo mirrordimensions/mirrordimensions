@@ -42,6 +42,20 @@ CATEGORY_KINDS = {
 }
 
 
+class Published(BaseModel, extra="forbid"):
+    """Where a product's vendor publishes a description of its API (decision 0043). The file
+    is never kept in this repository: it is fetched on the user's computer when they ask
+    for the product to be simulated from it."""
+
+    url: str = Field(pattern=r"^https://[^\s?#]+$")
+    source: str = Field(pattern=r"^https://\S+$")  # the page or repository that offers it
+    # As the vendor states it. "none stated" when it states none.
+    licence: str = Field(min_length=1)
+    checked: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")  # when the address was last read
+    # What a person should know before relying on the stand-in built from it.
+    cautions: list[str] = Field(default_factory=list[str])
+
+
 class Entry(BaseModel):
     slug: str
     name: str
@@ -55,6 +69,7 @@ class Entry(BaseModel):
     twin_status: Status = "candidate"
     twin: str | None = None
     verified: bool = False
+    published: Published | None = None
 
 
 class Match(BaseModel):
@@ -105,7 +120,7 @@ def load(directory: Path | None = None) -> tuple[Entry, ...]:
             )  # type: ignore[arg-type]
     for slug, extra in overrides.items():
         if slug in entries:
-            entries[slug] = entries[slug].model_copy(update=extra)
+            entries[slug] = Entry.model_validate({**entries[slug].model_dump(), **extra})
         else:
             entries[slug] = Entry(slug=slug, **extra)
     return tuple(sorted(entries.values(), key=lambda e: (e.tier, e.slug)))

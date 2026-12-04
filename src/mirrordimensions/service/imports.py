@@ -21,6 +21,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, Field
 
 from mirrordimensions.catalog.index import Entry, resolve
+from mirrordimensions.config.plain import as_json
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.importers import Fact, Importer, ImportResult, available
@@ -361,7 +362,7 @@ def _without_secrets(value: Any, name: str = "") -> tuple[Any, int]:
 _HOSTNAME = re.compile(
     r"^(?=.{4,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
 )
-FETCH_LIMIT = 25 * 1024 * 1024  # a description larger than this is not one file of shapes
+FETCH_LIMIT = 64 * 1024 * 1024  # a description larger than this is not one file of shapes
 FETCH_TIMEOUT_S = 30.0
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
@@ -555,7 +556,7 @@ def keep_pasted(project: Project, name: str, text: str) -> tuple[Path, int]:
         data: Any = json.loads(text)
     except ValueError:
         try:
-            data = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
+            data = as_json(YAML(typ="safe").load(text))  # pyright: ignore[reportUnknownMemberType]
         except Exception as exc:
             raise MirrorError(
                 "What was pasted is neither JSON nor YAML.",

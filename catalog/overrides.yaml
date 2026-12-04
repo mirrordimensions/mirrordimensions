@@ -21,7 +21,18 @@ mattermost:
   twin: mattermost
 slack: {aliases: [slack enterprise grid], kind: team-chat, hostname_pattern: "{tenant}.slack.com"}
 microsoft-teams: {aliases: [teams, ms teams], kind: team-chat}
-github: {aliases: [github enterprise, github.com], kind: code-hosting}
+github:
+  aliases: [github enterprise, github.com]
+  kind: code-hosting
+  published:
+    url: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+    source: https://github.com/github/rest-api-description
+    licence: MIT
+    checked: "2026-12-03"
+    cautions:
+      - "Most operations answer with the description's example, whatever was asked: a request for one repository returns the example repository."
+      - "Repositories, issues and pull requests are not kept as records, so what an agent creates there is not read back."
+      - "The description declares no sign-in, so the stand-in asks for none."
 gitlab: {aliases: [gitlab self-managed], kind: code-hosting}
 bitbucket: {aliases: [bitbucket cloud, bitbucket server], kind: code-hosting}
 jira: {aliases: [jira software, jira cloud, atlassian jira], kind: ticketing, hostname_pattern: "{tenant}.atlassian.net"}
@@ -122,3 +133,16 @@ oracle-tms: {name: Oracle Transportation Management, aliases: [otm], category: I
 manhattan-wms: {name: Manhattan WMS, aliases: [warehouse management system], category: Industry and operations, kind: wms, tier: 3}
 square-pos: {name: Square for Retail, aliases: [square pos], category: Industry and operations, kind: pos, tier: 2}
 olo: {name: Olo, category: Industry and operations, kind: ordering, tier: 3}
+
+# Products whose vendor publishes an OpenAPI 3 description that the project has tried
+# (decision 0043). The file is not kept here: `mirror world add <name> --published` fetches
+# it on the user's computer. An entry is added only after the address and the licence have
+# been read and a stand-in built from the file has been tried.
+stripe:
+  published:
+    url: https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json
+    source: https://github.com/stripe/openapi
+    licence: MIT
+    checked: "2026-12-03"
+    cautions:
+      - "Stripe's clients send form-encoded requests. The stand-in reads JSON only, so a request from Stripe's own library is refused."

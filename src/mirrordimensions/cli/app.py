@@ -374,6 +374,13 @@ def catalog_list(
     status: Annotated[
         str | None, typer.Option(help="candidate, specified, buildable or verified.")
     ] = None,
+    published: Annotated[
+        bool,
+        typer.Option(
+            "--published",
+            help="Only products whose vendor publishes a description the mirror can fetch.",
+        ),
+    ] = False,
 ) -> None:
     """List catalog entries."""
     from mirrordimensions.catalog import index
@@ -385,12 +392,18 @@ def catalog_list(
         if (category is None or e.category == category)
         and (tier is None or e.tier == tier)
         and (status is None or e.twin_status == status)
+        and (not published or e.published is not None)
     ]
     if st.out.json_mode:
         st.out.document([e.model_dump() for e in entries])
         return
     for e in entries:
-        st.out.line(f"  {e.slug:<28}{e.name:<32}{e.category:<40}{e.twin_status}")
+        if published and e.published is not None:
+            st.out.line(f"  {e.slug:<28}{e.name:<32}{e.published.licence:<16}{e.published.source}")
+        else:
+            st.out.line(f"  {e.slug:<28}{e.name:<32}{e.category:<40}{e.twin_status}")
+    if published:
+        st.out.next_step("Simulate one from its description: mirror world add <name> --published")
 
 
 @catalog_app.command("stats")
@@ -806,21 +819,60 @@ def world_add(
             help="Add a system the world has no software for, built from its OpenAPI 3 file.",
         ),
     ] = None,
+    published: Annotated[
+        bool,
+        typer.Option(
+            "--published",
+            help="Build the named product from the description its vendor publishes, "
+            "fetched once from the vendor's address.",
+        ),
+    ] = False,
     app_id: Annotated[
-        str | None, typer.Option("--id", help="With --spec: the system's id (from its title).")
+        str | None,
+        typer.Option("--id", help="With --spec or --published: the system's id."),
     ] = None,
     hostname: Annotated[
         str | None,
-        typer.Option("--hostname", help="With --spec: its hostname (the description's own)."),
+        typer.Option(
+            "--hostname",
+            help="With --spec or --published: its hostname (the description's own).",
+        ),
     ] = None,
 ) -> None:
     """Add systems to this world's mirror.yaml, keeping the rest of the file as it is. Run
     mirror world create afterwards to build them. With --spec, add a system of your own
-    from its OpenAPI description: it keeps records and answers as the description says."""
+    from its OpenAPI description: it keeps records and answers as the description says.
+    With --published, do the same for a catalog product from the file its vendor publishes."""
     from mirrordimensions.service import worlddef
 
     st = _state(ctx)
     project = service.load_project(st.start())
+    if published:
+        if spec is not None or not systems or len(systems) != 1 or "," in systems[0]:
+            raise MirrorError(
+                "--published takes one product by its catalog name.",
+                "Each product's description is fetched and added on its own.",
+                "Run: mirror world add github --published",
+            )
+        made = worlddef.add_published(project, systems[0], app_id, hostname)
+        if st.out.json_mode:
+            st.out.document(made)
+            return
+        st.out.ok(f"Added {made['id']} ({made['product']}) at {made['hostname']}")
+        st.out.line(f"  Fetched from {made['fetched_from']}")
+        st.out.line(f"  Its licence, as the vendor states it: {made['licence']}")
+        st.out.line(f"  Description kept as {made['spec']}: {made['operations']} operation(s)")
+        if made["left_out"]:
+            st.out.line(f"  {made['left_out']} value(s) that look like credentials were left out")
+        for caution in made["cautions"]:
+            st.out.note(caution)
+        st.out.note(
+            f"This system is simulated from the description {made['product']}'s vendor "
+            "publishes. It is not that product, and results say it is simulated. "
+            "See docs/described-systems.md."
+        )
+        st.out.next_step(f"Next: mirror system inside {made['id']}, then mirror world create")
+        return
     if spec is not None:
         made = worlddef.add_described(project, spec, app_id, hostname)
         if st.out.json_mode:
@@ -862,6 +914,15 @@ def world_add(
         st.out.line(f"  {line}")
     for note in shown["notes"]:
         st.out.note(note)
+    from mirrordimensions.catalog import index
+
+    for match in index.match_systems(names):
+        if match.entry is not None and match.entry.published is not None and not match.buildable:
+            st.out.note(
+                f"{match.entry.name}'s vendor publishes a description of its API. To simulate "
+                f"it from that: mirror world add {match.entry.slug} --published --id "
+                f"{match.entry.slug}-api"
+            )
     st.out.next_step("Next: mirror world create, which builds what is new")
 
 

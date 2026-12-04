@@ -947,6 +947,54 @@ def add_described(
     }
 
 
+def add_published(
+    project: Project, name: str, app_id: str | None = None, hostname: str | None = None
+) -> dict[str, Any]:
+    """Add a catalog product as a system simulated from the description its vendor publishes
+    (decision 0043). The file is fetched once, from this computer, from the address the
+    catalog lists for the product, and kept with the world as any description is."""
+    from mirrordimensions.catalog import index
+    from mirrordimensions.service import imports
+
+    entry = index.resolve(name)
+    if entry is None:
+        raise MirrorError(
+            f"No catalog entry for {name!r}.",
+            "Names match slugs and aliases.",
+            "Run: mirror catalog search <text>",
+        )
+    listed = entry.published
+    if listed is None:
+        raise MirrorError(
+            f"The catalog lists no published description for {entry.name}.",
+            "A product is listed once its vendor's file has been read and tried.",
+            "See which are: mirror catalog list --published. "
+            "Or give a file of your own: mirror world add --spec <file>",
+        )
+    app_id = app_id or entry.slug[:40].strip("-")
+    manifest, _ = load_model(project.manifest_path, Manifest)
+    if manifest is not None and app_id in {a.id for a in manifest.apps}:
+        raise MirrorError(
+            f"The world already has a system called {app_id}.",
+            "Nothing was fetched.",
+            f"Give this one another id: mirror world add {entry.slug} --published --id <id>",
+        )
+    fetched, left_out = imports.fetch_description(project, listed.url)
+    try:
+        made = add_described(project, fetched, app_id, hostname)
+    finally:
+        fetched.unlink(missing_ok=True)  # the world keeps its own copy, under specs/
+    return {
+        **made,
+        "product": entry.name,
+        "fetched_from": listed.url,
+        "source": listed.source,
+        "licence": listed.licence,
+        "cautions": list(listed.cautions),
+        "left_out": left_out,
+    }
+
+
 def _validate_text(text: str) -> tuple[Manifest | None, list[str]]:
     loaded: Any = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
     try:

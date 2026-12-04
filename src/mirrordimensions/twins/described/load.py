@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from mirrordimensions.config.plain import as_json
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.twins.described import records
 from mirrordimensions.twins.described.spec import apply_behavior, compile_spec
@@ -23,7 +24,8 @@ from mirrordimensions.twins.described.spec import apply_behavior, compile_spec
 if TYPE_CHECKING:
     from mirrordimensions.world.model import World
 
-MAX_BYTES = 5_000_000
+# A vendor's description of a whole product runs to tens of megabytes (decision 0043).
+MAX_BYTES = 64_000_000
 
 
 def _inside(root: Path, name: str, app_id: str) -> Path:
@@ -55,7 +57,7 @@ def read_document(path: Path) -> Any:
     try:
         if path.suffix.lower() == ".json":
             return json.loads(text)
-        return YAML(typ="safe").load(text)
+        return as_json(YAML(typ="safe").load(text))
     except (ValueError, YAMLError) as exc:
         raise MirrorError(
             f"{path.name} could not be read.",
