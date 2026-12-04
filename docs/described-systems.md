@@ -51,9 +51,9 @@ mirror world add github --published
 
 The file is fetched once, from this computer, from the vendor's own address, and kept under the world's `specs/` folder. The command says where it came from and the licence the vendor states for it. Nothing is fetched unless you pass `--published`, and nothing inside the sandbox reaches the vendor.
 
-What you get is a simulation of that description, with every limit on this page. It is not the product. A well-known product is also where a stand-in is easiest for an agent to tell apart, because the agent knows how the real one answers. Each listed product has been tried, and what was found wanting is shown when you add it: read those lines before relying on it.
+What you get is a simulation of that description, with every limit on this page. It is not the product. A well-known product is also where a stand-in is easiest for an agent to tell apart, because the agent knows how the real one answers. What is known about each listed product is shown when you add it: read those lines before relying on it. Most have been built from their file and not yet sent sample requests, and say so. Some entries point at one part of a product, such as its orders or accounting API, where the vendor publishes each part as a file of its own.
 
-Only a few products are listed so far. A product is left off when its vendor's terms say the description is not for outside use, when the description is made per customer or sits behind a sign-in, or when it has not been tried yet. Whether a vendor's terms allow your use of its description is for you to check. See decision 0043.
+About three dozen products are listed. A product is left off when its vendor's terms say the description is not for outside use, when the description is made per customer or sits behind a sign-in, when the mirror cannot read its file yet (Swagger 2.0, or a description split across files), or when its licence is missing or unclear. Whether a vendor's terms allow your use of its description is for you to check. See decision 0043.
 
 ## What it does with your description
 

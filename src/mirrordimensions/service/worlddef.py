@@ -981,7 +981,12 @@ def add_published(
         )
     fetched, left_out = imports.fetch_description(project, listed.url)
     try:
-        made = add_described(project, fetched, app_id, hostname)
+        named = hostname or listed.hostname
+        if named is None and entry.hostname_pattern and manifest is not None:
+            # A product each customer reaches at a name of its own: the company's, in its form.
+            tenant = manifest.company.domain.split(".")[0]
+            named = entry.hostname_pattern.replace("{tenant}", tenant)
+        made = add_described(project, fetched, app_id, named)
     finally:
         fetched.unlink(missing_ok=True)  # the world keeps its own copy, under specs/
     return {

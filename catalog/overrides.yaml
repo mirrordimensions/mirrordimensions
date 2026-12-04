@@ -35,7 +35,18 @@ github:
       - "The description declares no sign-in, so the stand-in asks for none."
 gitlab: {aliases: [gitlab self-managed], kind: code-hosting}
 bitbucket: {aliases: [bitbucket cloud, bitbucket server], kind: code-hosting}
-jira: {aliases: [jira software, jira cloud, atlassian jira], kind: ticketing, hostname_pattern: "{tenant}.atlassian.net"}
+jira:
+  aliases: [jira software, jira cloud, atlassian jira]
+  kind: ticketing
+  hostname_pattern: "{tenant}.atlassian.net"
+  published:
+    url: https://dac-static.atlassian.com/cloud/jira/platform/swagger-v3.v3.json
+    source: https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/
+    licence: "Apache 2.0 (stated in the file); the file also names Atlassian's developer terms"
+    checked: "2026-12-04"
+    cautions:
+      - "The file names a placeholder host, so the system is given the company's name in Jira's form, such as halden.atlassian.net, unless you pass --hostname."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
 confluence: {aliases: [atlassian confluence], kind: wiki}
 servicenow: {aliases: [servicenow itsm], kind: ticketing}
 zendesk: {aliases: [zendesk support], kind: helpdesk}
@@ -146,3 +157,311 @@ stripe:
     checked: "2026-12-03"
     cautions:
       - "Stripe's clients send form-encoded requests. The stand-in reads JSON only, so a request from Stripe's own library is refused."
+
+# The same, for products whose file has been fetched and compiled but not yet sent sample
+# requests. Each says so in its cautions.
+microsoft-365:
+  published:
+    url: https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master/openapi/v1.0/openapi.yaml
+    source: https://github.com/microsoftgraph/msgraph-metadata
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    hostname: graph.microsoft.com
+    cautions:
+      - "This is the whole of Microsoft Graph, about 45 MB and 18,000 operations: it takes about two minutes to read each time. It also serves Teams, SharePoint, OneDrive, Planner, Intune and Entra ID."
+      - "Most of its operations declare no answer the stand-in can give, and answer with an empty body."
+      - "The description declares no sign-in, so the stand-in asks for none."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+cloudflare:
+  published:
+    url: https://raw.githubusercontent.com/cloudflare/api-schemas/main/openapi.json
+    source: https://github.com/cloudflare/api-schemas
+    licence: "BSD-3-Clause"
+    checked: "2026-12-04"
+    cautions:
+      - "The file is about 30 MB and holds nearly 4,000 operations."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+chatgpt-enterprise:
+  published:
+    url: https://raw.githubusercontent.com/openai/openai-openapi/main/openapi.json
+    source: https://github.com/openai/openai-openapi
+    licence: "MIT"
+    checked: "2026-12-04"
+    cautions:
+      - "This is the OpenAI API. A request for a completion gets an answer of the declared shape, not a model's reply."
+      - "Operations that take a file upload are not done: the stand-in reads JSON only."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+box:
+  published:
+    url: https://raw.githubusercontent.com/box/box-openapi/main/openapi.json
+    source: https://github.com/box/box-openapi
+    licence: "Apache-2.0"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+dropbox:
+  published:
+    url: https://raw.githubusercontent.com/dropbox/dropbox-api-spec/main/openapi/openapi.yaml
+    source: https://github.com/dropbox/dropbox-api-spec
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "Every operation is an action and none keeps records, so nothing an agent creates is read back."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+asana:
+  published:
+    url: https://raw.githubusercontent.com/Asana/openapi/master/defs/asana_oas.yaml
+    source: https://github.com/Asana/openapi
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+figma:
+  published:
+    url: https://raw.githubusercontent.com/figma/rest-api-spec/main/openapi/openapi.yaml
+    source: https://github.com/figma/rest-api-spec
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+datadog:
+  published:
+    url: https://raw.githubusercontent.com/DataDog/datadog-api-client-python/master/.generator/schemas/v2/openapi.yaml
+    source: https://github.com/DataDog/datadog-api-client-python
+    licence: "Apache-2.0 (the repository)"
+    checked: "2026-12-04"
+    hostname: api.datadoghq.com
+    cautions:
+      - "The file is the second version of Datadog's API only, about 11 MB of YAML: it takes about twenty seconds to read."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+docker-hub:
+  published:
+    url: https://docs.docker.com/reference/api/hub/latest.yaml
+    source: https://docs.docker.com/reference/api/hub/latest/
+    licence: "Apache-2.0 (the documentation's repository); none stated in the file"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+twilio:
+  published:
+    url: https://raw.githubusercontent.com/twilio/twilio-oai/main/spec/json/twilio_api_v2010.json
+    source: https://github.com/twilio/twilio-oai
+    licence: "MIT (the repository); Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers Twilio's core 2010 API only. The vendor publishes its other APIs as separate files."
+      - "Twilio's clients send form-encoded requests. The stand-in reads JSON only, so a request from Twilio's own library is refused."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+cisco-webex:
+  published:
+    url: https://raw.githubusercontent.com/webex/webex-openapi-specs/main/public-spec/webex-messaging.json
+    source: https://github.com/webex/webex-openapi-specs
+    licence: "CC-BY-4.0 (the repository)"
+    checked: "2026-12-04"
+    hostname: webexapis.com
+    cautions:
+      - "The file covers Webex messaging only. The vendor publishes its other APIs as separate files."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+palo-alto-networks-prisma:
+  published:
+    url: https://raw.githubusercontent.com/PaloAltoNetworks/pan.dev/master/openapi-specs/cwpp/31-00/openapi_31_00_129_pcee.json
+    source: https://github.com/PaloAltoNetworks/pan.dev
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers Prisma Cloud's workload protection API, at one release only. The vendor publishes its other APIs as separate files."
+      - "The file names no host and declares no sign-in: the system is given a hostname under the company's domain, and asks for no sign-in."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+sap-concur:
+  published:
+    url: https://raw.githubusercontent.com/SAP-docs/preview.developer.concur.com/main/src/api-explorer/v4-0/Reports.swagger.json
+    source: https://github.com/SAP-docs/preview.developer.concur.com
+    licence: "Apache-2.0 (the repository); the file names SAP Concur's own terms"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers expense reports only. The vendor publishes its other APIs as separate files."
+      - "No operation keeps records, so nothing an agent creates is read back."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+klaviyo:
+  published:
+    url: https://raw.githubusercontent.com/klaviyo/openapi/main/openapi/stable.json
+    source: https://github.com/klaviyo/openapi
+    licence: "MIT (the repository); the file points to the vendor's legal terms"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+launchdarkly:
+  published:
+    url: https://app.launchdarkly.com/api/v2/openapi.json
+    source: https://launchdarkly.com/docs/api
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+onshape:
+  published:
+    url: https://cad.onshape.com/api/openapi
+    source: https://onshape-public.github.io/docs/
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+basecamp:
+  published:
+    url: https://raw.githubusercontent.com/basecamp/basecamp-sdk/main/openapi.json
+    source: https://github.com/basecamp/basecamp-sdk
+    licence: "MIT"
+    checked: "2026-12-04"
+    hostname: 3.basecampapi.com
+    cautions:
+      - "No operation keeps records, so nothing an agent creates is read back."
+      - "The description declares no sign-in, so the stand-in asks for none."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+sentry:
+  published:
+    url: https://raw.githubusercontent.com/getsentry/sentry-api-schema/main/openapi-derefed.json
+    source: https://github.com/getsentry/sentry-api-schema
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    hostname: sentry.io
+    cautions:
+      - "Almost no operation keeps records, so little an agent creates is read back."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+xero:
+  published:
+    url: https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/master/xero_accounting.yaml
+    source: https://github.com/XeroAPI/Xero-OpenAPI
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the accounting API only. The vendor publishes its other APIs as separate files."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+pandadoc:
+  published:
+    url: https://developers.pandadoc.com/openapi/pandadoc-public-api.json
+    source: https://developers.pandadoc.com/
+    licence: "MIT (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+webflow:
+  published:
+    url: https://raw.githubusercontent.com/webflow/openapi-spec/main/openapi/v2.yml
+    source: https://github.com/webflow/openapi-spec
+    licence: "MIT"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+circleci:
+  published:
+    url: https://circleci.com/api/v2/openapi.json
+    source: https://circleci.com/docs/api/v2/
+    licence: "MIT (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+honeycomb:
+  published:
+    url: https://docs.honeycomb.io/api/openapi-public.yaml
+    source: https://docs.honeycomb.io/api/
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+onetrust:
+  published:
+    url: https://developer.onetrust.com/onetrust/openapi/platform-access-management.json
+    source: https://developer.onetrust.com/onetrust/reference
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers access management only. The vendor publishes its other APIs as separate files."
+      - "The file names a placeholder host, so the system is given a hostname under the company's domain unless you pass --hostname."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+adyen:
+  published:
+    url: https://raw.githubusercontent.com/Adyen/adyen-openapi/main/json/CheckoutService-v71.json
+    source: https://github.com/Adyen/adyen-openapi
+    licence: "MIT (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the checkout API, at one version only. The vendor publishes its other APIs as separate files."
+      - "The host in the file is Adyen's test host."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+fiserv:
+  published:
+    url: https://docs.fiserv.dev/public/openapi/6582b0d2483992005c5c56f0
+    source: https://docs.fiserv.dev/public/reference
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the payments gateway API only. The vendor publishes its other APIs as separate files."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+akamai:
+  published:
+    url: https://raw.githubusercontent.com/akamai/akamai-apis/main/apis/alerts/v2/openapi.json
+    source: https://github.com/akamai/akamai-apis
+    licence: "Apache-2.0"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the alerts API only. The vendor publishes its other APIs as separate files."
+      - "The file names a placeholder host and declares no sign-in: the system is given a hostname under the company's domain, and asks for no sign-in."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+mixpanel:
+  published:
+    url: https://docs.mixpanel.com/openapi/ingestion.openapi.yaml
+    source: https://docs.mixpanel.com/reference
+    licence: "MIT (stated in the file)"
+    checked: "2026-12-04"
+    hostname: api.mixpanel.com
+    cautions:
+      - "The file covers the ingestion API only. The vendor publishes its other APIs as separate files."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+autodesk-construction-cloud:
+  published:
+    url: https://raw.githubusercontent.com/Autodesk-Platform-Services/aps-sdk-openapi/main/forma/issues/Issues.yaml
+    source: https://github.com/Autodesk-Platform-Services/aps-sdk-openapi
+    licence: "Apache-2.0 (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the issues API only. The vendor publishes its other APIs as separate files."
+      - "No operation keeps records, so nothing an agent creates is read back."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+factset:
+  published:
+    url: https://raw.githubusercontent.com/factset/enterprise-sdk/main/specs/AnalyticsDatastore.v1.json
+    source: https://github.com/factset/enterprise-sdk
+    licence: "Apache-2.0"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the analytics datastore API, one of about a hundred only. The vendor publishes its other APIs as separate files."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+paypal:
+  published:
+    url: https://raw.githubusercontent.com/paypal/paypal-rest-api-specifications/main/openapi/checkout_orders_v2.json
+    source: https://github.com/paypal/paypal-rest-api-specifications
+    licence: "Apache-2.0 (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the orders API only. The vendor publishes its other APIs as separate files."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+veracode:
+  published:
+    url: https://api.swaggerhub.com/apis/Veracode/veracode-findings_api_specification/2.1
+    source: https://docs.veracode.com/r/c_rest_intro
+    licence: "Apache 2.0 (stated in the file)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the findings API only. The vendor publishes its other APIs as separate files."
+      - "The description declares no sign-in, so the stand-in asks for none."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."
+adobe-experience-cloud:
+  published:
+    url: https://raw.githubusercontent.com/AdobeDocs/data-collection-apis/main/static/api-reference.yaml
+    source: https://github.com/AdobeDocs/data-collection-apis
+    licence: "Apache-2.0 (the repository)"
+    checked: "2026-12-04"
+    cautions:
+      - "The file covers the data collection API, six operations only. The vendor publishes its other APIs as separate files."
+      - "No operation keeps records, so nothing an agent creates is read back."
+      - "Built from the file and compiled, but not yet sent sample requests: how well it answers is not known."

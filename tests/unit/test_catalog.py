@@ -53,6 +53,7 @@ def test_a_published_description_is_an_address_and_a_licence_never_a_file() -> N
         assert found is not None
         assert found.url.startswith("https://") and found.source.startswith("https://")
         assert found.licence and found.checked
+        assert found.cautions, entry.slug  # each says how far it was tried
         assert not index._buildable(entry), entry.slug  # pyright: ignore[reportPrivateUsage]
     # An entry written twice keeps what both say: the alias and the published description.
     github = index.resolve("github.com")
