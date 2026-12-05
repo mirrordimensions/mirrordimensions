@@ -59,6 +59,68 @@ jobs:
         run: uv run mirror --help
       - run: uv run pytest
 
+  installer:
+    name: Installer (${{ matrix.os }}; from a package built here, checksums checked)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: A release's files, as the release workflow makes them
+        shell: bash
+        run: |
+          uv build --wheel --out-dir dist
+          uv export --format requirements-txt --no-dev --locked --no-hashes --no-emit-project -o dist/constraints.txt
+          cd dist
+          uv run --no-project python -c "import hashlib, pathlib; print(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted(pathlib.Path('.').iterdir())), end='')" > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          mkdir ../changed && cp ./* ../changed/ && echo changed >> ../changed/constraints.txt
+          echo "MIRROR_VERSION=$(uv version --short)" >> "$GITHUB_ENV"
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck scripts/install.sh
+      - name: install.sh, with no uv on the PATH, then a download that was changed
+        if: runner.os != 'Windows'
+        run: |
+          # uv was used to build; the script must fetch and check its own.
+          PATH="$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do [ -x "$d/uv" ] || printf '%s\n' "$d"; done | paste -sd: -)"
+          export PATH
+          if command -v uv; then echo "uv is still on the PATH" >&2; exit 1; fi
+          python3 -m http.server 8791 --bind 127.0.0.1 --directory dist >/dev/null 2>&1 &
+          python3 -m http.server 8792 --bind 127.0.0.1 --directory changed >/dev/null 2>&1 &
+          sleep 2
+          MIRROR_RELEASE_BASE=http://127.0.0.1:8791 sh scripts/install.sh
+          test "$("$HOME/.local/bin/mirror" --version)" = "mirror $MIRROR_VERSION"
+          "$HOME/.local/bin/mirror" --help >/dev/null
+          if MIRROR_RELEASE_BASE=http://127.0.0.1:8792 sh scripts/install.sh; then
+            echo "a changed download was installed" >&2; exit 1
+          fi
+      - name: install.ps1, with no uv on the PATH, then a download that was changed
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join ';'
+          if (Get-Command uv -ErrorAction SilentlyContinue) { throw 'uv is still on the PATH' }
+          Start-Process python -ArgumentList '-m','http.server','8791','--bind','127.0.0.1','--directory','dist' -WindowStyle Hidden
+          Start-Process python -ArgumentList '-m','http.server','8792','--bind','127.0.0.1','--directory','changed' -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          $env:MIRROR_RELEASE_BASE = 'http://127.0.0.1:8791'
+          & .\scripts\install.ps1
+          $mirror = Join-Path $HOME '.local\bin\mirror.exe'
+          $said = & $mirror --version
+          if ($said -ne "mirror $($env:MIRROR_VERSION)") { throw "installed: $said" }
+          $env:MIRROR_RELEASE_BASE = 'http://127.0.0.1:8792'
+          $refused = $false
+          try { & .\scripts\install.ps1 } catch { $refused = "$_" -match 'checksum' }
+          if (-not $refused) { throw 'a changed download was installed' }
+
   portal:
     name: Portal (front-end tests, build, a browser test per screen)
     runs-on: ubuntu-latest

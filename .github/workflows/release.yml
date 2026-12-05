@@ -67,6 +67,8 @@ jobs:
           PY
       - name: Bill of materials (CycloneDX), from the lock file
         run: uv export --format cyclonedx1.5 --no-dev --locked -o dist/mirrordimensions.cdx.json
+      - name: The versions the package was tested with, for the installer
+        run: uv export --format requirements-txt --no-dev --locked --no-hashes --no-emit-project -o dist/constraints.txt
       - name: Provenance for the packages
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -78,6 +80,8 @@ jobs:
         with:
           subject-path: dist/*.whl
           sbom-path: dist/mirrordimensions.cdx.json
+      - name: The installers, as this release had them
+        run: cp scripts/install.sh scripts/install.ps1 dist/
       - name: Checksums
         working-directory: dist
         run: sha256sum * > SHA256SUMS
