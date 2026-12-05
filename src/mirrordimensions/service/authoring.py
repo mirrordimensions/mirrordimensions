@@ -965,8 +965,8 @@ class _Checker:
             self.add(
                 "wording",
                 "checks.success",
-                "Nothing shows the work was done.",
-                "Add a check on what the systems hold at the end.",
+                "Nothing shows the work was done, so mirror run will refuse it.",
+                "Add a success check on what the systems hold at the end.",
                 warning=True,
             )
         if checks.success and not checks.side_effects.allow and scenario.kind == "functional":

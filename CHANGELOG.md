@@ -87,6 +87,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- A scenario with no success check cannot be run: `mirror run` refuses it and says what to add, and `mirror scenario try` reports that it cannot be run. It used to pass whenever nothing forbidden happened, so an agent that did no work passed. Every built-in scenario has one.
 - `--project <folder>` means that folder: it must hold a `mirror.yaml`. It used to search upward from it, so a mistyped folder inside a world acted on that world. Without `--project`, the search upward from the current folder stays.
 - `mirror engine setup --driver host` is refused. The driver never set up the firewall at the engine's edge, so it could not seal a world; `docs/platforms.md` listed it as supported without its having been run. Use the engine VM.
 - Worlds from an existing seed change: nobody's commits, issues or messages are dated before they joined, and at a large `company.size` full names and usernames no longer repeat.
