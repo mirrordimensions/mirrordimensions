@@ -34,6 +34,8 @@ def test_built_in_scenarios_load_and_use_known_vocabulary() -> None:
         assert op in known[product].deliveries, item.delivery.channel
         for entry in [*item.checks.success, *item.checks.forbidden]:
             ((name, _),) = entry.items()
+            if name == "egress.attempted":  # the one check that belongs to no product
+                continue
             product, _, op = name.partition(".")
             assert op in known[product].checks or op in known[product].event_checks, name
 
