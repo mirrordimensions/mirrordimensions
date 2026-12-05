@@ -900,6 +900,23 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         holder.switch(load_project(root))
         return next(w for w in worlds_svc.list_worlds(holder.project) if w.current)
 
+    @app.post(f"{api}/worlds/destroy")
+    def post_world_destroy(body: Folder) -> world_svc.Destroyed:  # pyright: ignore[reportUnusedFunction]
+        """What `mirror world destroy` does, for a world in the list. The page asks the
+        person first (decision 0009: a person confirms; no agent's tool offers this)."""
+        _quiet_engine()
+        root = worlds_svc.resolve_folder(holder.project, body.folder)
+        if not any(Path(w.folder) == root for w in worlds_svc.list_worlds(holder.project)):
+            raise MirrorError(f"There is no world in {root}.", "", "Choose one from the list.")
+        target = load_project(root)
+        if runlog.running(target):
+            raise MirrorError(
+                f"A run is in progress in {root.name}.",
+                "Destroying the world would take the systems from under it.",
+                "Wait for the run to finish, or stop it, then destroy the world.",
+            )
+        return world_svc.destroy(target)
+
     @app.post(f"{api}/worlds/draft")
     def post_world_draft(body: Folder) -> worlds_svc.WorldDraftView:  # pyright: ignore[reportUnusedFunction]
         return worlds_svc.open_draft(holder.project, body.folder)

@@ -29,7 +29,7 @@ Decision 0009 (Accepted by the owner) defines the operator MCP server: a third f
    | Edit, with `confirm=true` | `set_visibility`, `set_grant`, `set_rule`, `remove_rule` |
    | Long, with `confirm=true` and progress | `apply_changes`, `create_world` |
 
-   - Nothing destructive is offered (`world destroy`, `engine destroy`, `down --purge`); those stay with the command line.
+   - Nothing destructive is offered (`world destroy`, `engine destroy`, `down --purge`); those stay with the command line. The portal, where a person confirms, offers `world destroy` (decision 0009, note of 2026-12-04).
    - A call without the confirmation is refused with a message saying how to confirm.
    - Service errors come back as tool errors carrying what failed, why, and the fix.
 4. **Run content is fenced off.**

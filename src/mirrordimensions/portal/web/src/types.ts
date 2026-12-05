@@ -386,6 +386,13 @@ export interface WorldEntry {
   current: boolean;
 }
 
+/** What destroying a world removed, and what it left because it is another world's. */
+export interface WorldDestroyed {
+  world: string;
+  left: string[];
+  sandbox_of: string;
+}
+
 export interface WorldDraft {
   seed: number;
   attempt: number;
