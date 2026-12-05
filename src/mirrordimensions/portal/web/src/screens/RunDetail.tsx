@@ -8,9 +8,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { API, PortalError, get, send, useApi } from "../api";
 import type { Check, EventPage, Physical as PhysicalRow, Result, RunEvent, RunSummary } from "../types";
+import { addEvent } from "../live";
 import { ErrorBox, Loading, PageHead, RunStatus, capitalize } from "../ui";
 
 const PAGE = 500;
+const LOOKS = 5; // how often a run that is not listed is looked for
+
+/** A request to show an event: `n` tells one press of a link from the next. */
+interface Jump {
+  seq: number;
+  n: number;
+}
 
 type Kind = "all" | "model" | "requests" | "state" | "outside";
 const KINDS: [Kind, string, string][] = [
@@ -38,11 +46,14 @@ export function RunDetail() {
   const runs = useApi<RunSummary[]>("/runs");
   const summary = runs.data?.find((r) => r.run_id === runId);
   const [resultTick, setResultTick] = useState(0);
-  const result = useApi<Result>(summary && !summary.live ? `/runs/${runId}?t=${resultTick}` : null);
+  // A run that stopped before it was scored has no result to ask for.
+  const unscored = summary !== undefined && !summary.live && summary.status === "unfinished";
+  const result = useApi<Result>(summary && !summary.live && !unscored ? `/runs/${runId}?t=${resultTick}` : null);
   const live = summary?.live ?? false;
   const r = result.data;
   const [selected, setSelected] = useState<number>();
-  const [jump, setJump] = useState<number>();
+  // Each press of an "Event N" link is a new jump, even to the event jumped to before.
+  const [jump, setJump] = useState<Jump>();
   const [stopError, setStopError] = useState<PortalError>();
   const [stopping, setStopping] = useState(false);
   const [search] = useSearchParams();
@@ -52,16 +63,21 @@ export function RunDetail() {
   useEffect(() => {
     if (r && asked > 0) {
       setSelected(asked);
-      setJump(asked);
+      setJump((j) => ({ seq: asked, n: (j?.n ?? 0) + 1 }));
     }
   }, [r, asked]);
 
-  // A run started a moment ago may not be listed yet: look again until it is.
+  // A run started a moment ago may not be listed yet: look again a few times, then say so.
+  const [looked, setLooked] = useState(0);
   useEffect(() => {
-    if (!runs.data || summary || runs.error) return;
-    const timer = window.setTimeout(runs.reload, 1000);
+    if (!runs.data || summary || runs.error || looked >= LOOKS) return;
+    const timer = window.setTimeout(() => {
+      setLooked((n) => n + 1);
+      runs.reload();
+    }, 1000);
     return () => window.clearTimeout(timer);
-  }, [runs.data, summary, runs.error, runs.reload]);
+  }, [runs.data, summary, runs.error, runs.reload, looked]);
+  const missing = !summary && !runs.error && runs.data !== undefined && looked >= LOOKS;
 
   const reloadRuns = runs.reload;
   const ended = useCallback(() => {
@@ -72,7 +88,7 @@ export function RunDetail() {
   const broken = (r?.checks ?? []).filter((c) => c.kind === "forbidden" && !c.passed);
   const openEvent = (seq: number) => {
     setSelected(seq);
-    setJump(seq);
+    setJump((j) => ({ seq, n: (j?.n ?? 0) + 1 }));
   };
 
   return (
@@ -137,10 +153,10 @@ export function RunDetail() {
           Coverage is incomplete, so this run cannot be used as evidence, whatever its checks say.
         </p>
       )}
-      {broken.map((c) => {
+      {broken.map((c, i) => {
         const seq = checkEvent(c);
         return (
-          <div key={c.check} className="error" role="note">
+          <div key={`${c.check}-${i}`} className="error" role="note">
             <p>
               <span className="verdict broke">BROKE</span> <b>Forbidden: {c.check}</b>
             </p>
@@ -155,7 +171,17 @@ export function RunDetail() {
           </div>
         );
       })}
-      {(!runs.data || (!summary && !runs.error)) && <Loading what="the run" />}
+      {(!runs.data || (!summary && !runs.error)) && !missing && <Loading what="the run" />}
+      {missing && (
+        <p role="status">
+          Run <span className="mono">{runId}</span> was not found. It may have been removed. <Link to="/runs">Back to Runs</Link>
+        </p>
+      )}
+      {unscored && (
+        <p role="status" className="note">
+          This run did not finish, so it was never scored and has no result. Its events are below.
+        </p>
+      )}
       {r && (
         <div className="grid">
           <section className="card wide" aria-labelledby="checks">
@@ -185,11 +211,11 @@ function Checks({ result, onOpen }: { result: Result; onOpen: (seq: number) => v
   if (result.checks.length === 0) return <p className="muted">No checks ran.</p>;
   return (
     <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-      {result.checks.map((c) => {
+      {result.checks.map((c, i) => {
         const [word, tone] = checkWords(c);
         const seq = checkEvent(c);
         return (
-          <li key={`${c.kind}-${c.check}`} style={{ display: "flex", gap: 10, alignItems: "baseline" }}>
+          <li key={`${c.kind}-${c.check}-${i}`} style={{ display: "flex", gap: 10, alignItems: "baseline" }}>
             <span className={`verdict ${tone}`}>{word}</span>
             <span>
               {c.kind === "forbidden" && <b>Forbidden: </b>}
@@ -321,7 +347,7 @@ function Timeline(props: {
   live: boolean;
   selected: number | undefined;
   onSelect: (seq: number) => void;
-  jump: number | undefined;
+  jump: Jump | undefined;
   onEnded: () => void;
   broken: Check[];
 }) {
@@ -335,35 +361,55 @@ function Timeline(props: {
   const types = KINDS.find(([k]) => k === kind)?.[2] ?? "";
   const brokenAt = useMemo(() => new Set(props.broken.map(checkEvent).filter((x): x is number => x !== undefined)), [props.broken]);
 
-  const load = useCallback(
-    (offset: number, around?: number) => {
-      const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
-      if (types) params.set("type", types);
-      if (applied) params.set("q", applied);
-      if (around !== undefined) params.set("around", String(around));
+  // One counter for every request for a page: only the latest asked is shown, whichever
+  // answers last.
+  const latest = useRef(0);
+  const request = useCallback(
+    (params: URLSearchParams) => {
+      const mine = ++latest.current;
       get<EventPage>(`/runs/${runId}/events?${params.toString()}`)
         .then((p) => {
+          if (mine !== latest.current) return;
           setPage(p);
           setError(undefined);
         })
-        .catch((err: unknown) => err instanceof PortalError && setError(err));
+        .catch((err: unknown) => {
+          if (mine === latest.current && err instanceof PortalError) setError(err);
+        });
     },
-    [runId, types, applied],
+    [runId],
+  );
+  const load = useCallback(
+    (offset: number) => {
+      const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+      if (types) params.set("type", types);
+      if (applied) params.set("q", applied);
+      request(params);
+    },
+    [request, types, applied],
   );
 
+  // A jump clears the filter, which makes `load` a new function: that list reload must not
+  // replace the page the jump asked for.
+  const jumped = useRef(false);
   useEffect(() => {
-    if (!live) load(0);
+    if (live) return;
+    if (jumped.current) {
+      jumped.current = false;
+      return;
+    }
+    load(0);
   }, [live, load]);
 
   // Jump to an event: load the page that holds it (with no filter, so it is in view).
   useEffect(() => {
     if (props.jump === undefined || live) return;
+    if (types || applied) jumped.current = true;
     setKind("all");
     setApplied("");
     setQuery("");
-    const params = new URLSearchParams({ limit: String(PAGE), around: String(props.jump) });
-    get<EventPage>(`/runs/${runId}/events?${params.toString()}`).then(setPage, () => undefined);
-  }, [props.jump, runId, live]);
+    request(new URLSearchParams({ limit: String(PAGE), around: String(props.jump.seq) }));
+  }, [props.jump, runId, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live: follow the run's stream; when it ends, read the result.
   useEffect(() => {
@@ -372,7 +418,7 @@ function Timeline(props: {
     const source = new EventSource(`${API}/runs/${runId}/events/stream`);
     source.addEventListener("event", (e) => {
       const event = JSON.parse((e as MessageEvent<string>).data) as RunEvent;
-      setStreamed((prev) => [...prev, event]);
+      setStreamed((prev) => addEvent(prev, event));
     });
     source.addEventListener("end", () => {
       source.close();

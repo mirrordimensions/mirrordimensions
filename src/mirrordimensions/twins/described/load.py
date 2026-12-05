@@ -90,6 +90,32 @@ def document(root: Path, app_id: str, described: dict[str, Any]) -> Any:
     return _description(_inside(root, str(described["spec"]), app_id))
 
 
+def _belonging(
+    c: dict[str, Any], app_id: str, collection: str, file: Any, rows: list[Any]
+) -> list[dict[str, Any]]:
+    """Records given for a collection, each tied to the record above it where the
+    collection lives under another: by the field that names it, or a `_parent` value.
+    One with neither would belong to nothing and be listed nowhere."""
+    out = [dict(r) for r in rows if isinstance(r, dict)]
+    parent = c.get("parent")
+    if not parent:
+        return out
+    field = parent.get("field") or "_parent"
+    for r in out:
+        ref = r.get(field, r.get("_parent"))
+        if ref is None:
+            raise MirrorError(
+                f"{app_id} has a record for {collection!r} in {file} that belongs to no "
+                f"{parent['collection']!r} record.",
+                f"{collection} lives under {parent['collection']}, and a record is listed "
+                "only through the one it belongs to.",
+                f"Give each record a {field!r} holding the id of its {parent['collection']} "
+                "record.",
+            )
+        r["_parent"] = str(ref)
+    return out
+
+
 def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
     """A described system as compiled, with what its records are to be made from."""
     name = str(described["spec"])
@@ -105,7 +131,9 @@ def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
                 "The file must be a list of records, for one of: " + ", ".join(known),
                 "Fix the collection's name or the file.",
             )
-        given[str(collection)] = [dict(r) for r in rows if isinstance(r, dict)]
+        given[str(collection)] = _belonging(
+            compiled["collections"][collection], app_id, str(collection), file, rows
+        )
     start: dict[str, list[dict[str, Any]]] = {}
     for collection, file in dict(described.get("start") or {}).items():
         rows = read_document(_inside(root, str(file), app_id))
@@ -114,6 +142,12 @@ def load(root: Path, app_id: str, described: dict[str, Any]) -> dict[str, Any]:
                 f"{app_id} starts {collection!r} from {file}, which cannot be used.",
                 "The file must be a list of records, for one of: " + ", ".join(known),
                 "Fix the collection's name or the file.",
+            )
+        if compiled["collections"][collection].get("parent"):
+            raise MirrorError(
+                f"{app_id} starts {collection!r} from {file}, but it lives under another record.",
+                "start: completes the records of a collection that stands alone.",
+                "Give them under data: instead, each with the id of the record it belongs to.",
             )
         start[str(collection)] = [dict(r) for r in rows if isinstance(r, dict)]
     counts = {str(k): int(v) for k, v in dict(described.get("records") or {}).items()}

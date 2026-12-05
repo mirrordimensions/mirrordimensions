@@ -187,14 +187,33 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Request-Id", secrets.token_hex(8))
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """Errors http.server raises before any handler (a malformed request line, a header
+        too long) in this service's own form, not the library's HTML page."""
+        names = {400: "invalid_request", 414: "invalid_request", 431: "invalid_request"}
+        self.close_connection = True
+        self.request_version = "HTTP/1.1"  # a request line too broken to name one is still answered
+        self._send(
+            code, {"error": names.get(code, "error"), "message": "The request is not valid."}
+        )
 
     def _error(self, status: int, code: str, message: str) -> None:
+        if self.headers.get("Content-Length") not in (None, "0") and not self._read:
+            self.close_connection = True  # a body left unread would be taken for the next request
         self._send(status, {"error": code, "message": message})
 
+    _read = False
+
     def _body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or 0)
-        if not length:
+        self._read = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return {"__invalid__": True}
+        if length <= 0:
             return {}
         try:
             data = json.loads(self.rfile.read(length))
@@ -208,15 +227,34 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self._route("POST")
 
+    # Every other verb meets the same routing and so the same answers an unknown path gets.
+    def do_PUT(self) -> None:
+        self._route("PUT")
+
+    def do_PATCH(self) -> None:
+        self._route("PATCH")
+
+    def do_DELETE(self) -> None:
+        self._route("DELETE")
+
+    def do_OPTIONS(self) -> None:
+        self._route("OPTIONS")
+
+    def do_HEAD(self) -> None:
+        self._route("HEAD")
+
     def _route(self, method: str) -> None:
         p = self.platform
+        self._read = False
         url = urllib.parse.urlsplit(self.path)
         parts = [x for x in url.path.split("/") if x]
         query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if parts == ["healthz"]:
             self._send(200, {"status": "ok"})
             return
-        if parts[:3] == ["api", "v1", "admin"]:
+        # The control plane's routes answer only to its token; to anyone else they do not
+        # exist, and are met as any unknown path is.
+        if parts[:3] == ["api", "v1", "admin"] and p.admin(self.headers.get("Authorization")):
             self._admin(method, parts[3:])
             return
         if parts[:2] != ["api", "v1"]:

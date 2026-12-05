@@ -45,6 +45,10 @@ class Output:
         if not self.quiet:
             print(text, file=self._stream())
 
+    def always(self, text: str) -> None:
+        """A line the person needs even with --quiet: an address or a token to sign in with."""
+        print(text, file=self._stream())
+
     def ok(self, text: str) -> None:
         stream = self._stream()
         if not self.quiet:

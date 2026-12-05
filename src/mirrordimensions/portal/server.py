@@ -176,12 +176,16 @@ def _recorded(root: Path) -> tuple[int, str | None]:
         return 0, None
 
 
+_STARTING = threading.Lock()
+
+
 def _start(job: BuildJob, what: str, work: Callable[[], Any]) -> BuildJob:
     """Run `work` in the background, recording its steps and its result or error."""
-    if job.running:
-        raise MirrorError(f"{what} is already under way.", "", "Wait for it to finish.")
-    job.running, job.steps, job.result, job.error = True, [], None, None
-    job.what, job.folder = what, ""
+    with _STARTING:  # requests run on several threads: two cannot both find it idle
+        if job.running:
+            raise MirrorError(f"{what} is already under way.", "", "Wait for it to finish.")
+        job.running, job.steps, job.result, job.error = True, [], None, None
+        job.what, job.folder = what, ""
 
     def run() -> None:
         try:
@@ -611,23 +615,31 @@ def _error(exc: MirrorError, status: int = 400) -> JSONResponse:
 def guard(token: str, port: int) -> Callable[[Request, Next], Awaitable[Response]]:
     """Every request: the Host header, the token, and the header changes must carry."""
     hosts = {f"{HOST}:{port}", f"localhost:{port}"}
+    # Cookies are kept per host, not per port: the port in the name keeps two portals on
+    # this computer from replacing each other's.
+    cookie = f"{COOKIE}_{port}"
+    secret = token.encode()
+
+    def same(given: str) -> bool:
+        # As bytes: a non-ASCII value is a wrong token, where `str` would raise.
+        return hmac.compare_digest(given.encode("utf-8", "replace"), secret)
 
     def authorized(request: Request) -> bool:
-        given = request.cookies.get(COOKIE, "")
+        given = request.cookies.get(cookie, "")
         header = request.headers.get("authorization", "")
         if header.lower().startswith("bearer "):
             given = header[7:]
-        return bool(given) and hmac.compare_digest(given, token)
+        return bool(given) and same(given)
 
     async def check(request: Request, call_next: Next) -> Response:
         if request.headers.get("host", "") not in hosts:
             return Response("Unknown host.", status_code=421)
         offered = request.query_params.get("token")
         if request.url.path == "/" and offered is not None:
-            if not hmac.compare_digest(offered, token):
+            if not same(offered):
                 return HTMLResponse(_LOCKED, status_code=401)
             response = Response(status_code=303, headers={"location": "/"})
-            response.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/")
+            response.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
             return response
         if not authorized(request):
             if request.url.path.startswith("/api/"):
@@ -826,6 +838,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
 
     @app.post(f"{api}/build")
     def post_build() -> BuildJob:  # pyright: ignore[reportUnusedFunction]
+        _quiet_engine()
         project = holder.project
         _start(
             job,
@@ -1595,6 +1608,14 @@ def _warm(project: Project) -> None:
         health_svc.health(project, containers=False)
 
 
+def _ours(marker: Path) -> bool:
+    """Whether the marker names this process: one a second portal wrote is not ours to remove."""
+    try:
+        return int(json.loads(marker.read_text(encoding="utf-8"))["pid"]) == os.getpid()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def serve(
     project: Project,
     *,
@@ -1605,18 +1626,37 @@ def serve(
 ) -> None:
     """Run the portal until interrupted."""
     token = token or secrets.token_urlsafe(24)
+    # One portal for a world: a second would replace the first's marker, and the egress
+    # check would then look for the portal at the wrong port.
+    other = sandbox_svc.running_portal_port(project)
+    if other is not None:
+        raise MirrorError(
+            f"A portal for {project.root.name} is already serving at http://{HOST}:{other}/.",
+            "Only one portal serves a world at a time.",
+            "Use that one (mirror portal printed its address with a token), or stop it first.",
+        )
     app = create_app(project, token, port)
     address = f"http://{HOST}:{port}/?token={token}"
     # A world's descriptions are read while the browser opens, not when the first page asks.
     threading.Thread(target=_warm, args=(project,), daemon=True).start()
     config = uvicorn.Config(app, host=HOST, port=port, log_level="warning", access_log=False)
     server = uvicorn.Server(config)
-    say(f"Portal for {project.root.name} at {address}")
-    say("Only this computer can reach it. Ctrl-C stops it.")
-    if open_browser:
-        webbrowser.open(address)
     marker = project.state_dir / sandbox_svc.PORTAL_FILE
-    write_text(marker, json.dumps({"port": port, "pid": os.getpid()}) + "\n", owner_only=True)
+    finished = threading.Event()
+
+    def announce() -> None:
+        # Only once the port is ours: a failed bind must leave no marker, and send no browser
+        # to an address another program may hold.
+        while not server.started:
+            if finished.wait(0.05):
+                return
+        write_text(marker, json.dumps({"port": port, "pid": os.getpid()}) + "\n", owner_only=True)
+        say(f"Portal for {project.root.name} at {address}")
+        say("Only this computer can reach it. Ctrl-C stops it.")
+        if open_browser:
+            webbrowser.open(address)
+
+    threading.Thread(target=announce, daemon=True).start()
     try:
         server.run()
     except OSError as exc:
@@ -1625,6 +1665,17 @@ def serve(
             str(exc),
             "Another program may use that port. Try: mirror portal --port <another>",
         ) from exc
+    except SystemExit as exc:  # uvicorn exits, rather than raises, when it cannot bind
+        if not server.started:
+            raise MirrorError(
+                f"The portal could not listen on {HOST}:{port}.",
+                "The port is in use, or this computer refused it.",
+                "Another program may use that port. Try: mirror portal --port <another>",
+            ) from exc
+        raise
     finally:
+        finished.set()
         current: PortalState = app.state.portal
-        (current.project.state_dir / sandbox_svc.PORTAL_FILE).unlink(missing_ok=True)
+        gone = current.project.state_dir / sandbox_svc.PORTAL_FILE
+        if _ours(gone):
+            gone.unlink(missing_ok=True)

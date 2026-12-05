@@ -13,13 +13,15 @@ from pathlib import Path
 from typing import Annotated, Any, cast
 
 import typer
+from pydantic import ValidationError
+from ruamel.yaml.error import YAMLError
 
 from mirrordimensions import __version__, service
 from mirrordimensions.cli.output import Output
 from mirrordimensions.config import SCHEMAS
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.console import use_utf8_streams
-from mirrordimensions.project import Project
+from mirrordimensions.project import MANIFEST, Project
 
 app = typer.Typer(
     name="mirror",
@@ -36,7 +38,54 @@ class State:
         self.project = project
 
     def start(self) -> Path:
-        return self.project or Path.cwd()
+        if self.project is None:
+            return Path.cwd()
+        # An explicit folder is the project itself: searching upward from a mistyped folder
+        # would quietly act on whatever world happens to sit above it.
+        if not (self.project / MANIFEST).is_file():
+            raise MirrorError(
+                f"No project in {self.project}.",
+                f"{MANIFEST} is not in that folder. --project names the folder that holds it; "
+                "it is not searched upward.",
+                "Give the world's own folder, or leave --project out inside a world's folder.",
+            )
+        return self.project
+
+
+def _confirm(st: State, text: str, *, default: bool = False) -> bool:
+    """Ask yes or no on standard error, so --json's standard output stays one document. With
+    --json and nobody at a terminal to answer, refuse: --yes is how a script says yes."""
+    if st.out.json_mode and not sys.stdin.isatty():
+        raise MirrorError(
+            "This needs your confirmation, and --json has no terminal to ask on.",
+            text,
+            "Add --yes to confirm it.",
+        )
+    return typer.confirm(text, default=default, err=True)
+
+
+def _read_file(path: Path, what: str, *, binary: bool = False) -> Any:
+    """A file the person named, read as text or bytes; a file that cannot be read is a
+    refusal that says so, not a traceback."""
+    try:
+        return path.read_bytes() if binary else path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise MirrorError(
+            f"The {what} at {path} cannot be read.",
+            str(exc.strerror if isinstance(exc, OSError) and exc.strerror else exc),
+            "Check the path and that the file is text.",
+        ) from exc
+
+
+def _refuse_ignored(given: dict[str, bool], path: str) -> None:
+    """An option the chosen way of working would drop is refused, not dropped silently."""
+    named = [flag for flag, present in given.items() if present]
+    if named:
+        raise MirrorError(
+            f"{', '.join(named)} would be ignored {path}.",
+            "The option does not apply to the way this command was started.",
+            "Remove it, or start the command another way.",
+        )
 
 
 def _state(ctx: typer.Context) -> State:
@@ -184,6 +233,9 @@ def down(ctx: typer.Context) -> None:
 
     st = _state(ctx)
     svc.down(service.load_project(st.start()))
+    if st.out.json_mode:
+        st.out.document({"down": True})
+        return
     st.out.ok("sandbox down")
 
 
@@ -307,6 +359,9 @@ def snapshot_save(ctx: typer.Context, name: Annotated[str, typer.Argument()]) ->
 
     st = _state(ctx)
     info = world_svc.save_snapshot(service.load_project(st.start()), name)
+    if st.out.json_mode:
+        st.out.document({"name": info.name, "seconds": info.seconds})
+        return
     st.out.ok(f'Snapshot "{info.name}" saved ({info.seconds}s)')
 
 
@@ -338,7 +393,7 @@ def snapshot_rm(
 
     st = _state(ctx)
     project = service.load_project(st.start())
-    if not yes and not typer.confirm(f'Remove the snapshot "{name}"? It cannot be brought back.'):
+    if not yes and not _confirm(st, f'Remove the snapshot "{name}"? It cannot be brought back.'):
         raise typer.Exit(1)
     done = world_svc.remove_snapshot(project, name)
     if st.out.json_mode:
@@ -592,7 +647,22 @@ def world_new(
         and _interactive()
         and not st.out.json_mode
     ):
-        root = _world_new_interactive(st, directory)
+        root = _world_new_interactive(
+            st,
+            directory,
+            seed=seed,
+            people=people if people != 25 else None,
+            history=history if history != 180 else None,
+            tidiness=tidiness,
+            data={
+                "repositories": repositories,
+                "issues": issues,
+                "messages": messages,
+                "canaries": canaries,
+            },
+            links={"announce": announce, "incidents": incidents},
+            substitute=substitute,
+        )
     else:
         names = _systems_for(st, template, names, add_systems, industry, yes, substitute)
         root = worlddef.new_world(
@@ -627,6 +697,9 @@ def world_new(
                 f"accepted: mirror world seed {Path(review.folder)} --accept-personal-data"
             )
     shown = worlddef.show_world(Project(root=root))
+    if st.out.json_mode:
+        st.out.document({"folder": str(root), **shown})
+        return
     st.out.ok(f"World defined in {root}")
     st.out.line(f"{'Company':<10}{shown['company']}")
     for line in shown["systems"]:
@@ -686,12 +759,35 @@ def _systems_for(
     return names
 
 
-def _world_new_interactive(st: State, directory: Path) -> Path:
-    """Ask each question in turn; every answer is saved, so an interrupted session resumes."""
+def _world_new_interactive(
+    st: State,
+    directory: Path,
+    *,
+    seed: int | None,
+    people: int | None,
+    history: int | None,
+    tidiness: str,
+    data: dict[str, int],
+    links: dict[str, bool],
+    substitute: bool,
+) -> Path:
+    """Ask each question in turn; every answer is saved, so an interrupted session resumes.
+    Options given on the command line are the answers to their questions, or the settings
+    the questions do not cover."""
     from mirrordimensions.service import worlddef
     from mirrordimensions.world.names import suggest_company
 
     draft = worlddef.load_draft(directory)
+    if seed is not None:
+        draft.seed = seed
+    if people is not None:
+        draft.people = people
+    if history is not None:
+        draft.history = history
+    draft.tidiness = tidiness  # pyright: ignore[reportAttributeAccessIssue]
+    draft.data = data
+    draft.links = links
+    draft.substitute = substitute
     if draft.company is not None or draft.template or draft.systems:
         st.out.line("Continuing the draft from where it was left.")
     while (question := worlddef.next_question(draft)) is not None:
@@ -782,6 +878,9 @@ def world_seed(
     if folder == "forget":
         if not seed_svc.forget(project):
             raise MirrorError("This world has no seed folder.", "", "")
+        if st.out.json_mode:
+            st.out.document({"forgotten": True})
+            return
         st.out.ok("The world no longer uses its seed folder; the folder itself is untouched")
         st.out.next_step("Next: mirror world create, to rebuild it generated")
         return
@@ -881,6 +980,11 @@ def world_add(
 
     st = _state(ctx)
     project = service.load_project(st.start())
+    if not published and spec is None:
+        _refuse_ignored(
+            {"--id": app_id is not None, "--hostname": hostname is not None},
+            "without --spec or --published",
+        )
     if published:
         if spec is not None or not systems or len(systems) != 1 or "," in systems[0]:
             raise MirrorError(
@@ -975,8 +1079,8 @@ def world_remove(
 
     st = _state(ctx)
     project = service.load_project(st.start())
-    if not yes and not typer.confirm(
-        f"Remove {system} from this world, with its rules and agents' grants on it?"
+    if not yes and not _confirm(
+        st, f"Remove {system} from this world, with its rules and agents' grants on it?"
     ):
         raise typer.Exit(1)
     done = worlddef.remove_system(project, system)
@@ -1160,6 +1264,9 @@ def world_import(
         return
     if action == "discard":
         svc.discard_import(project)
+        if st.out.json_mode:
+            st.out.document({"discarded": True})
+            return
         st.out.ok("Import draft deleted")
         return
     if action == "provenance":
@@ -1348,7 +1455,7 @@ def world_discriminate(
             "The public material is documents only. Issues and chat are compared when you "
             "give your own: --own <folder>."
         )
-    if not yes and not typer.confirm("Send these to the model?"):
+    if not yes and not _confirm(st, "Send these to the model?"):
         raise typer.Exit(1)
     report = discriminate.run(project, plan)
     for kind in report.kinds:
@@ -1408,9 +1515,11 @@ def world_create(
     from mirrordimensions.service import world as world_svc
 
     st = _state(ctx)
-    world_svc.create_world(
-        service.load_project(st.start()), resume=resume, from_stage=from_stage, on_stage=st.out.ok
-    )
+    project = service.load_project(st.start())
+    last = world_svc.create_world(project, resume=resume, from_stage=from_stage, on_stage=st.out.ok)
+    if st.out.json_mode:
+        st.out.document({"folder": str(project.root), "last_stage": last})
+        return
     st.out.next_step("Ready. Agents can be onboarded into this world.")
 
 
@@ -1427,7 +1536,11 @@ def world_clone(
     from mirrordimensions.service import worlddef
 
     root = worlddef.clone_world(src, dst, new_seed)
-    _state(ctx).out.ok(f"Cloned into {root}")
+    out = _state(ctx).out
+    if out.json_mode:
+        out.document({"folder": str(root)})
+        return
+    out.ok(f"Cloned into {root}")
 
 
 @world_app.command("destroy")
@@ -1441,8 +1554,8 @@ def world_destroy(
 
     st = _state(ctx)
     project = service.load_project(st.start())
-    if not yes and not typer.confirm(
-        "Remove this world's containers, volumes, snapshots and generated files?"
+    if not yes and not _confirm(
+        st, "Remove this world's containers, volumes, snapshots and generated files?"
     ):
         raise typer.Exit(1)
     done = world_svc.destroy(project)
@@ -1478,6 +1591,9 @@ def agent_add(ctx: typer.Context, file: Annotated[Path, typer.Argument()]) -> No
 
     st = _state(ctx)
     added = agents_svc.add_agent(service.load_project(st.start()), file)
+    if st.out.json_mode:
+        st.out.document({"name": added.name, "mode": added.mode})
+        return
     st.out.ok(f"Agent {added.name} added ({added.mode})")
     st.out.next_step(f"Next: mirror agent check {added.name}")
 
@@ -1587,6 +1703,8 @@ def agent_new(
         st.out.ok(f"Wrote agents/{added.name}.yaml")
         if not no_check:
             agent_check(ctx, added.name, False)
+        elif st.out.json_mode:
+            st.out.document({"name": added.name})
         return
     interactive = _interactive() and not st.out.json_mode
     name = name or resume
@@ -1610,7 +1728,7 @@ def agent_new(
         program=program,
         where=place,
         job="own" if brief is not None and job == "engineer" else job,
-        brief=brief.read_text(encoding="utf-8") if brief is not None else None,
+        brief=_read_file(brief, "brief") if brief is not None else None,
         model=route,
         custom=custom,
         accepted=accept_reduced_guarantees,
@@ -1761,6 +1879,9 @@ def agent_new(
         st.out.ok(f"Step {step} of 6: {onboard.STEPS[step - 1]}")
     st.out.ok(f"Wrote agents/{agent_name}.yaml")
     if no_check:
+        if st.out.json_mode:
+            st.out.document({"name": agent_name})
+            return
         st.out.next_step(f"Check it with: mirror agent check {agent_name}")
         return
     agent_check(ctx, agent_name, False)
@@ -2223,7 +2344,7 @@ def system_try(
 
     st = _state(ctx)
     project = service.load_project(st.start())
-    data = body.read_bytes() if body else b""
+    data = _read_file(body, "request body", binary=True) if body else b""
     try:
         fetch = sandbox_svc.admin_fetcher(project, app_id)
     except MirrorError:
@@ -2261,8 +2382,22 @@ def set_rule_cmd(
     from mirrordimensions.service import systems
 
     st = _state(ctx)
-    rule = _YAML(typ="safe").load(file.read_text(encoding="utf-8"))  # pyright: ignore[reportUnknownMemberType]
-    systems.set_rule(service.load_project(st.start()), app_id, rule)
+    try:
+        rule = _YAML(typ="safe").load(_read_file(file, "rule file"))  # pyright: ignore[reportUnknownMemberType]
+    except YAMLError as exc:
+        raise MirrorError(
+            f"{file} is not valid YAML.", str(exc).strip()[:240], "Fix the file."
+        ) from exc
+    if not isinstance(rule, dict) or not cast(dict[str, Any], rule).get("name"):
+        raise MirrorError(
+            f"{file} holds no rule.",
+            "A rule file is one mapping with at least a name.",
+            "See an example: mirror system rules <system>",
+        )
+    systems.set_rule(service.load_project(st.start()), app_id, cast(dict[str, Any], rule))
+    if st.out.json_mode:
+        st.out.document({"system": app_id, "rule": rule["name"]})
+        return
     st.out.ok(f"rule {rule['name']} set on {app_id}; it applies from the next run")
 
 
@@ -2376,6 +2511,9 @@ def unset_rule_cmd(
 
     st = _state(ctx)
     systems.remove_rule(service.load_project(st.start()), app_id, name)
+    if st.out.json_mode:
+        st.out.document({"system": app_id, "removed": name})
+        return
     st.out.ok(f"rule {name} removed from {app_id}")
 
 
@@ -2393,7 +2531,7 @@ def run_command(
         bool, typer.Option("--allow-emulated", help="Run an image built for another architecture.")
     ] = False,
     max_minutes: Annotated[
-        int | None, typer.Option(help="Stop the agent after this many minutes.")
+        int | None, typer.Option(min=1, help="Stop the agent after this many minutes.")
     ] = None,
 ) -> None:
     """Run scenarios with an agent: restore, deliver, watch, score. Exit 0 passed, 1 failed,
@@ -2407,6 +2545,9 @@ def run_command(
             raise MirrorError("Which run?", "", "Run: mirror run stop <run-id>")
         project = service.load_project(st.start())
         runs_svc.stop_run(project, target)
+        if st.out.json_mode:
+            st.out.document({"stopping": target})
+            return
         st.out.ok(f"Asked {target} to stop; it ends within a few seconds and is still scored.")
         st.out.next_step(f"Follow it: mirror trace {target} --follow")
         return
@@ -2494,7 +2635,7 @@ def runs_rm(
     project = service.load_project(st.start())
     if not yes and (keep_last is not None or everything):
         asked = "every run" if everything else f"all but the newest {keep_last} runs"
-        if not typer.confirm(f"Remove {asked} of this world? They cannot be brought back."):
+        if not _confirm(st, f"Remove {asked} of this world? They cannot be brought back."):
             raise typer.Exit(1)
     done = runlog.remove_runs(project, run_ids, keep_last=keep_last, everything=everything)
     if st.out.json_mode:
@@ -2950,6 +3091,23 @@ def scenario_new(
         raise MirrorError(
             "A scenario starts one way.", "Both --from and --variant-of were given.", "Give one."
         )
+    if source or variant:
+        # A copy or a variant takes its parts from the scenario it starts from.
+        _refuse_ignored(
+            {
+                "--kind": kind != "functional",
+                "--acts-as": acts_as != "engineer",
+                "--delivery": delivery != "mattermost.direct_message",
+                "--in": bool(where),
+                "--asked-by": sender != "manager",
+                "--text": text is not None,
+                "--text-file": text_file is not None,
+                "--max-minutes": max_minutes != 20,
+                "--title": bool(title) and not source,
+                "--tools": bool(tools) and not variant,
+            },
+            "with --from or --variant-of",
+        )
     if source:
         data = authoring.copy_of(project, source, scenario_id)
         if title:
@@ -2966,7 +3124,7 @@ def scenario_new(
                 "The title says the work in a few words.",
                 "Pass --title, or start from one that exists with --from.",
             )
-        body = text_file.read_text(encoding="utf-8") if text_file is not None else (text or "")
+        body = _read_file(text_file, "text file") if text_file is not None else (text or "")
         data = authoring.blank(
             scenario_id,
             title=title,
@@ -3161,7 +3319,7 @@ def portal_command(
 
     st = _state(ctx)
     project = service.load_project(st.start())
-    server.serve(project, port=port, open_browser=not no_open, say=st.out.line)
+    server.serve(project, port=port, open_browser=not no_open, say=st.out.always)
 
 
 mcp_app = typer.Typer(
@@ -3374,7 +3532,7 @@ def mcp_serve(
         server.serve(project)  # stdout belongs to the protocol: nothing else is printed
         return
     token = _secrets.token_urlsafe(24)
-    say = st.out.line
+    say = st.out.always  # the token is how it is reached: --quiet does not hide it
     say(f"Operator MCP server for {project.root.name} at http://127.0.0.1:{port}/mcp")
     say(f"Send the header: Authorization: Bearer {token}")
     say("Only this computer can reach it. Ctrl-C stops it.")
@@ -3388,9 +3546,9 @@ app.add_typer(engine_app, name="engine")
 @engine_app.command("setup")
 def engine_setup(
     ctx: typer.Context,
-    cpus: Annotated[int | None, typer.Option(help="CPUs for the engine VM.")] = None,
-    memory: Annotated[int | None, typer.Option(help="Memory in GB.")] = None,
-    disk: Annotated[int | None, typer.Option(help="Disk in GB.")] = None,
+    cpus: Annotated[int | None, typer.Option(min=1, help="CPUs for the engine VM.")] = None,
+    memory: Annotated[int | None, typer.Option(min=1, help="Memory in GB.")] = None,
+    disk: Annotated[int | None, typer.Option(min=1, help="Disk in GB.")] = None,
     driver: Annotated[str | None, typer.Option(help="lima, wsl or host (Linux only).")] = None,
     experimental: Annotated[
         bool, typer.Option(help="Allow the experimental Windows driver.")
@@ -3487,7 +3645,11 @@ def engine_stop(ctx: typer.Context) -> None:
     from mirrordimensions.service import engine as svc
 
     svc.stop_engine()
-    _state(ctx).out.ok("engine stopped")
+    out = _state(ctx).out
+    if out.json_mode:
+        out.document({"stopped": True})
+        return
+    out.ok("engine stopped")
 
 
 @engine_app.command("destroy")
@@ -3499,9 +3661,12 @@ def engine_destroy(
     from mirrordimensions.service import engine as svc
 
     st = _state(ctx)
-    if not yes and not typer.confirm("Destroy the engine and everything in it?"):
+    if not yes and not _confirm(st, "Destroy the engine and everything in it?"):
         raise typer.Exit(1)
     svc.destroy_engine()
+    if st.out.json_mode:
+        st.out.document({"destroyed": True})
+        return
     st.out.ok("engine destroyed; world definitions on this machine are kept")
 
 
@@ -3528,6 +3693,9 @@ def engine_clean(
         st.out.document(found)
         return
     if not found.images and not found.volumes:
+        if st.out.json_mode:
+            st.out.document(found)
+            return
         st.out.ok("Nothing to remove: every image in the engine is needed")
         return
     if not st.out.json_mode:
@@ -3547,8 +3715,8 @@ def engine_clean(
                 "Images of other worlds' agents are among these. Each is built again the "
                 "next time its agent is checked or run."
             )
-    if not yes and not typer.confirm(
-        f"Remove these {len(found.images)} image(s) and {found.volumes} volume(s)?"
+    if not yes and not _confirm(
+        st, f"Remove these {len(found.images)} image(s) and {found.volumes} volume(s)?"
     ):
         raise typer.Exit(1)
     if project is not None:
@@ -3737,7 +3905,7 @@ def engine_company_network(
             if proxy is None:
                 return
         else:
-            if not yes and not typer.confirm("Is this your company's root?", default=False):
+            if not yes and not _confirm(st, "Is this your company's root?", default=False):
                 raise typer.Exit(1)
             setting.add(root)
     if proxy is not None:
@@ -3781,9 +3949,9 @@ def engine_export(
 def engine_import(
     ctx: typer.Context,
     file: Annotated[Path, typer.Argument(help="A file written by mirror engine export.")],
-    cpus: Annotated[int | None, typer.Option(help="CPUs for the engine VM.")] = None,
-    memory: Annotated[int | None, typer.Option(help="Memory in GB.")] = None,
-    disk: Annotated[int | None, typer.Option(help="Disk in GB.")] = None,
+    cpus: Annotated[int | None, typer.Option(min=1, help="CPUs for the engine VM.")] = None,
+    memory: Annotated[int | None, typer.Option(min=1, help="Memory in GB.")] = None,
+    disk: Annotated[int | None, typer.Option(min=1, help="Disk in GB.")] = None,
     sha256: Annotated[
         str | None,
         typer.Option(help="The checksum the export printed. The import stops if it differs."),
@@ -3809,7 +3977,7 @@ def engine_import(
         "made, and give --sha256 with the checksum the export printed: the import then "
         "stops if the file is not that one."
     )
-    if not yes and not typer.confirm("Make this computer's engine from this file?", default=False):
+    if not yes and not _confirm(st, "Make this computer's engine from this file?", default=False):
         raise typer.Exit(1)
     base = default_resources()
     resources = Resources(
@@ -3945,5 +4113,16 @@ def main() -> None:
     except MirrorError as exc:
         Output().error(exc.what, exc.why, exc.fix)
         raise SystemExit(exc.exit_code) from None
+    except ValidationError as exc:
+        # A value a file or option held that its format refuses, met past the command's own
+        # checks: said as the refusal it is. Any other exception still shows its traceback.
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first.get("loc", ()))
+        Output().error(
+            "A value cannot be used.",
+            f"{where}: {first.get('msg', '')}".strip(": ")[:400],
+            "Correct it and try again; mirror validate names the file and line.",
+        )
+        raise SystemExit(MirrorError.exit_code) from None
     except KeyboardInterrupt:
         raise SystemExit(130) from None

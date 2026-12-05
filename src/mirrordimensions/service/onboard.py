@@ -75,8 +75,35 @@ class AgentDraft(BaseModel):
         return self.step > len(STEPS)
 
 
+def _check_name(name: str) -> None:
+    """An agent's name is a file name: refuse one that could name a place outside agents/."""
+    try:
+        Agent.model_validate({"name": name, "mode": "hosted", "status": "draft", "step": 1})
+    except ValidationError as exc:
+        raise MirrorError(
+            f"{name!r} cannot be an agent's name.",
+            "A name is lower-case letters, digits and hyphens, and starts with a letter.",
+            "Choose another, such as support-bot.",
+        ) from exc
+
+
 def _path(project: Project, name: str) -> Path:
+    _check_name(name)
     return project.agents_dir / f"{name}.yaml"
+
+
+def _valid_route(route: dict[str, Any]) -> None:
+    try:
+        ModelRoute.model_validate(route)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        raise MirrorError(
+            "That does not make a valid model route.",
+            f"{where}: {str(first.get('msg', '')).removeprefix('Value error, ')}".strip(": "),
+            "Give the host as a name only, without https://; a credential variable is a "
+            "name such as OPENAI_API_KEY; hosted tools are block, flag or allow.",
+        ) from exc
 
 
 def _dump(fields: dict[str, Any]) -> str:
@@ -130,6 +157,7 @@ def draft_agent(
     image's files are written into the world and the draft begins with what is known about
     it. Desktop: the app stays on this computer and the draft is a remote agent that comes
     in through `mirror world connect`."""
+    _check_name(name)
     existing = load_draft(project, name)
     if existing is not None:
         was = existing.fields.get("program")
@@ -145,7 +173,6 @@ def draft_agent(
                 f"remove agents/{name}.yaml first.",
             )
         return existing
-    Agent.model_validate({"name": name, "mode": "hosted", "status": "draft", "step": 1})
     if program and where == "desktop":
         fields = {"mode": "remote", "via": "local", "program": program, **(fields or {})}
         if accepted:
@@ -343,14 +370,7 @@ def add_model_route(
     if where == "cloud" and service:
         route = model_services.get(service).route(name, host, credential_env, scheme, base_path)
         route["hosted_tools"] = hosted_tools
-        try:
-            ModelRoute.model_validate(route)
-        except ValueError as exc:
-            raise MirrorError(
-                "That does not make a valid model route.",
-                str(exc).splitlines()[-1].strip(),
-                "Give the host as a name only, without https://.",
-            ) from exc
+        _valid_route(route)
         found = next((m for m in _manifest(project).models if m.host == route["host"]), None)
         if found is not None:
             return found.name
@@ -407,7 +427,7 @@ def add_model_route(
             "",
             "Choose cloud, self-hosted, in-sandbox or none.",
         )
-    ModelRoute.model_validate(route)
+    _valid_route(route)
     existing = next((m for m in _manifest(project).models if m.host == route["host"]), None)
     if existing is not None:
         return existing.name
@@ -436,14 +456,7 @@ def add_service_route(
 
     service = model_services.get(service_id)
     route = service.route(name, host, key_env, scheme, base_path)
-    try:
-        ModelRoute.model_validate(route)
-    except ValueError as exc:
-        raise MirrorError(
-            "That does not make a valid model route.",
-            str(exc).splitlines()[-1].strip() if str(exc) else "",
-            "Check --host (a host name, without https://) and --base-path (like /api/v1).",
-        ) from exc
+    _valid_route(route)
     for existing in _manifest(project).models:
         if existing.name == route["name"] or existing.host == route["host"]:
             same = "name" if existing.name == route["name"] else "host"

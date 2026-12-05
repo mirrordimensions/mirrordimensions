@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
+import secrets
 import stat
 import subprocess
+import time
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.info import is_windows
@@ -29,30 +33,71 @@ _WIDE_PRINCIPALS = (
 )
 
 
+def read_json(path: Path, fix: str = "") -> Any:
+    """Read a JSON state file. One that cannot be read (a crash left it cut short, or it was
+    edited) is said as a refusal naming the file, not as a traceback."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise MirrorError(
+            f"{path.name} cannot be read.",
+            f"{path} is not valid JSON ({str(exc)[:120]}); a stop part-way through writing it "
+            "can leave it so.",
+            fix or f"Remove {path}, then run the command again.",
+        ) from exc
+
+
 def to_lf(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def write_text(path: Path, text: str, *, owner_only: bool = False) -> None:
-    """Write `text` as UTF-8 with `\\n` line endings."""
+def _write_atomic(path: Path, data: bytes, *, owner_only: bool) -> None:
+    """Write beside the target, then replace it, so a crash leaves the old file or the new
+    one and never a truncated one. With `owner_only` the file is created 0600 from the
+    start on POSIX, so its content is never readable by others, and restricted before it
+    is put in place on Windows."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(to_lf(text).encode("utf-8"))
-    if owner_only:
-        set_owner_only(path)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(
+        tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), _mode(owner_only)
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if owner_only:
+            set_owner_only(tmp)
+        _replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _mode(owner_only: bool) -> int:
+    return 0o600 if owner_only else 0o666  # the umask trims the latter, as for any new file
+
+
+def _replace(source: Path, target: Path) -> None:
+    # Windows refuses to replace a file another process has open for a moment (a scanner,
+    # a reader); a few short retries ride that out.
+    for attempt in range(5):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == 4 or not is_windows():
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def write_text(path: Path, text: str, *, owner_only: bool = False) -> None:
+    """Write `text` as UTF-8 with `\\n` line endings, all or nothing."""
+    _write_atomic(path, to_lf(text).encode("utf-8"), owner_only=owner_only)
 
 
 def write_bytes(path: Path, data: bytes, *, owner_only: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if owner_only and not is_windows():
-        # Create with the final mode so the content is never readable by others.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.chmod(path, 0o600)
-        return
-    path.write_bytes(data)
-    if owner_only:
-        set_owner_only(path)
+    _write_atomic(path, data, owner_only=owner_only)
 
 
 def make_dir(path: Path, *, owner_only: bool = False) -> None:

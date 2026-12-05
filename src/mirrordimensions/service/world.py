@@ -16,7 +16,7 @@ from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.awake import keep_awake
-from mirrordimensions.hostos.files import write_text
+from mirrordimensions.hostos.files import read_json, write_text
 from mirrordimensions.hostos.lock import ProjectLock
 from mirrordimensions.network import sandbox
 from mirrordimensions.network.certs import ensure_leaves
@@ -148,7 +148,9 @@ class _Run:
         self.digest = hashlib.sha256(self.text.encode()).hexdigest()[:16]
         self.state_path = project.state_dir / "build.json"
         self.state: dict[str, Any] = (
-            json.loads(self.state_path.read_text(encoding="utf-8"))
+            read_json(
+                self.state_path, f"Remove {self.state_path}, then: mirror world create --resume"
+            )
             if self.state_path.is_file()
             else {}
         )
@@ -356,6 +358,8 @@ def dumps(docker: Docker, plan: sandbox.Plan, project: Project) -> dict[str, Any
 
 
 def save_snapshot(project: Project, name: str) -> snap.SnapshotInfo:
+    index = project.state_dir / "snapshots" / "index.json"
+    snap.check_new_name(name, list(snap.read_index(index)))
     manifest = _manifest(project)
     plan = project_plan(project, manifest)
     docker, *_ = _docker()
@@ -363,20 +367,16 @@ def save_snapshot(project: Project, name: str) -> snap.SnapshotInfo:
     with ProjectLock(project.state_dir, "snapshot"), engine_in_use(project, "snapshot"):
         before = _dumps(docker, plan, secrets)
         containers, vols = _containers_and_volumes(plan, secrets)
-        info = snap.save(
-            docker,
-            name,
-            vols,
-            containers,
-            project.state_dir / "snapshots" / "index.json",
-            plan.world,
-        )
-        write_text(
-            project.state_dir / "snapshots" / f"{name}.dump.json",
-            json.dumps(before, sort_keys=True) + "\n",
-            owner_only=True,
-        )
-        _start_twins(docker, plan, secrets)
+        try:
+            info = snap.save(docker, name, vols, containers, index, plan.world)
+            write_text(
+                project.state_dir / "snapshots" / f"{name}.dump.json",
+                json.dumps(before, sort_keys=True) + "\n",
+                owner_only=True,
+            )
+        finally:
+            # Saving stops the twins; a save that failed must not leave the world down.
+            _start_twins(docker, plan, secrets)
     return info
 
 
@@ -388,7 +388,7 @@ def list_snapshots(project: Project) -> dict[str, dict[str, Any]]:
 def remove_snapshot(project: Project, name: str) -> snap.Removed:
     """Remove a named snapshot and its volumes in the engine. Never `base`: every run
     starts from it, and only building the world makes it again."""
-    if name == snap.BASE:
+    if name.casefold() == snap.BASE:
         raise MirrorError(
             "The base snapshot is not removed on its own.",
             "Every run starts from it, and only building the world makes it.",
@@ -507,7 +507,9 @@ def create_world(
         )
     record_path = project.state_dir / "create.json"
     record: dict[str, Any] = (
-        json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else {}
+        read_json(record_path, f"Remove {record_path}, then: mirror world create")
+        if record_path.is_file()
+        else {}
     )
     start = worlddef.resume_stage(
         record, worlddef.project_hash(project, manifest), resume, from_stage
@@ -543,6 +545,11 @@ def create_world(
         # From stage 2 the systems start over: setting up a system that is already seeded
         # leaves traces (Mattermost writes audit entries) that seeding would have removed.
         run = _Run(project, force=start <= 2 and bool(record), on_step=None)
+        if 2 < start <= 4 and run.state and run.fresh:
+            # A data-only change generates a different company, but what is loaded is the
+            # old one, and loading again on top of it would add to it. Start the systems
+            # over, as `mirror apply` does (stage 2 purges when the world differs).
+            start = 2
         stages = [*run.stages(), checks, lambda: None]
         return run_stages(
             stages,

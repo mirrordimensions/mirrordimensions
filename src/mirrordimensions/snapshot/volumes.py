@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from pydantic import BaseModel
 
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.errors import MirrorError
-from mirrordimensions.hostos.files import write_text
+from mirrordimensions.hostos.files import read_json, write_text
 
 WORLD_LABEL = "com.mirrordimensions.world"  # as on the sandbox's containers
 BASE = "base"  # the snapshot every run starts from
@@ -71,8 +72,41 @@ def _copy(docker: Docker, source: str, target: str) -> str:
     return result.output.strip().splitlines()[-1] if result.output.strip() else ""
 
 
+_NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
+
+
+def check_new_name(name: str, existing: list[str]) -> None:
+    """Refuse a name a user may not save a snapshot under. The name goes into engine volume
+    names and file names, which differ in case rules by host, and `base` is the one every
+    run starts from: only building the world makes it."""
+    if name.casefold() == BASE:
+        raise MirrorError(
+            "The base snapshot is not saved over.",
+            "Every run starts from it, and only building the world makes it.",
+            "Save under another name: mirror snapshot save <name>",
+        )
+    if not _NAME.fullmatch(name):
+        raise MirrorError(
+            f"{name!r} cannot be a snapshot's name.",
+            "A name is lowercase letters, digits and dashes, starting with a letter, "
+            "at most 31 characters.",
+            "Choose another: mirror snapshot save before-cleanup",
+        )
+    clash = next((n for n in existing if n.casefold() == name.casefold() and n != name), None)
+    if clash:
+        raise MirrorError(
+            f"{name!r} is the same name as the snapshot {clash!r} ignoring case.",
+            "macOS and Windows cannot hold files whose names differ only in case.",
+            "Choose another name.",
+        )
+
+
 def read_index(index: Path) -> dict[str, Any]:
-    return json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
+    return (
+        read_json(index, f"Remove {index} and build the world again: mirror world create")
+        if index.is_file()
+        else {}
+    )
 
 
 def _owner(docker: Docker, volume: str) -> str | None:
@@ -104,6 +138,11 @@ def save(
     started = time.time()
     for c in containers:
         docker.stop(c)
+    # Drop the old entry first: a copy that fails half-way would leave it pointing at
+    # volumes that are part old, part new. A save that fails then leaves no snapshot.
+    current = read_index(index)
+    if current.pop(name, None) is not None:
+        write_text(index, json.dumps(current, indent=2, sort_keys=True) + "\n")
     for v in volumes:
         _claim(docker, snapshot_volume(name, v), world)
     digests = [_copy(docker, v, snapshot_volume(name, v)) for v in volumes]

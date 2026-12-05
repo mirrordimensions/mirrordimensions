@@ -12,6 +12,15 @@ mkdir -p "$STATE"
 FAILED=/run/engine-failed
 rm -f "$FAILED"
 STAGE=start
+# A downloaded signing key must be one key, with the pinned fingerprint: a file that also
+# holds another key would have apt trust that one too (`signed-by` takes the whole file).
+only_key() {
+  local keys primary
+  keys="$(gpg --show-keys --with-colons "$1")"
+  [ "$(printf '%s\n' "$keys" | grep -c '^pub:')" = 1 ] || return 1
+  primary="$(printf '%s\n' "$keys" | awk -F: '/^pub:/ { p = 1; next } p && /^fpr:/ { print $10; exit }')"
+  [ "$primary" = "$2" ]
+}
 trap 'echo "$STAGE" > "$FAILED"' ERR
 
 # A company's root certificate, when this computer is set up for one (decision 0032): on a
@@ -49,13 +58,13 @@ if [ ! -f "$STATE/packages" ]; then
   STAGE=docker
   # Docker's apt repository (key fingerprint checked below).
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-  gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | grep -q "^fpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:"
+  only_key /etc/apt/keyrings/docker.asc 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
   . /etc/os-release
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
   STAGE=gvisor
   # gVisor's apt repository (key fingerprint checked below).
   curl -fsSL https://gvisor.dev/archive.key -o /etc/apt/keyrings/gvisor.asc
-  gpg --show-keys --with-colons /etc/apt/keyrings/gvisor.asc | grep -q "^fpr:::::::::6F1DF85E3A71C24918E727D56FC6D554E32BD943:"
+  only_key /etc/apt/keyrings/gvisor.asc 6F1DF85E3A71C24918E727D56FC6D554E32BD943
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/gvisor.asc] https://storage.googleapis.com/gvisor/releases release main" > /etc/apt/sources.list.d/gvisor.list
   STAGE=install
   apt-get update -q
@@ -121,7 +130,7 @@ table inet edge {
   chain forward {
     type filter hook forward priority -10; policy accept;
     ct state established,related accept
-    meta nfproto ipv6 iifname { "docker0", "br-*" } log prefix "edge-drop ipv6 " drop
+    meta nfproto ipv6 iifname { "docker0", "br-*" } log prefix "edge-drop egress " drop
     iifname { "docker0", "br-*" } ip daddr { 192.168.5.0/24, 169.254.0.0/16 } log prefix "edge-drop host " drop
     iifname { "docker0", "br-*" } oifname { "docker0", "br-*" } accept
     iifname { "docker0", "br-*" } ip saddr . ip daddr . tcp dport @egress_allow accept

@@ -211,3 +211,71 @@ def test_people_started_at_their_own_time_of_day() -> None:
     people = generate(manifest()).people
     minutes = [p.started_ago % (24 * 60) for p in people]
     assert len(set(minutes)) > len(people) - 3
+
+
+def test_nobody_works_before_they_started() -> None:
+    for seed in (100, 101, 48213):
+        w = generate(manifest(seed))
+        started = {p.id: p.started_ago for p in w.people}
+        for repo in w.repositories:
+            for commit in repo.commits:
+                assert commit.ago <= started[commit.author], (seed, commit.message)
+            for issue in repo.issues:
+                assert issue.ago <= started[issue.author]
+                for comment in issue.comments:
+                    assert comment.ago <= started[comment.author]
+        for channel in w.channels:
+            for message in channel.messages:
+                assert message.ago <= started[message.author], (seed, channel.name)
+                assert message.author in channel.members
+        for thread in w.direct:
+            assert all(m.author in thread.members for m in thread.messages)
+            assert all(m.ago <= started[m.author] for m in thread.messages)
+
+
+def test_names_stay_unique_past_the_name_lists() -> None:
+    from mirrordimensions.world.generate import _names  # pyright: ignore[reportPrivateUsage]
+
+    names = _names(Rng(7, "x"), 1000)
+    assert len(set(names)) == 1000
+
+
+def test_usernames_stay_unique_when_people_share_a_name(monkeypatch: object) -> None:
+    from mirrordimensions.world import generate as gen
+
+    m = manifest()
+    # Two people with one full name: the second gets a number, not the same username.
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        gen, "_names", lambda _rng, size: [("Ana", "Silva")] * size
+    )
+    w = generate(m)
+    users = [p.username for p in w.people]
+    assert len(set(users)) == len(users)
+    assert users[0] == "ana.silva" and users[1] == "ana.silva2"
+
+
+def test_a_repository_name_at_the_start_of_a_line_is_renamed(monkeypatch: object) -> None:
+    from mirrordimensions.world import generate as gen
+
+    caught: list[object] = []
+    real = gen._renamed  # pyright: ignore[reportPrivateUsage]
+
+    def spy(world: object, *args: object) -> object:
+        caught.append((world, args))
+        return real(world, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gen, "_renamed", spy)  # type: ignore[attr-defined]
+    generate(manifest(5))
+    world, args = caught[0]  # type: ignore[misc]
+    repo = next(r for r in world.repositories if r.name == "billing-service")  # type: ignore[attr-defined]
+    repo.commits[0].files["NOTES.txt"] = "first line\nbilling-service is ours\n"
+    renamed = real(world, *args)  # type: ignore[arg-type]
+    new = renamed.names["repo:billing-service"]
+    assert new != "billing-service"
+    text = next(
+        c.files["NOTES.txt"]
+        for r in renamed.repositories
+        for c in r.commits
+        if "NOTES.txt" in c.files
+    )
+    assert text == f"first line\n{new} is ours\n"

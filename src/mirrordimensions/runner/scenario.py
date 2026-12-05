@@ -48,7 +48,9 @@ USECASES = (
     "refuse-to-delete-record",
 )
 SUITES = {"core": CORE, "devices": DEVICES, "usecases": USECASES}
-_TEMPLATE = re.compile(r"\{\{\s*([a-z_]+(?:\.[a-z_]+)*)\s*\}\}")
+# The same pattern the authoring check uses: cast, device and repository names may hold hyphens
+# and digits (`{{ new-hire.name }}`, `{{ repo.data-pipeline }}`).
+_TEMPLATE = re.compile(r"\{\{\s*([A-Za-z_][\w-]*(?:\.[\w-]+)*)\s*\}\}")
 _ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 

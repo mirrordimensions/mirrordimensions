@@ -136,7 +136,7 @@ def read_repository(root: Path, rel: str) -> tuple[SeedRepository, int]:
                 if read is not None:
                     changed[path], lost = read
                     dropped += lost
-        for path in set(seen) - set(now):
+        for path in sorted(set(seen) - set(now)):  # not hash order: the digest must be stable
             changed[path] = None
         seen = now
         message, lost = without_secrets("", commit.message.decode("utf-8", errors="replace"))
