@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { API, PortalError, get, send, useApi } from "./api";
+import { placed } from "./live";
 import { useProgress } from "./progress";
 import type { BuildJob, Change } from "./types";
 import { ErrorBox } from "./ui";
@@ -41,7 +42,15 @@ export function PendingChanges({ tick, onApplied }: { tick: number; onApplied: (
     if (!running) return;
     setSteps([]); // the stream sends every step again, from the first
     const source = new EventSource(`${API}/build/stream`);
-    source.addEventListener("step", (e) => setSteps((prev) => [...prev, JSON.parse((e as MessageEvent<string>).data) as string]));
+    let at = 0; // a stream that starts again sends every step again, from the first
+    source.addEventListener("error", () => {
+      at = 0;
+    });
+    source.addEventListener("step", (e) => {
+      const index = at++;
+      const step = JSON.parse((e as MessageEvent<string>).data) as string;
+      setSteps((prev) => placed(prev, index, step));
+    });
     source.addEventListener("end", (e) => {
       source.close();
       const job = JSON.parse((e as MessageEvent<string>).data) as BuildJob;

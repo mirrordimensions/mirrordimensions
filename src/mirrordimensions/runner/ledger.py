@@ -78,6 +78,16 @@ def _snippets(body: bytes) -> list[str]:
     return out
 
 
+def _forms(snippet: str) -> tuple[str, ...]:
+    """A snippet as written and as a JSON string holds it: a request body escapes newlines,
+    quotes and (often) non-ASCII text, so the plain text never appears in it."""
+    return (
+        snippet,
+        json.dumps(snippet)[1:-1],
+        json.dumps(snippet, ensure_ascii=False)[1:-1],
+    )
+
+
 def build(
     events: list[dict[str, Any]],
     clients: set[str],
@@ -140,7 +150,7 @@ def build(
                     lr.events.append(seq)
     for seq, text in model_requests:
         for resource, snippets in texts.items():
-            if any(s in text for s in snippets):
+            if any(form in text for s in snippets for form in _forms(s)):
                 rows[resource].model = True
                 rows[resource].events.append(seq)
     return [r.as_dict() for r in sorted(rows.values(), key=lambda r: (min(r.events), r.resource))]

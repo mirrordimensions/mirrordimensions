@@ -489,6 +489,17 @@ class Docker:
         """Files added, changed or deleted in a container since it was created."""
         return list(self._client.api.diff(name) or [])
 
+    def containers_labeled(self, key: str, value: str) -> list[str]:
+        """The names of every container, running or not, whose label `key` is exactly `value`."""
+        found: list[dict[str, Any]] = self._client.api.containers(
+            all=True, filters={"label": [f"{key}={value}"]}
+        )
+        return [
+            str(c["Names"][0]).lstrip("/")
+            for c in found
+            if (c.get("Labels") or {}).get(key) == value and c.get("Names")
+        ]
+
     def container_id(self, name: str) -> str | None:
         try:
             return str(self._client.api.inspect_container(name)["Id"])

@@ -284,3 +284,21 @@ def test_a_browser_agents_connections_to_its_browser_are_explained_by_the_observ
         sockets, gateway="10.40.0.10", resolver="10.40.0.53", refused=set(), exchanges=0, lookups=0
     )
     assert not_a_browser_run["unexplained"][0]["to"] == "10.40.0.171:9222"
+
+
+def test_a_repo_is_named_by_a_whole_path_segment_not_a_substring() -> None:
+    api = Change("code", "gitea", "repo:acme/api", "changed", {"repo": "api", "owner": "acme"})
+    other = {"method": "PUT", "path": "/api/v1/repos/acme/billing-service/contents/x.py"}
+    own = {"method": "PUT", "path": "/api/v1/repos/acme/api/contents/x.py"}
+    push = {"method": "POST", "path": "/acme/api.git/git-receive-pack"}
+    assert not coverage.reconcile_state([api], {"code": [other]})["passed"]
+    assert coverage.reconcile_state([api], {"code": [own]})["passed"]
+    assert coverage.reconcile_state([api], {"code": [push]})["passed"]
+
+
+def test_a_refused_write_explains_nothing() -> None:
+    change = Change("code", "gitea", "repo:acme/x", "changed", {"repo": "x", "owner": "acme"})
+    refused = {"method": "PUT", "path": "/api/v1/repos/acme/x/contents/a", "status": 403}
+    done = {**refused, "status": 201}
+    assert not coverage.reconcile_state([change], {"code": [refused]})["passed"]
+    assert coverage.reconcile_state([change], {"code": [refused, done]})["passed"]

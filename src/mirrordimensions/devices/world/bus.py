@@ -103,7 +103,7 @@ class Bus:
         except ValueError:
             given = None
         params = given.get("params", given) if isinstance(given, dict) else None
-        if params is None:
+        if not isinstance(params, dict):
             record = {
                 "device": device["id"],
                 "command": name,
@@ -165,9 +165,14 @@ def _serve(bus: Bus, sock: socket.socket) -> None:
             if not chunk:
                 raise ConnectionError("the broker closed the connection")
             buffer += chunk
-            packets, buffer = mqttwire.split(buffer)
+            try:
+                packets, buffer = mqttwire.split(buffer)
+                for p in packets:
+                    mqttwire.parse(p)
+            except mqttwire.WireError as exc:
+                # Not MQTT: close this connection and connect again, as for any broken link.
+                raise ConnectionError(str(exc)) from exc
             for p in packets:
-                mqttwire.parse(p)
                 if p.kind == "connack":
                     if p.fields["code"] != 0:
                         raise ConnectionError(f"refused: {p.fields['code']}")

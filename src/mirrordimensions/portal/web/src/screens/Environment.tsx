@@ -130,7 +130,7 @@ export function Environment() {
           Isolation: {isolation ?? "not checked yet"}
         </span>
       </PageHead>
-      <ErrorBox error={graph.error ?? project.error} />
+      <ErrorBox error={graph.error ?? project.error ?? overlay.error} />
       <PendingChanges tick={tick} onApplied={edited} />
       <div className="toolbar" role="group" aria-label="Show layer">
         <span className="note" style={{ alignSelf: "center", marginRight: 4 }}>

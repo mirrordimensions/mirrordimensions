@@ -22,6 +22,7 @@ import contextlib
 import hashlib
 import hmac
 import html
+import http.client
 import json
 import os
 import re
@@ -45,6 +46,8 @@ _REF = re.compile(r"\{([^{}]+)\}")
 
 # JSON-RPC and MCP error codes
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
+INTERNAL_ERROR = -32603
+MAX_BODY = 8_000_000
 HEADER_MISMATCH, UNSUPPORTED_VERSION = -32020, -32022
 
 
@@ -64,8 +67,11 @@ class Config:
             except OSError:
                 return self.data
             if mtime != self.mtime:
-                with open(self.path, encoding="utf-8") as handle:
-                    self.data = json.load(handle)
+                try:
+                    with open(self.path, encoding="utf-8") as handle:
+                        self.data = json.load(handle)
+                except (OSError, ValueError):
+                    return self.data  # caught while being written: read it again next time
                 self.mtime = mtime
             return self.data
 
@@ -148,7 +154,7 @@ def call_backend(
         with contextlib.suppress(ValueError, AttributeError):
             message = json.loads(raw).get("message") or message
         raise ToolError(f"{exc.code} {exc.reason}: {message}") from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise ToolError(f"upstream request failed: {exc}") from exc
     if not raw.strip():
         return {}
@@ -166,11 +172,18 @@ def run_tool(
     context: ssl.SSLContext,
 ) -> dict[str, Any]:
     results: list[Any] = []
+    steps = config["routes"].get(name)
+    if steps is None:
+        return tool_result("The tool is not available.", error=True)
     try:
-        for step in config["routes"][name]:
-            filled = fill(
-                {k: v for k, v in step.items() if k != "app"}, args, results, caller["person"]
-            )
+        for step in steps:
+            try:
+                filled = fill(
+                    {k: v for k, v in step.items() if k != "app"}, args, results, caller["person"]
+                )
+            except (AttributeError, IndexError, TypeError, ValueError):
+                # A step refers to a field an earlier answer did not have.
+                raise ToolError("An earlier step did not return what this one needs.") from None
             app = step["app"]
             token = caller["backends"].get(app)
             if token is None:
@@ -270,7 +283,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
     def _not_found(self) -> None:
         self._send(404, {"detail": "Not Found"})
@@ -284,9 +298,28 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """Errors http.server raises before any handler (a malformed request line, a header
+        too long): what the production server sends, not the library's HTML page."""
+        self.close_connection = True
+        self.request_version = "HTTP/1.1"  # a request line too broken to name one is still answered
+        if code == 400:
+            payload = b"Invalid HTTP request received."
+            self.send_response(400)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(payload)
+            return
+        phrase = {405: "Method Not Allowed", 413: "Request Entity Too Large"}.get(code, "Error")
+        self._send(code, {"detail": phrase}, {"Connection": "close"})
+
+    body = b""
+
     def _form(self) -> dict[str, str]:
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        raw = self.body.decode("utf-8", "replace")
         return {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
 
     # OAuth (decision 0024)
@@ -375,9 +408,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _oauth_post(self, oauth: dict[str, Any], path: str) -> bool:
         if path == "/register":
-            length = int(self.headers.get("Content-Length") or 0)
             try:
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = json.loads(self.body or b"{}")
             except ValueError:
                 body = None
             uris = body.get("redirect_uris") if isinstance(body, dict) else None
@@ -455,7 +487,9 @@ class Handler(BaseHTTPRequestHandler):
                 or form.get("redirect_uri") != entry["redirect_uri"]
             ):
                 return fail("invalid_grant", "The code was issued to another client")
-            if not hmac.compare_digest(s256(form.get("code_verifier", "")), entry["challenge"]):
+            if not hmac.compare_digest(
+                s256(form.get("code_verifier", "")).encode(), str(entry["challenge"]).encode()
+            ):
                 return fail("invalid_grant", "The code verifier does not match")
             username = entry["username"]
         elif grant == "refresh_token":
@@ -496,6 +530,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._not_found()
         self._send(405, None, {"Allow": "POST"})
 
+    def _other(self) -> None:
+        # Any other verb: the endpoint takes POST only, as the production server says.
+        if not self._endpoint():
+            return self._not_found()
+        self._send(405, {"detail": "Method Not Allowed"}, {"Allow": "POST"})
+
+    do_PUT = do_PATCH = do_OPTIONS = do_HEAD = _other
+
     def do_DELETE(self) -> None:
         if not self._endpoint():
             return self._not_found()
@@ -505,6 +547,22 @@ class Handler(BaseHTTPRequestHandler):
         self._send(405, None, {"Allow": "POST"})
 
     def do_POST(self) -> None:
+        # The body is read first, whatever the answer, so a refusal leaves nothing behind
+        # to be taken for the next request on the connection.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._send(400, error(None, INVALID_REQUEST, "Invalid Request"))
+        if length > MAX_BODY:
+            self.close_connection = True
+            return self._send(413, {"detail": "Request Entity Too Large"})
+        self.body = self.rfile.read(length) if length > 0 else b""
+        try:
+            self._post()
+        except Exception:  # noqa: BLE001 - nothing reaches the client but a JSON-RPC error
+            self._send(500, error(None, INTERNAL_ERROR, "Internal error"))
+
+    def _post(self) -> None:
         oauth = self.config.get().get("oauth")
         if oauth and self._oauth_post(oauth, urllib.parse.urlsplit(self.path).path):
             return None
@@ -533,10 +591,8 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": "invalid_token", "error_description": "Missing or invalid access token"},
                 {"WWW-Authenticate": challenge},
             )
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b""
         try:
-            message = json.loads(raw)
+            message = json.loads(self.body)
         except ValueError:
             return self._send(400, error(None, PARSE_ERROR, "Parse error"))
         if (
@@ -545,8 +601,14 @@ class Handler(BaseHTTPRequestHandler):
             or "method" not in message
         ):
             return self._send(400, error(None, INVALID_REQUEST, "Invalid Request"))
-        params = message.get("params") or {}
-        meta = params.get("_meta") or {} if isinstance(params, dict) else {}
+        params = message.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return self._send(400, error(message.get("id"), INVALID_PARAMS, "Invalid params"))
+        meta = params.get("_meta")
+        if not isinstance(meta, dict):
+            meta = {}
         if META_VERSION in meta:
             return self._modern(config, caller, message, params, meta)
         return self._legacy(config, caller, message, params)

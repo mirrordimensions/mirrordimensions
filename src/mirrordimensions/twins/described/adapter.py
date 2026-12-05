@@ -185,6 +185,16 @@ class Described(ProfileMethods):
         record: dict[str, Any],
         under: Any = None,
     ) -> Any:
+        parent = ((ctx.described.get("collections") or {}).get(collection) or {}).get("parent")
+        if parent and under is None and "_parent" not in record:
+            field = parent.get("field")
+            if not field or field not in record:
+                raise MirrorError(
+                    f"A record for {collection} in {ctx.app_id} needs the record it belongs to.",
+                    f"{collection} lives under {parent['collection']}.",
+                    "Give `under:` (a key an earlier step made, or an id)"
+                    + (f", or the {field!r} field." if field else "."),
+                )
         resp = relay.request(
             "POST",
             f"{self._admin(ctx)}/records",

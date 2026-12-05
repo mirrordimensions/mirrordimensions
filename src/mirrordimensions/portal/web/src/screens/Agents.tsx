@@ -19,14 +19,17 @@ export function Agents() {
   const rows = agents.data ?? [];
   const ready = rows.filter((a) => a.state === "defined").length;
 
-  async function act(fn: () => Promise<unknown>) {
+  /** Whether what was asked was done. */
+  async function act(fn: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     setError(undefined);
     try {
       await fn();
       agents.reload();
+      return true;
     } catch (err) {
       if (err instanceof PortalError) setError(err);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -122,7 +125,10 @@ export function Agents() {
           className="toolbar"
           onSubmit={(e) => {
             e.preventDefault();
-            if (path.trim()) void act(() => send("POST", "/agents", { path: path.trim() })).then(() => setPath(""));
+            if (path.trim())
+              void act(() => send("POST", "/agents", { path: path.trim() })).then((added) => {
+                if (added) setPath("");
+              });
           }}
         >
           <label className="field" style={{ flex: "1 1 420px" }}>

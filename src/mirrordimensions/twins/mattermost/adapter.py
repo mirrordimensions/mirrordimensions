@@ -489,12 +489,16 @@ class Mattermost(ProfileMethods):
                     _username(users, {"user_id": m["user_id"]}, self, relay, ctx)
                     for m in self.api(relay, ctx, "GET", f"/channels/{ch['id']}/members") or []
                 )
-                posts = (
-                    self.api(relay, ctx, "GET", f"/channels/{ch['id']}/posts?per_page=200") or {}
-                )
-                found: list[dict[str, Any]] = [
-                    posts.get("posts", {})[pid] for pid in posts.get("order", [])
-                ]
+                found: list[dict[str, Any]] = []
+                page = 0
+                while True:  # every page, as for a channel: a long thread is not cut short
+                    url = f"/channels/{ch['id']}/posts?per_page=200&page={page}"
+                    posts = self.api(relay, ctx, "GET", url) or {}
+                    batch = [posts.get("posts", {})[pid] for pid in posts.get("order", [])]
+                    found.extend(batch)
+                    if len(batch) < 200:
+                        break
+                    page += 1
                 ordered = sorted(found, key=lambda p: (p.get("create_at", 0), p.get("message", "")))
                 seen[ch["id"]] = {
                     "members": members,

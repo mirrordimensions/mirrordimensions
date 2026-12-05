@@ -379,37 +379,28 @@ def _egress_checks(engine: CheckedEngine, docker: Docker) -> list[CheckResult]:
     name = "uplink-check"
     docker.remove_network(name)
     net = docker.create_network(name)
+    element = ""
+    added = False
     try:
         subnet = net["IPAM"]["Config"][0]["Subnet"]
+        element = f"{{ {subnet} . {OUTSIDE_TARGET} . 443 }}"
         blocked_default = not _nc(docker, OUTSIDE_TARGET, 443)
         blocked_before = not _nc(docker, OUTSIDE_TARGET, 443, network=name)
-        engine.shell(
-            "sudo",
-            "nft",
-            "add",
-            "element",
-            "inet",
-            "edge",
-            "egress_allow",
-            f"{{ {subnet} . {OUTSIDE_TARGET} . 443 }}",
-        )
+        engine.shell("sudo", "nft", "add", "element", "inet", "edge", "egress_allow", element)
+        added = True
         allowed = _nc(docker, OUTSIDE_TARGET, 443, network=name)
         other_blocked = not _nc(docker, OTHER_TARGET, 443, network=name)
-        engine.shell(
-            "sudo",
-            "nft",
-            "delete",
-            "element",
-            "inet",
-            "edge",
-            "egress_allow",
-            f"{{ {subnet} . {OUTSIDE_TARGET} . 443 }}",
-        )
+        engine.shell("sudo", "nft", "delete", "element", "inet", "edge", "egress_allow", element)
+        added = False
         logged = (
             "edge-drop egress"
             in engine.shell("sudo", "journalctl", "-k", "--since", "-5min", "--no-pager").stdout
         )
     finally:
+        if added:  # a failure between the two must not leave the address open
+            engine.shell(
+                "sudo", "nft", "delete", "element", "inet", "edge", "egress_allow", element
+            )
         docker.remove_network(name)
     ok = blocked_default and blocked_before and allowed and other_blocked
     out.append(

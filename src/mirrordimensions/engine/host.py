@@ -24,27 +24,27 @@ from mirrordimensions.hostos.info import host_arch
 SOCKET = Path("/var/run/docker.sock")
 
 
+def _incomplete() -> MirrorError:
+    # Nothing here installs the edge firewall (provision.sh runs only in the engine VM), so
+    # a world on this driver could not be sealed. Refuse until it does.
+    return MirrorError(
+        "The host driver is not complete: it does not set up the edge firewall.",
+        "Without that firewall a world cannot be sealed, so the mirror will not run one on "
+        "this machine's own Docker.",
+        "Use the engine VM: mirror engine setup",
+    )
+
+
 class HostEngine:
     name = "host"
 
     def setup(self, resources: Resources, on_step: object = None) -> EngineStatus:
-        status = self.status()
-        if status.state != "running":
-            raise MirrorError(
-                "Docker Engine is not running on this host.",
-                f"No Docker socket answered at {SOCKET}.",
-                "Install and start Docker Engine (not Docker Desktop), then: mirror engine setup",
-            )
-        if "runsc" not in status.versions:
-            raise MirrorError(
-                "gVisor is not registered with Docker.",
-                "The Docker daemon lists no runsc runtime.",
-                "Install gVisor and run: sudo runsc install && sudo systemctl restart docker",
-            )
-        return status
+        del resources, on_step
+        raise _incomplete()
 
     def start(self, on_step: object = None) -> EngineStatus:
-        return self.status()
+        del on_step
+        raise _incomplete()
 
     def stop(self) -> None:
         """The host's Docker is the operator's to stop."""
@@ -79,19 +79,23 @@ class HostEngine:
         return 0.0
 
     def status(self) -> EngineStatus:
-        done = subprocess.run(
-            [
-                "docker",
-                "-H",
-                f"unix://{SOCKET}",
-                "info",
-                "--format",
-                "{{json .Runtimes}}|{{.ServerVersion}}|{{.KernelVersion}}",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            done = subprocess.run(
+                [
+                    "docker",
+                    "-H",
+                    f"unix://{SOCKET}",
+                    "info",
+                    "--format",
+                    "{{json .Runtimes}}|{{.ServerVersion}}|{{.KernelVersion}}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):  # no docker program, or it hangs
+            return EngineStatus(driver=self.name, state="absent", boundary="host")
         if done.returncode != 0:
             return EngineStatus(driver=self.name, state="absent", boundary="host")
         runtimes, version, kernel = [*done.stdout.strip().split("|"), "", "", ""][:3]

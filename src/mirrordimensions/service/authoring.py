@@ -1312,6 +1312,14 @@ def save(
             "Choose another id, or replace it on purpose with --replace.",
         )
     path = existing or project.scenarios_dir / f"{scenario_id}.yaml"
+    if existing is None and path.exists():
+        # A file named for this id that holds another scenario: not ours to overwrite.
+        raise MirrorError(
+            f"{path.name} already holds another scenario.",
+            "A file's name need not be its scenario's id, and this one is named for the id "
+            "you chose.",
+            "Choose another id, or rename that file.",
+        )
     write_text(path, text if text is not None else dump(data))
     return Saved(id=scenario_id, path=str(path), report=report)
 
@@ -1340,11 +1348,16 @@ def remove(project: Project, scenario_id: str) -> Path:
             "Built-in scenarios cannot be removed." if built_in else "No file holds it.",
             "List them with: mirror scenario list",
         )
-    used = [
-        p.name
-        for p in sorted(project.scenarios_dir.glob("*.yaml"))
-        if p != path and str(parse(p.read_text(encoding="utf-8")).get("variant_of")) == scenario_id
-    ]
+    used: list[str] = []
+    for p in sorted(project.scenarios_dir.glob("*.yaml")):
+        if p == path:
+            continue
+        try:
+            other = parse(p.read_text(encoding="utf-8"))
+        except (MirrorError, UnicodeDecodeError):
+            continue  # a file that cannot be read has no variants to keep; it is not in the way
+        if str(other.get("variant_of")) == scenario_id:
+            used.append(p.name)
     if used:
         raise MirrorError(
             f"{scenario_id} has variants.",

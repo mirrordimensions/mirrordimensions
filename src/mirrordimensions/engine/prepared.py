@@ -168,24 +168,29 @@ def export(engine: object, dest: Path, keep: list[str], on_step: StepFn = None) 
     make_dir(work, owner_only=True)
     copy = _copy_engine(engine, work)
     try:
-        if was_running:
-            _say(on_step, "Stopping the engine while its disk is copied")
-            engine.stop()
-        _say(on_step, "Copying the engine's disk")
         image = work / "source.raw"
-        # An APFS clone: instant, and it shares blocks with the original until they change.
-        done = subprocess.run(
-            ["/bin/cp", "-c", str(source), str(image)], capture_output=True, text=True, check=False
-        )
+        try:
+            if was_running:
+                _say(on_step, "Stopping the engine while its disk is copied")
+                engine.stop()
+            _say(on_step, "Copying the engine's disk")
+            # An APFS clone: instant, and it shares blocks with the original until they change.
+            done = subprocess.run(
+                ["/bin/cp", "-c", str(source), str(image)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        finally:
+            if was_running:  # whatever happened to the copy, the person's engine runs again
+                _say(on_step, "Starting the engine again")
+                engine.start()
         if done.returncode != 0:
             raise MirrorError(
                 "The engine's disk could not be copied.",
                 done.stderr.strip()[:200],
                 "Check the free space on this disk, then try again.",
             )
-        if was_running:
-            _say(on_step, "Starting the engine again")
-            engine.start()
         _say(on_step, "Starting the copy, to clean it")
         if copy._instance() is not None:  # pyright: ignore[reportPrivateUsage]
             copy._limactl("delete", "--force", COPY, timeout=300)  # pyright: ignore[reportPrivateUsage]

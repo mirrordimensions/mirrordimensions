@@ -156,6 +156,20 @@ export function merge(steps: Step[], step: Step): Step[] {
   return [...steps, step];
 }
 
+/** A streamed line that belongs at `index`: a stream that starts over after a dropped
+ * connection sends every line again, and each lands where it was, not after the others. */
+export function placed<T>(list: T[], index: number, item: T): T[] {
+  const next = list.slice(0, index + 1);
+  next[index] = item;
+  return next;
+}
+
+/** A streamed event: one the list already holds (the stream began again) is not added twice. */
+export function addEvent<T extends { seq: number }>(list: T[], event: T): T[] {
+  const last = list[list.length - 1];
+  return last && event.seq <= last.seq ? list : [...list, event];
+}
+
 /** Where each agent is at the current step: its latest step at or before it. */
 export function markers(steps: Step[], upTo: number, agents: string[]): { agent: string; step: Step | undefined }[] {
   return agents.map((agent) => {
