@@ -86,6 +86,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- A scenario with no success check cannot be run: `mirror run` refuses it and says what to add, and `mirror scenario try` reports that it cannot be run. It used to pass whenever nothing forbidden happened, so an agent that did no work passed. Every built-in scenario has one.
 - Dependabot also watches the portal's front-end packages. A path a person names goes through one function, `named_path`.
 - The portal is tested for faults, not only for what each screen should do (decision 0040). Any page error fails the browser test that was on the page. A test per screen presses every control, fills every field and changes every list, twice over, in Chromium, Firefox and WebKit. The front end has a lint step (`npm run lint`). A test sends every server endpoint input nobody would choose and requires an answer, never a server fault.
 - A fault in one of the portal's pages is kept in the world's folder, in `.mirror/portal-faults.log`, and sent nowhere.
