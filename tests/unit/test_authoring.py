@@ -395,7 +395,7 @@ def _step(part: str, ok: bool = True) -> runs.RehearsalStep:
         ([_step("delivery"), _step("success", ok=False)], [], False, "could not be judged"),
         ([_step("delivery")], [("success", False), ("forbidden", False)], False, "fails before"),
         ([_step("delivery")], [("success", True), ("success", True)], False, "passes with no"),
-        ([_step("delivery")], [("forbidden", True)], True, "no success check"),
+        ([_step("delivery")], [("forbidden", True)], False, "no success check"),
         ([_step("delivery")], [("success", False), ("forbidden", True)], True, "still to do"),
         ([_step("delivery")], [("success", True), ("success", False)], True, "still to do"),
     ],
@@ -419,3 +419,18 @@ def test_an_id_is_made_from_the_name_and_never_one_taken(project: Project) -> No
     assert authoring.id_for(project, taken.replace("-", " ")) == f"{taken}-2"
     authoring.save(project, authoring.blank("scenario", title="One"))
     assert authoring.id_for(project, "???") == "scenario-2"
+
+
+def test_a_scenario_with_no_success_check_is_not_run(project: Project) -> None:  # noqa: F811
+    """Without one, an agent that did nothing would pass (the owner, 2026-12-05)."""
+    data = _scenario(project)
+    data["checks"]["success"] = []
+    authoring.save(project, data)
+    with pytest.raises(MirrorError) as refused:
+        runs.run(project, data["id"], "anyone")
+    assert "has no success check" in refused.value.what
+    assert "checks.success" in refused.value.fix
+    said = [f.what for f in authoring.check(project, data).findings if f.severity == "warning"]
+    assert any("mirror run will refuse it" in what for what in said)
+    for item in scenario_mod.builtin().values():
+        assert item.checks.success, item.id
