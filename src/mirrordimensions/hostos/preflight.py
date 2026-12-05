@@ -103,10 +103,32 @@ def hypervisor_item(answer: str | None) -> Item:
     )
 
 
-def kvm_item(device: Path) -> Item:
+def _is_virtual_machine(cpuinfo: Path) -> bool:
+    """Linux marks a processor it runs on under a hypervisor with the `hypervisor` flag."""
+    try:
+        lines = cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    return any(
+        line.startswith("flags") and "hypervisor" in line.partition(":")[2].split()
+        for line in lines
+    )
+
+
+def kvm_item(device: Path, cpuinfo: Path = Path("/proc/cpuinfo")) -> Item:
     """Linux: the lima driver starts its VM with KVM, through /dev/kvm."""
     name = "Virtual machines are allowed"
     if not device.exists():
+        if _is_virtual_machine(cpuinfo):
+            return Item(
+                name=name,
+                outcome="fail",
+                detail=f"{device} does not exist, and this machine is itself a virtual machine",
+                fix="A rented server is usually one. Choose a size that offers nested "
+                "virtualization and switch it on, or a bare-metal one "
+                "(docs/running-on-a-server.md). Or use Docker on this machine: "
+                "mirror engine setup --driver host",
+            )
         return Item(
             name=name,
             outcome="fail",

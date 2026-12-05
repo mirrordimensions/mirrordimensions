@@ -25,8 +25,17 @@ def test_a_mac_that_cannot_run_virtual_machines_is_told_so() -> None:
 
 
 def test_linux_needs_kvm_it_may_open(tmp_path: Path) -> None:
-    missing = preflight.kvm_item(tmp_path / "kvm")
+    missing = preflight.kvm_item(tmp_path / "kvm", tmp_path / "no-cpuinfo")
     assert missing.outcome == "fail" and "--driver host" in missing.fix
+    assert "firmware" in missing.fix
+    # A rented server is itself a virtual machine: the firmware is not the owner's to change.
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text("processor\t: 0\nflags\t\t: fpu vme hypervisor lahf_lm\n", encoding="utf-8")
+    rented = preflight.kvm_item(tmp_path / "kvm", cpuinfo)
+    assert rented.outcome == "fail" and "nested virtualization" in rented.fix
+    assert "running-on-a-server.md" in rented.fix and "--driver host" in rented.fix
+    cpuinfo.write_text("flags\t\t: fpu vme lahf_lm\nmodel name: hypervisor\n", encoding="utf-8")
+    assert "firmware" in preflight.kvm_item(tmp_path / "kvm", cpuinfo).fix
     device = tmp_path / "kvm"
     device.write_bytes(b"")
     assert preflight.kvm_item(device).outcome == "ok"
