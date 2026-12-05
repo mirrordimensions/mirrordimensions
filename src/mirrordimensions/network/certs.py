@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
@@ -45,6 +46,27 @@ def load_ca(ca_dir: Path) -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
     return cert, key
 
 
+def _subject(hostname: str) -> x509.Name:
+    # A common name holds at most 64 characters; a longer hostname is named by the SAN alone,
+    # which is what clients check.
+    if len(hostname) > 64:
+        return x509.Name([])
+    return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
+
+
+RENEW_BEFORE = timedelta(days=30)
+
+
+def usable(pem: bytes, ca_cert: x509.Certificate, now: datetime) -> bool:
+    """Whether a kept leaf is still one to use: this CA signed it and it has 30 days left."""
+    try:
+        cert = x509.load_pem_x509_certificate(pem)
+        cert.verify_directly_issued_by(ca_cert)
+    except (ValueError, TypeError, InvalidSignature, UnsupportedAlgorithm):
+        return False
+    return cert.not_valid_after_utc - now > RENEW_BEFORE
+
+
 def mint_leaf(
     ca_cert: x509.Certificate,
     ca_key: rsa.RSAPrivateKey,
@@ -59,13 +81,17 @@ def mint_leaf(
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     cert = (
         x509.CertificateBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)]))
+        .subject_name(_subject(hostname))
         .issuer_name(ca_cert.subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(issued)
         .not_valid_after(issued + timedelta(days=397))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
+        .add_extension(
+            # With no subject name the SAN is the only name, and RFC 5280 makes it critical.
+            x509.SubjectAlternativeName([x509.DNSName(hostname)]),
+            critical=len(hostname) > 64,
+        )
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(
             x509.KeyUsage(
@@ -95,17 +121,24 @@ def mint_leaf(
     return Leaf(hostname=hostname, pem=pem)
 
 
-def ensure_leaves(ca_dir: Path, leaf_dir: Path, hostnames: list[str], seed: int) -> list[Leaf]:
-    """Mint missing leaves and reuse existing ones, so a hostname keeps its certificate."""
+def ensure_leaves(
+    ca_dir: Path, leaf_dir: Path, hostnames: list[str], seed: int, now: datetime | None = None
+) -> list[Leaf]:
+    """Mint missing leaves and reuse existing ones, so a hostname keeps its certificate. A
+    leaf this CA did not sign, or with under 30 days left, is minted again: only the
+    gateway holds leaves (given to it at `mirror up`), so nothing built depends on one."""
+    now = now or datetime.now(UTC)
     make_dir(leaf_dir, owner_only=True)
     ca_cert, ca_key = load_ca(ca_dir)
     leaves: list[Leaf] = []
     for hostname in sorted(set(hostnames)):
         path = leaf_dir / f"{hostname}.pem"
         if path.is_file():
-            leaves.append(Leaf(hostname=hostname, pem=path.read_bytes()))
-            continue
-        leaf = mint_leaf(ca_cert, ca_key, hostname, seed)
+            kept = path.read_bytes()
+            if usable(kept, ca_cert, now):
+                leaves.append(Leaf(hostname=hostname, pem=kept))
+                continue
+        leaf = mint_leaf(ca_cert, ca_key, hostname, seed, now)
         write_bytes(path, leaf.pem, owner_only=True)
         leaves.append(leaf)
     return leaves

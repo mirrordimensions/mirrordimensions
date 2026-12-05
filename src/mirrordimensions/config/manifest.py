@@ -114,6 +114,11 @@ DEFAULT_PRODUCT = {
 }
 
 
+# The sandbox's address plan (network/sandbox.py Address): applications from 10.41.0.21 and
+# databases from 10.41.0.121 share a /24, so a hundred apps is where they would meet.
+MAX_APPS = 100
+
+
 class App(StrictModel):
     id: Id
     kind: str | None = Field(
@@ -211,6 +216,13 @@ class ModelRoute(StrictModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.provider == "azure-openai":
+            # The gateway has no table of Azure's inference paths, so it would refuse every
+            # call as "not an inference path": better said here than found on the first run.
+            raise ValueError(
+                "provider azure-openai is not supported yet: the gateway does not know its "
+                "inference paths. Name another provider for this route"
+            )
         if self.provider == "self-hosted" and self.upstream is None:
             raise ValueError("a self-hosted route needs upstream: <address>:<port>")
         if self.provider != "self-hosted" and self.upstream is not None:
@@ -284,6 +296,28 @@ class Manifest(StrictModel):
             dupes = duplicates_ignoring_case(values)
             if dupes:
                 raise ValueError(f"{label} must be unique ignoring case: {', '.join(dupes)}")
+        if len(self.apps) > MAX_APPS:
+            raise ValueError(
+                f"a world holds at most {MAX_APPS} apps, and this one lists {len(self.apps)}: "
+                "the sandbox's address plan has room for no more"
+            )
+        # Every name the gateway routes by is one route: a repeat would silently replace
+        # another's, so none may repeat, whatever the case.
+        taken = {a.hostname.casefold() for a in self.apps}
+        for label, names in (
+            ("model hosts", [m.host for m in self.models]),
+            ("remote hostnames", [a.remote.hostname for a in self.apps if a.remote]),
+        ):
+            repeats = duplicates_ignoring_case(names)
+            if repeats:
+                raise ValueError(f"{label} must be unique ignoring case: {', '.join(repeats)}")
+            clashes = sorted(n for n in names if n.casefold() in taken)
+            if clashes:
+                raise ValueError(
+                    f"{label} must differ from every app hostname and from each other: "
+                    f"{', '.join(clashes)}"
+                )
+            taken |= {n.casefold() for n in names}
         app_ids = {a.id for a in self.apps}
         for app in self.apps:
             if app.serves:

@@ -77,7 +77,12 @@ def host_of(url: str) -> tuple[str, str] | None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname or "." not in parts.hostname:
         return None
-    return parts.hostname.lower().rstrip("."), parts.path or "/"
+    host = parts.hostname.lower().rstrip(".")
+    # An address is no name a world can give a system (a hostname ends in a word): it is
+    # treated as no host at all, and the admin gives one on review.
+    if not host.rsplit(".", 1)[-1][:1].isalpha():
+        return None
+    return host, parts.path or "/"
 
 
 def load_document(path: Any) -> Any:
@@ -98,8 +103,17 @@ def load_document(path: Any) -> Any:
 
 
 def _try(load: Any, text: str) -> Any:
+    from mirrordimensions.config.plain import TooLarge
+    from mirrordimensions.errors import MirrorError
+
     try:
         return load(text)
+    except TooLarge as exc:
+        raise MirrorError(
+            "The file expands to far more than it holds.",
+            str(exc),
+            "A description does not nest YAML aliases like this. Check where it came from.",
+        ) from exc
     except Exception:  # noqa: BLE001 - any YAML error: not a document this reader reads
         return None
 

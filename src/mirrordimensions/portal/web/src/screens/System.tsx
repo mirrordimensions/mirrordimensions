@@ -197,7 +197,8 @@ export function RuleEditor(props: {
       </p>
       <label className="field">
         Rule name
-        <input type="text" value={form.name} onChange={set("name")} />
+        <input type="text" value={form.name} onChange={set("name")} disabled={existing !== undefined} />
+        {existing && <span className="note">A rule keeps its name: remove it to make another.</span>}
       </label>
       {writes && (
         <fieldset className="choice">

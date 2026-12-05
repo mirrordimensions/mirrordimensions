@@ -879,15 +879,29 @@ function Identity({
     () => [...new Set(people.flatMap((p) => p.roles))].sort(),
     [people],
   );
-  const [role, setRole] = useState(acts.role ?? "engineer");
+  const [chosenRole, setRole] = useState(acts.role);
   const [person, setPerson] = useState(acts.person ?? "");
   const [preview, setPreview] = useState<RoleDefaults>();
+  // The role chosen, else the saved person's, else the first the company has.
+  const role =
+    chosenRole ??
+    people.find((p) => p.username === person)?.roles[0] ??
+    roles[0] ??
+    "engineer";
   useEffect(() => {
+    let current = true; // an answer for an earlier choice is not shown
     const q = person ? `?person=${encodeURIComponent(person)}` : "";
     get<RoleDefaults>(`/roles/${encodeURIComponent(role)}/defaults${q}`).then(
-      setPreview,
-      () => setPreview(undefined),
+      (found) => {
+        if (current) setPreview(found);
+      },
+      () => {
+        if (current) setPreview(undefined);
+      },
     );
+    return () => {
+      current = false;
+    };
   }, [role, person]);
   return (
     <>
@@ -911,7 +925,13 @@ function Identity({
         </label>
         <label className="field">
           Person in the company
-          <select value={person} onChange={(e) => setPerson(e.target.value)}>
+          <select
+            value={person}
+            onChange={(e) => {
+              setRole(role); // the role stays as shown when the person is left to be picked
+              setPerson(e.target.value);
+            }}
+          >
             <option value="">Pick for me</option>
             {people
               .filter((p) => p.roles.includes(role))
@@ -1223,6 +1243,7 @@ function Check({ name, draft }: { name: string; draft: AgentDraft }) {
   const [error, setError] = useState<PortalError>();
   const scenarios = useApi<ScenarioSummary[]>("/scenarios");
   const [scenario, setScenario] = useState("");
+  const [starting, setStarting] = useState(false);
   const ready =
     checks !== undefined && checks.every((c) => c.outcome !== "fail");
   return (
@@ -1305,16 +1326,19 @@ function Check({ name, draft }: { name: string; draft: AgentDraft }) {
         </label>
         <button
           type="button"
-          disabled={!scenario || !ready}
+          disabled={!scenario || !ready || starting}
           onClick={() => {
+            setStarting(true);
+            setError(undefined);
             send<RunHandle>("POST", "/runs", { scenario, agent: name })
               .then((h) => navigate(`/runs/${h.run_id}/live`))
               .catch(
                 (err: unknown) => err instanceof PortalError && setError(err),
-              );
+              )
+              .finally(() => setStarting(false));
           }}
         >
-          Run it and watch
+          {starting ? "Starting…" : "Run it and watch"}
         </button>
       </div>
       {!ready && (

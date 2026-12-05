@@ -27,6 +27,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from docker.errors import DockerException
+
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.errors import MirrorError
@@ -396,10 +398,14 @@ def refreshed_routes(
             # The earlier key stays in the list too: it is in captures already made.
             if fresh_key not in data.setdefault("secrets", []):
                 data["secrets"].append(fresh_key)
-    fresh = json.loads(routes_json(plan, []))["routes"]
-    for host, route in fresh.items():
+    refreshed = json.loads(routes_json(plan, []))
+    for host, route in refreshed["routes"].items():
         if host in data["routes"] and "model" not in route:
             data["routes"][host] = route
+    # A broker's visibility changes like a system's; none is added or removed here.
+    for host, broker in refreshed["mqtt"].items():
+        if host in data.get("mqtt", {}):
+            data["mqtt"][host] = broker
     # Whose requests come from which address in this run, for rules scoped to one agent.
     data["identities"] = dict(identities or {})
     return json.dumps(data, indent=2).encode()
@@ -859,7 +865,7 @@ def up(
         docker.ensure_network(INGRESS, a.ingress_subnet, a.ingress_gw, labels=label, internal=True)
     names: list[str] = []
     for spec in specs(plan, leaves, secrets, app_secrets):
-        docker.pull(spec.image, platform=spec.platform)
+        _ensure_image(docker, spec.image, spec.platform)
         docker.create(spec)
         docker.start(spec.name)
         names.append(spec.name)
@@ -876,6 +882,24 @@ def up(
         if callable(on_step):
             on_step(f"{app.product} ready at {app.hostname}")
     return names
+
+
+def _ensure_image(docker: Docker, image: str, platform: str | None) -> None:
+    """Pull an image unless the engine holds it already. One named by its digest cannot have
+    changed, so it needs no network: that is what `mirror engine fetch` is for."""
+    if "@" in image:
+        held = docker.image_arch(image)
+        if held is not None and platform in (None, f"linux/{held}"):
+            return
+    try:
+        docker.pull(image, platform=platform)
+    except DockerException as exc:
+        raise MirrorError(
+            f"The engine could not pull {image.split('@', 1)[0]}.",
+            str(exc)[:200],
+            "Run: mirror engine fetch (it downloads on this computer what the engine cannot), "
+            "then mirror up again.",
+        ) from exc
 
 
 def _wait_for_tracer(docker: Docker, timeout_s: float = 90.0) -> None:
@@ -909,6 +933,10 @@ def _blank_secrets(plan: Plan) -> dict[str, str]:
 def down(docker: Docker, plan: Plan, purge: bool = False) -> None:
     for spec in specs(plan, [], [], _blank_secrets(plan)):
         docker.remove(spec.name)
+    # Whatever else this world's label names (a system hidden since `mirror up` is not in
+    # the plan any more). Matched exactly, so no other world's container is touched.
+    for name in docker.containers_labeled(LABEL, plan.world):
+        docker.remove(name)
     for net in (LAN, APPS, UPLINK, INGRESS):
         docker.remove_network(net)
     if purge:

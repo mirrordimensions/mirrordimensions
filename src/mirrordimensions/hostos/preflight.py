@@ -126,15 +126,14 @@ def kvm_item(device: Path, cpuinfo: Path = Path("/proc/cpuinfo")) -> Item:
                 detail=f"{device} does not exist, and this machine is itself a virtual machine",
                 fix="A rented server is usually one. Choose a size that offers nested "
                 "virtualization and switch it on, or a bare-metal one "
-                "(docs/running-on-a-server.md). Or use Docker on this machine: "
-                "mirror engine setup --driver host",
+                "(docs/running-on-a-server.md).",
             )
         return Item(
             name=name,
             outcome="fail",
             detail=f"{device} does not exist",
             fix="Switch on virtualization in the firmware settings and load the kvm "
-            "module, or use Docker on this machine: mirror engine setup --driver host",
+            "module, then run setup again.",
         )
     if not os.access(device, os.R_OK | os.W_OK):
         return Item(

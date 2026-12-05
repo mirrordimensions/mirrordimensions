@@ -353,7 +353,13 @@ class Simulator:
             if self.fault(device, "jammed", t) and name != "lock":
                 raise CommandError("jammed", "The device reported a mechanical fault.")
             effect = command.get("effect", {})
-            self.state[device].update(_fill(effect.get("set", {}), values))
+            changed = _fill(effect.get("set", {}), values)
+            self.state[device].update(changed)
+            # A later command on the same properties supersedes a pending delayed change
+            # (an unlock's re-lock must not undo a hold_open that came after it).
+            self.timers = [
+                x for x in self.timers if not (x[2] == device and set(x[3]) & set(changed))
+            ]
             if "after_s" in effect:
                 when = t + float(effect["after_s"])
                 self.timers.append((when, self._n, device, _fill(effect["then"]["set"], values)))

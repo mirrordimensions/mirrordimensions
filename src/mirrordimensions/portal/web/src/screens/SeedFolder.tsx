@@ -185,7 +185,7 @@ export function SeedFolder({
             <button
               type="button"
               disabled={busy}
-              onClick={() => read(review.folder, review.personal_accepted)}
+              onClick={() => read(review.folder, false)}
             >
               Read it again
             </button>

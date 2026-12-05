@@ -294,6 +294,7 @@ class Collector:
         """Record nothing more: the run is over, and the next run in a suite has its own."""
         with self._cond:
             self.closed = True
+            self._cond.notify_all()
 
     def start(self) -> None:
         make_dir(self.out.parent, owner_only=True)
@@ -322,10 +323,11 @@ class Collector:
         return self._record({"source": source, "type": kind, "data": data})
 
     def _record(self, event: dict[str, Any]) -> dict[str, Any]:
-        arrived = time.time() + self.offset
         with self._cond:
             if self.closed:
                 return event
+            # Taken under the lock that numbers it, so sequence order is time order.
+            arrived = time.time() + self.offset
             event["seq"] = len(self.events) + 1
             event["ts"] = (
                 datetime.fromtimestamp(arrived, UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
@@ -343,10 +345,20 @@ class Collector:
     def _follow(
         self, name: str, parser: Callable[[str], dict[str, Any] | None], since: int
     ) -> None:
-        for line in self.docker.follow(name, since=since):
-            event = parser(line)
-            if event is not None:
-                self._record(event)
+        # A closed collector's followers end at the next line the container writes, and
+        # the generator is closed so its log stream is released with it.
+        lines = self.docker.follow(name, since=since)
+        try:
+            for line in lines:
+                if self.closed:
+                    break
+                event = parser(line)
+                if event is not None:
+                    self._record(event)
+        finally:
+            close = getattr(lines, "close", None)
+            if callable(close):
+                close()
 
     def wait_for(
         self, match: Callable[[dict[str, Any]], bool], after: float, timeout: float

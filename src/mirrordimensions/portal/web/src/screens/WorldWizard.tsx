@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { API, PortalError, get, send } from "../api";
+import { placed } from "../live";
 import { useProgress } from "../progress";
 import type { BuildJob, WorldDraftView } from "../types";
 import { ErrorBox, PageHead, Steps } from "../ui";
@@ -123,12 +124,15 @@ export function WorldWizard() {
   useEffect(() => {
     if (!creating) return;
     const source = new EventSource(`${API}/worlds/create/stream`);
-    source.addEventListener("step", (e) =>
-      setStages((prev) => [
-        ...prev,
-        JSON.parse((e as MessageEvent<string>).data) as string,
-      ]),
-    );
+    let at = 0; // a stream that starts again sends every stage again, from the first
+    source.addEventListener("error", () => {
+      at = 0;
+    });
+    source.addEventListener("step", (e) => {
+      const index = at++;
+      const stage = JSON.parse((e as MessageEvent<string>).data) as string;
+      setStages((prev) => placed(prev, index, stage));
+    });
     source.addEventListener("end", (e) => {
       source.close();
       const job = JSON.parse((e as MessageEvent<string>).data) as BuildJob;

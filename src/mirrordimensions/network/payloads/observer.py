@@ -198,7 +198,7 @@ class AgentStream:
             self.upgraded = True
             data = rest
         for opcode, payload, compressed in self.frames.feed(data):
-            if opcode != 1:
+            if opcode not in (1, 2):  # text; binary too, which a server may read the same way
                 continue
             try:
                 message = json.loads(self._inflate(payload) if compressed else payload)

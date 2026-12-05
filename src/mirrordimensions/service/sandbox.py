@@ -23,7 +23,7 @@ from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.engine.registry import get_engine
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.awake import keep_awake
-from mirrordimensions.hostos.files import write_text
+from mirrordimensions.hostos.files import read_json, write_text
 from mirrordimensions.hostos.lock import ProjectLock
 from mirrordimensions.network import sandbox
 from mirrordimensions.network.certs import ensure_leaves
@@ -47,6 +47,18 @@ def _manifest(project: Project) -> Manifest:
     return manifest
 
 
+def _read_world(path: Path) -> World:
+    """The generated company, or a refusal if its file was cut short."""
+    try:
+        return World.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError as exc:  # pydantic's ValidationError is one
+        raise MirrorError(
+            "world.json cannot be read.",
+            f"{path} is not a complete world ({str(exc).splitlines()[0][:120]}).",
+            "Generate it again: mirror world create",
+        ) from exc
+
+
 def world_plan(project: Project, manifest: Manifest | None = None) -> sandbox.Plan:
     """The world's plan, with MCP servers' tools loaded and the install root known."""
     result = sandbox.plan_from(manifest or _manifest(project), project.root)
@@ -56,20 +68,14 @@ def world_plan(project: Project, manifest: Manifest | None = None) -> sandbox.Pl
     world = project.state_dir / "world.json"
     if result.devices and world.is_file():  # the building knows the company's people
         from mirrordimensions.devices.people import badge_holders
-        from mirrordimensions.world.model import World
 
-        found = World.model_validate_json(world.read_text(encoding="utf-8"))
+        found = _read_world(world)
         result.people = badge_holders(found, result.sites)
     described = [a for a in result.apps if a.described is not None]
     if described:  # their records are made from the company's people and history
         from mirrordimensions.twins.base import fill_described
-        from mirrordimensions.world.model import World
 
-        known = (
-            World.model_validate_json(world.read_text(encoding="utf-8"))
-            if world.is_file()
-            else None
-        )
+        known = _read_world(world) if world.is_file() else None
         for app in described:
             assert app.described is not None  # noqa: S101
             fill_described(app.described, known, result.seed, app.id)
@@ -99,7 +105,15 @@ SECRET_KEYS = ("db_password", "admin_password", "user_password", "secret_key", "
 def app_secrets(project: Project, manifest: Manifest) -> dict[str, str]:
     """Per-install secrets for each twin, generated once and kept owner-only on the host."""
     path = project.state_dir / "secrets.json"
-    current: dict[str, str] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    current: dict[str, str] = (
+        read_json(
+            path,
+            f"Restore it from a copy, or remove {path} and build the world again: "
+            "mirror world create",
+        )
+        if path.is_file()
+        else {}
+    )
     changed = False
     for app in manifest.apps:
         for key in SECRET_KEYS:
@@ -291,41 +305,58 @@ def running_operator_port(project: Project) -> int | None:
 DOCTOR_FILE = "doctor.json"  # the last report, for the portal's Health screen
 
 
+def check_owner(docker: Docker, plan: sandbox.Plan) -> None:
+    """Every world's sandbox has the same container names: say so when the one running is
+    another world's, and not report on it as this one."""
+    owner = docker.labels(sandbox.GATEWAY_NAME).get(sandbox.LABEL)
+    if owner != plan.world:
+        raise MirrorError(
+            f"The sandbox running in the engine is {owner or 'another world'}'s, "
+            f"not {plan.world}'s.",
+            "Its checks would describe that world, not this one.",
+            "Bring that sandbox down and this one up: mirror down, then mirror up here.",
+        )
+
+
 def doctor(project: Project, latency_budget_ms: float = 10.0) -> DoctorReport:
     plan = world_plan(project)
     docker, driver, boundary, offset = _docker()
     for name in (sandbox.DNS_NAME, sandbox.GATEWAY_NAME, sandbox.RELAY_NAME):
         if not docker.is_running(name):
             raise MirrorError("The sandbox is not up.", f"{name} is not running.", "Run: mirror up")
+    check_owner(docker, plan)
     bridges = {
         f"br-{docker.network_id(n)[:12]}": n for n in (sandbox.LAN, sandbox.APPS, sandbox.UPLINK)
     }
     collector = Collector(docker, project.state_dir / "sandbox" / "events.jsonl", bridges, offset)
     collector.start()
-    ca_pem = (project.state_dir / "ca" / "root-ca.crt").read_bytes()
-    twin_fetch = _twin_fetcher(project, plan, docker)
-    with keep_awake("Checking the sandbox"):
-        report = run_doctor(
-            plan,
-            docker,
-            collector,
-            ca_pem,
-            driver,
-            boundary,
-            twin_fetch,
-            latency_budget_ms,
-            portal_port=running_portal_port(project),
-            operator_port=running_operator_port(project),
-            relay_port=_serving_port(project.state_dir / "expose.json"),
-            host_address=_host_address(),
-            built=(project.state_dir / "built.json").is_file(),
-        )
+    try:
+        ca_pem = (project.state_dir / "ca" / "root-ca.crt").read_bytes()
+        twin_fetch = _twin_fetcher(project, plan, docker)
+        with keep_awake("Checking the sandbox"):
+            report = run_doctor(
+                plan,
+                docker,
+                collector,
+                ca_pem,
+                driver,
+                boundary,
+                twin_fetch,
+                latency_budget_ms,
+                portal_port=running_portal_port(project),
+                operator_port=running_operator_port(project),
+                relay_port=_serving_port(project.state_dir / "expose.json"),
+                host_address=_host_address(),
+                built=(project.state_dir / "built.json").is_file(),
+            )
+    finally:
+        collector.close()  # a long-lived portal would otherwise keep recording
     note = update_note(get_engine().status().versions, datetime.now(UTC).date())
     if note:
         report.notes.append(note)
     world_file = project.state_dir / "world.json"
     if world_file.is_file():
-        world = World.model_validate_json(world_file.read_text(encoding="utf-8"))
+        world = _read_world(world_file)
         from mirrordimensions.service import seed as seed_svc
 
         report.add(public_text_check(world, seed_svc.seeded_texts(project)))
