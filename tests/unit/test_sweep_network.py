@@ -272,6 +272,10 @@ def _only_key(colons: str, fingerprint: str) -> bool:
     return done.returncode == 0
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the script runs in the engine's Linux; Windows' own bash starts WSL",
+)
 def test_a_signing_key_file_must_hold_exactly_the_pinned_key() -> None:
     one = "pub:-:4096:1:AAAA:1:::::\nfpr:::::::::GOOD:\nsub:-:4096:1:BBBB:1:::::\nfpr:::::::::SUB:"
     assert _only_key(one, "GOOD")
