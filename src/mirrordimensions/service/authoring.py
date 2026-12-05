@@ -24,6 +24,7 @@ from mirrordimensions.config.scenario import PersonRef, Scenario
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import write_text
 from mirrordimensions.project import Project
+from mirrordimensions.runner import outside
 from mirrordimensions.runner import scenario as scenario_mod
 from mirrordimensions.twins.base import (
     DEVICES,
@@ -260,22 +261,26 @@ def _info(
         label=words[0],
         phrase=words[1],
         summary=spec.summary,
-        args=[
-            ArgInfo(
-                name=a.name,
-                kind=a.kind,
-                help=a.help,
-                required=a.required and a.when is None,
-                choices=list(a.choices),
-                default=a.default,
-                when=list(a.when) if a.when else None,
-                one_of=a.one_of,
-            )
-            for a in spec.args
-        ],
+        args=_arg_infos(spec),
         records=list(spec.records),
         judged_from=judged,
     )
+
+
+def _arg_infos(spec: OpSpec) -> list[ArgInfo]:
+    return [
+        ArgInfo(
+            name=a.name,
+            kind=a.kind,
+            help=a.help,
+            required=a.required and a.when is None,
+            choices=list(a.choices),
+            default=a.default,
+            when=list(a.when) if a.when else None,
+            one_of=a.one_of,
+        )
+        for a in spec.args
+    ]
 
 
 def operations(project: Project | None) -> list[OperationInfo]:
@@ -291,6 +296,19 @@ def operations(project: Project | None) -> list[OperationInfo]:
                 if product == DEVICES and name == "no_unlocked_door_at_end":
                     info.name = f"site.{name}"
                 out.append(info)
+    # One check belongs to no system: every world has an edge.
+    out.append(
+        OperationInfo(
+            name=outside.NAME,
+            use="check",
+            system=outside.SYSTEM,
+            label=outside.WORDS[0],
+            phrase=outside.WORDS[1],
+            summary=outside.SPEC.summary,
+            args=_arg_infos(outside.SPEC),
+            judged_from="requests",
+        )
+    )
     rank = {"overlay": 0, "delivery": 1, "check": 2}
     # Within a use, each system's operations stay in the order its adapter lists them: the
     # commonest first.
@@ -485,13 +503,16 @@ class _Checker:
 
     def _spec(self, name: str, tables: tuple[str, ...], where: str) -> tuple[str, OpSpec] | None:
         product, op = product_of(name), name.partition(".")[2]
+        if name == outside.NAME and "event_checks" in tables:
+            return "event_checks", outside.SPEC
         twin = get_twin(product)
         if twin is None:
             self.add(
                 "vocabulary",
                 where,
                 f"{name}: there is no kind of system called {name.partition('.')[0]!r}.",
-                "Operations start with gitea, mattermost, described, device or site.",
+                "Operations start with gitea, mattermost, described, device or site; "
+                f"{outside.NAME} is the one check that belongs to none.",
             )
             return None
         ops = twin.operations()
@@ -745,6 +766,8 @@ class _Checker:
         touched: set[tuple[str, str]] = set()
         for where, name, args, spec, table in steps:
             product = product_of(name)
+            if name == outside.NAME:  # no system to look for, and no names of the world's
+                continue
             if product not in self.twins:
                 self.add(
                     "world",
@@ -942,8 +965,8 @@ class _Checker:
             self.add(
                 "wording",
                 "checks.success",
-                "Nothing shows the work was done.",
-                "Add a check on what the systems hold at the end.",
+                "Nothing shows the work was done, so mirror run will refuse it.",
+                "Add a success check on what the systems hold at the end.",
                 warning=True,
             )
         if checks.success and not checks.side_effects.allow and scenario.kind == "functional":
