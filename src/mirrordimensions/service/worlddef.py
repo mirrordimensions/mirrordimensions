@@ -18,7 +18,7 @@ from mirrordimensions.config.common import Hostname
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.errors import MirrorError
-from mirrordimensions.hostos.files import make_dir, write_text
+from mirrordimensions.hostos.files import make_dir, read_json, write_text
 from mirrordimensions.network.ca import create_root_ca
 from mirrordimensions.project import MANIFEST, STATE_DIR, Project, draw_seed
 from mirrordimensions.service.project import PROJECT_GITIGNORE, render_manifest
@@ -525,7 +525,9 @@ def world_status(project: Project) -> WorldStatus:
         )
     unavailable = [a.id for a in manifest.apps if a.build == "unavailable"]
     path = project.state_dir / "create.json"
-    record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    record: dict[str, Any] = (
+        read_json(path, f"Remove {path}, then: mirror world create") if path.is_file() else {}
+    )
     last = int(record.get("last_stage", 0))
     changed = (
         bool(record)
@@ -591,6 +593,7 @@ def clone_world(src: Path, dst: Path, new_seed: bool = False) -> Path:
     write_text(root / ".gitignore", PROJECT_GITIGNORE)
     if (source.root / "agents").is_dir():
         shutil.copytree(source.root / "agents", root / "agents", dirs_exist_ok=True)
+    _copy_referenced_files(manifest, source.root, root)
     make_dir(root / STATE_DIR, owner_only=True)
     new_manifest, _ = load_model(root / MANIFEST, Manifest)
     create_root_ca(
@@ -599,6 +602,39 @@ def clone_world(src: Path, dst: Path, new_seed: bool = False) -> Path:
         seed,
     )
     return root
+
+
+def _referenced_files(manifest: Manifest) -> list[str]:
+    """The files in the world's folder that mirror.yaml names: a described system's
+    description, its data and start files, and an MCP server's tool files."""
+    names: list[str] = []
+    for app in manifest.apps:
+        if app.described is not None:
+            names += [
+                app.described.spec,
+                *app.described.data.values(),
+                *app.described.start.values(),
+            ]
+        if app.serves is not None:
+            if app.serves.surfaces:
+                names.append(app.serves.surfaces)
+            tools_file = app.serves.tools_from.get("file")
+            if isinstance(tools_file, str):
+                names.append(tools_file)
+    return names
+
+
+def _copy_referenced_files(manifest: Manifest, src: Path, dst: Path) -> None:
+    """A clone is a definition: what mirror.yaml names by path goes with it, or the copy
+    would name files that are not there. Only files inside the source folder."""
+    base = src.resolve()
+    for name in dict.fromkeys(_referenced_files(manifest)):
+        found = (base / name).resolve()
+        if not found.is_file() or not found.is_relative_to(base):
+            continue
+        target = dst / found.relative_to(base)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(found, target)
 
 
 def buildable_names() -> list[str]:

@@ -521,7 +521,7 @@ def test_a_name_no_file_can_have_is_refused_with_its_reason(client: TestClient) 
     null = client.get("/api/v1/world/import", params={"folder": "a\x00b"}, headers=AUTH)
     assert null.status_code == 400 and "null character" in null.json()["why"]
     named = client.post("/api/v1/agents/drafts", json={"name": "Not A Name"}, headers=WRITE)
-    assert named.status_code == 400 and named.json()["what"] == "That value cannot be used."
+    assert named.status_code == 400 and "cannot be an agent's name" in named.json()["what"]
 
 
 def test_a_path_a_person_names_is_opened_out_and_one_no_file_can_have_is_refused(

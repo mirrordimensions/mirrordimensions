@@ -106,8 +106,15 @@ class _Reader:
             if needed:
                 out["required"] = sorted(set(needed))
         for choice in ("oneOf", "anyOf"):
-            if node.get(choice) and not out:
-                out.update(self.schema(node[choice][0], depth + 1, seen))
+            branches = node.get(choice)
+            if isinstance(branches, list) and branches and not out:
+                # A branch that is only null makes the value nullable; the first other one
+                # gives its shape.
+                null = [b for b in branches if isinstance(b, dict) and b.get("type") == "null"]
+                rest = [b for b in branches if b not in null]
+                out.update(self.schema((rest or branches)[0], depth + 1, seen))
+                if null and rest:
+                    out["nullable"] = True
         for key in KEPT:
             if key in node:
                 out[key] = node[key]
@@ -221,11 +228,11 @@ def _id_field(schema: dict[str, Any], param: str, name: str) -> str:
     return "id"
 
 
-def _parent_field(schema: dict[str, Any], param: str, parent: str) -> str | None:
+def _parent_field(schema: dict[str, Any], param: str, parent: str, own: str = "") -> str | None:
     props = schema.get("properties") or {}
     one = singular(parent)
     for candidate in (param, "_".join(_words(param)), f"{one}_id", f"{one}Id", one):
-        if candidate in props:
+        if candidate in props and candidate != own:  # the record's own id is not its parent's
             return candidate
     return None
 
@@ -417,7 +424,7 @@ def compile_spec(doc: Any, name: str = "the description") -> dict[str, Any]:
                 {
                     "collection": parent,
                     "param": params_before[-1],
-                    "field": _parent_field(schema, params_before[-1], parent),
+                    "field": _parent_field(schema, params_before[-1], parent, ident),
                 }
                 if parent
                 else None

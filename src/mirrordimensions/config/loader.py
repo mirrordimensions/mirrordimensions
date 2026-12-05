@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.error import MarkedYAMLError
+from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
 
 class Problem(BaseModel):
@@ -38,11 +38,19 @@ def read_yaml(path: Path) -> tuple[Any, list[Problem]]:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         return None, [Problem(file=str(path), message=f"cannot read: {exc.strerror}")]
+    except UnicodeDecodeError:
+        return None, [
+            Problem(file=str(path), message="cannot read: the file must be saved as UTF-8")
+        ]
     try:
         return _yaml().load(text), []
     except MarkedYAMLError as exc:
         line = exc.problem_mark.line + 1 if exc.problem_mark is not None else None
         return None, [Problem(file=str(path), line=line, message=f"not valid YAML: {exc.problem}")]
+    except YAMLError as exc:
+        # The reader refuses control characters before any position is known.
+        why = str(exc).splitlines()[0] if str(exc) else "unreadable"
+        return None, [Problem(file=str(path), message=f"not valid YAML: {why}")]
 
 
 def _line_of(node: Any, loc: tuple[int | str, ...]) -> int | None:

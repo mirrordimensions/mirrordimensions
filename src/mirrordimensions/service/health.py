@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.engine.registry import get_engine
 from mirrordimensions.errors import MirrorError
+from mirrordimensions.hostos.files import read_json
 from mirrordimensions.network import sandbox
 from mirrordimensions.project import Project
 from mirrordimensions.service import project as project_svc
@@ -65,7 +66,9 @@ def list_snapshots(project: Project) -> list[Snapshot]:
     path = project.state_dir / "snapshots" / "index.json"
     if not path.is_file():
         return []
-    data: dict[str, dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
+    data: dict[str, dict[str, Any]] = read_json(
+        path, f"Remove {path} and build the world again: mirror world create"
+    )
     return [
         Snapshot(
             name=name, created=str(info.get("created", "")), volumes=len(info.get("volumes", []))
@@ -117,6 +120,12 @@ def health(project: Project, containers: bool = True) -> Health:
     if engine_state == "running":
         docker = Docker(engine.docker_endpoint())
         plan = sandbox_svc.world_plan(project)
+        # Every world's containers share their names: another world's sandbox running in
+        # the engine is not this world's, so none of these is shown as up.
+        owner = docker.labels(sandbox.GATEWAY_NAME).get(sandbox.LABEL, "")
+        foreign = bool(owner) and owner != plan.world
+        if foreign:
+            detail += f" · the sandbox running is {owner}'s"
         names = [*ROLES, *(n for a in plan.apps for n in sandbox.containers_of(plan, a))]
         for name in names:
             role = ROLES.get(name) or next(
@@ -127,7 +136,9 @@ def health(project: Project, containers: bool = True) -> Health:
                 ),
                 "system",
             )
-            found.append(Container(name=name, role=role, running=docker.is_running(name)))
+            found.append(
+                Container(name=name, role=role, running=not foreign and docker.is_running(name))
+            )
     return Health(
         project=st.name,
         state=st.state,

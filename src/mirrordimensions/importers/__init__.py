@@ -27,6 +27,11 @@ class SourceRef(BaseModel):
         description="The file's name only: where it lives on this computer is not kept"
     )
     location: str = Field(default="", description="Where in the file, e.g. mcpServers.eng-tools")
+    origin: str = Field(
+        default="",
+        description="A short digest of where the file was read, so that two files with one "
+        "name stay two sources; the place itself is not kept here",
+    )
 
 
 class Fact(BaseModel):

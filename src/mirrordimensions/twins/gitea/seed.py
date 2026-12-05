@@ -144,6 +144,11 @@ class GiteaSeeder:
                 },
                 ok=(201, 409, 422),
             )
+            if not (team and "id" in team):  # made by an earlier attempt: members still due
+                team = next(
+                    (x for x in self.api("GET", f"/orgs/{org}/teams") or [] if x["name"] == name),
+                    None,
+                )
             if team and "id" in team:
                 for username in members:
                     self.api("PUT", f"/teams/{team['id']}/members/{username}", ok=(204,))
@@ -162,7 +167,10 @@ class GiteaSeeder:
                 ).status
                 == 200
             ):
-                continue
+                # Seeding runs once for a fresh server, so a repository already there is what
+                # an earlier attempt left half-filled and un-backdated: start it over, so a
+                # resumed build is exactly a complete one. (It costs the repeat of its work.)
+                self.api("DELETE", f"/repos/{full}")
             self.api(
                 "POST",
                 f"/orgs/{org}/repos",

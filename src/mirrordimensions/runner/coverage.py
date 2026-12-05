@@ -56,7 +56,25 @@ def channels(
     }
 
 
+def _names_repo(path: str, repo: str) -> bool:
+    """Whether a path names the repository as a whole segment, where a repository is named:
+    `/api/v1/repos/{owner}/{repo}/...`, or `/{owner}/{repo}[.git]/...` for the web and git.
+    Not `api` or `v1` in `/api/v1/...`: a substring would explain any write."""
+    segments = [s for s in path.split("/") if s]
+    if segments[:1] == ["api"]:
+        if "repos" in segments[2:]:
+            at = segments.index("repos", 2) + 2
+            return at < len(segments) and segments[at] == repo
+        rest = segments[3:]  # after api/v1/<resource>
+    else:
+        rest = segments[1:]  # after the owner
+    return repo in rest or f"{repo}.git" in rest
+
+
 def _explains(change: Change, write: dict[str, Any]) -> bool:
+    status = write.get("status")
+    if isinstance(status, int) and status >= 400:
+        return False  # a refused write changed nothing
     path = str(write.get("path", "")).split("?")[0]
     scope = change.scope
     if "device" in scope:  # a command over HTTP, or published to its topic (decision 0026)
@@ -67,7 +85,7 @@ def _explains(change: Change, write: dict[str, Any]) -> bool:
         names = (scope["collection"].rsplit("-", 1)[-1], scope["record"], scope.get("under"))
         return any(f"/{name}" in path for name in names if name)
     if "repo" in scope:
-        return f"/{scope['repo']}" in path
+        return _names_repo(path, scope["repo"])
     if "channel" in scope or "direct" in scope:
         return path.startswith(("/api/v4/posts", "/api/v4/channels")) or path.endswith("/members")
     if "user" in scope:

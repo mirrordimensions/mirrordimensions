@@ -310,6 +310,11 @@ class Service:
     def remove(self, name: str, record: dict[str, Any]) -> None:
         self.records[name] = [r for r in self.records[name] if r is not record]
         key = str(record.get(self.collections[name]["id"]))
+        # An id that was used is not given again: remember the highest, and its form.
+        used = re.fullmatch(r"(.*?)(\d+)", key)
+        if used:
+            self.last[name] = max(self.last.get(name, 0), int(used.group(2)))
+            self.forms.setdefault(name, (used.group(1), len(used.group(2))))
         for other, c in self.collections.items():
             if (c.get("parent") or {}).get("collection") == name:
                 for child in [r for r in self.records[other] if str(r.get("_parent")) == key]:
@@ -474,11 +479,11 @@ def answer(
             if role == "delete":
                 service.remove(name, record)
                 _note(service, op, "removed", name, record)
-                return (
-                    op["status"],
-                    service.public(record) if op["returns"] == "record" else None,
-                    {},
-                )
+                if op["returns"] == "record":
+                    return op["status"], service.public(record), {}
+                if op["returns"] == "sample" and op["response"] is not None:
+                    return op["status"], sample(op["response"], service.rng), {}  # as described
+                return op["status"], None, {}
             c = service.collections[name]
             props = c["schema"].get("properties") or {}
             changed = dict(record)
@@ -559,11 +564,25 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(payload)
 
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """Errors http.server raises before any handler (a malformed request line, a header
+        too long) in the form the description gives its own errors, not the library's page."""
+        self.close_connection = True
+        self.request_version = "HTTP/1.1"  # a request line too broken to name one is still answered
+        names = {400: "invalid_request", 414: "invalid_request", 431: "invalid_request"}
+        text = "The request is not valid."
+        self._send(
+            code, error_body(self.service.config["error"], code, names.get(code, "error"), text)
+        )
+
     def _raw(self) -> bytes | None:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         if length > MAX_BODY:
             return None
-        return self.rfile.read(length) if length else b""
+        return self.rfile.read(length) if length > 0 else b""
 
     def _handle(self) -> None:
         shape = self.service.config["error"]
@@ -579,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(status, body, extra)
 
-    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = _handle
 
 
 class Admin(BaseHTTPRequestHandler):
@@ -648,6 +667,12 @@ class Admin(BaseHTTPRequestHandler):
             with s.lock:
                 record = resolve_ago(record, s.epoch)
                 parent = s.collections[name].get("parent")
+                if parent and body.get("under") is None and "_parent" not in record:
+                    ref = record.get(parent["field"]) if parent["field"] else None
+                    if ref is None:  # it would belong to nothing, and be listed nowhere
+                        self._send(400, {"error": "a record under another needs its parent"})
+                        return
+                    record["_parent"] = str(ref)
                 if parent and body.get("under") is not None:
                     record["_parent"] = str(body["under"])
                     if parent["field"]:

@@ -299,7 +299,14 @@ def issue(
             relay, ctx, person.username, person.name, person.email, _grants(agent, app, world)
         )
     for app in plan.apps:
-        if app.is_mcp and app.tools is not None and app.id in agent.grants:
+        # The same rule as above: an absent system is not in the mirror, and a present one
+        # is not in the agent's tools, so neither gives it a token or an address.
+        if (
+            app.is_mcp
+            and app.tools is not None
+            and app.id in agent.grants
+            and app.visibility not in ("absent", "present")
+        ):
             identities[app.id] = _issue_mcp(docker, plan, app, agent, person, identities, secrets)
     return person, identities
 
@@ -535,7 +542,9 @@ def start_agent(
     else:
         env = {
             **hosted.model_placeholders(plan),
-            **browser.environment(agent.env, identities, desk),
+            **browser.environment(
+                agent.env, identities, desk, hosted.model_values(plan, agent.model)
+            ),
         }
     command = agent.wake.command if agent.wake and agent.wake.type == "command" else None
     container = hosted.spec(plan, where, agent.image or "", env, platform)
@@ -969,7 +978,7 @@ def check_agent(project: Project, name: str, allow_emulated: bool = False) -> li
     desk = browser.placement(plan, agent.name) if agent.mode == "browser" else None
     try:
         env = (
-            browser.environment(agent.env, identities, desk)
+            browser.environment(agent.env, identities, desk, hosted.model_values(plan, agent.model))
             if desk
             else hosted.environment(agent.env, identities, hosted.model_values(plan, agent.model))
         )

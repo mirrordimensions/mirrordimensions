@@ -75,7 +75,7 @@ export function SystemInside(props: { appId: string; system: SystemDetail; agent
       >
         <span className="pill">Simulated</span>
       </PageHead>
-      <ErrorBox error={inside.error} />
+      <ErrorBox error={inside.error ?? used.error} />
       <PendingChanges tick={tick} onApplied={onEdited} />
       {!d && !inside.error && <Loading what="the system" />}
       {d && (
@@ -239,7 +239,7 @@ export function SystemInside(props: { appId: string; system: SystemDetail; agent
             </div>
             <aside className="narrow live-side inside-side" aria-label="Selected operation">
               {chosen ? (
-                <OperationPanel key={`${chosen}-${tick}`} appId={appId} opId={chosen} onEdited={onEdited} />
+                <OperationPanel key={chosen} appId={appId} opId={chosen} tick={tick} onEdited={onEdited} />
               ) : (
                 <section className="card">
                   <h2>Selected operation</h2>
@@ -481,9 +481,10 @@ function Closer(props: {
   );
 }
 
-function OperationPanel(props: { appId: string; opId: string; onEdited: () => void }) {
+function OperationPanel(props: { appId: string; opId: string; tick: number; onEdited: () => void }) {
   const { appId, opId } = props;
-  const op = useApi<InsideOperationDetail>(`/systems/${appId}/operations/${encodeURIComponent(opId)}`);
+  // Asked again in place when something is saved, so the note about the save stays.
+  const op = useApi<InsideOperationDetail>(`/systems/${appId}/operations/${encodeURIComponent(opId)}?t=${props.tick}`);
   const [every, setEvery] = useState(false);
   const d = op.data;
   if (!d) {
@@ -630,7 +631,15 @@ function Behaviour(props: { appId: string; d: InsideOperationDetail; onEdited: (
   };
   const remove = () => {
     setError(undefined);
-    send<Change>("DELETE", url).then(done).catch(fail);
+    send<Change>("DELETE", url)
+      .then((c) => {
+        setAnswer(d.answer === "shape" ? d.sample : "");
+        setStatus(String(d.status));
+        setFields("");
+        setMoves("");
+        done(c);
+      })
+      .catch(fail);
   };
   if (d.keeps && !ON_A_RECORD.includes(d.role)) {
     return (

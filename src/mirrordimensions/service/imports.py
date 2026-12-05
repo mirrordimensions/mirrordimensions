@@ -12,6 +12,7 @@ map to) and records which facts each line came from.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Iterable
@@ -26,7 +27,7 @@ from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.importers import Fact, Importer, ImportResult, available
 from mirrordimensions.importers._common import load_document
-from mirrordimensions.importers.scrub import EMAIL, secret_like
+from mirrordimensions.importers.scrub import EMAIL, SHAPE_FIELDS, secret_like
 from mirrordimensions.project import Project
 from mirrordimensions.service.changes import Change
 from mirrordimensions.world.names import slug
@@ -67,6 +68,7 @@ class SourceRead(BaseModel):
     importer: str
     label: str
     file: str
+    origin: str = Field(default="", description="Tells two files of one name apart")
     path: str = Field(default="", description="Where it was read, on this machine")
     summary: str
     skipped_secrets: int = 0
@@ -293,20 +295,33 @@ def import_sources(
                 raise MirrorError(problem.what, problem.why, problem.fix) from exc
             problems.append(problem)
             continue
+        # Two files of one name (openapi.json in two services) are two sources: told apart
+        # by where they were read. A draft kept before this had no origin: its file of this
+        # name is taken to be the same one.
+        origin = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
         draft.facts = [
             f
             for f in draft.facts
-            if (f.source.importer, f.source.file) != (importer.name, path.name)
+            if not (
+                (f.source.importer, f.source.file) == (importer.name, path.name)
+                and f.source.origin in ("", origin)
+            )
         ]
         draft.sources = [
-            s for s in draft.sources if (s.importer, s.file) != (importer.name, path.name)
+            s
+            for s in draft.sources
+            if not ((s.importer, s.file) == (importer.name, path.name) and s.origin in ("", origin))
         ]
+        for f in result.facts:
+            f.source.origin = origin
+            f.id = "f_" + hashlib.sha256(f"{f.id}:{origin}".encode()).hexdigest()[:10]
         draft.facts += result.facts
         draft.sources.append(
             SourceRead(
                 importer=importer.name,
                 label=importer.label,
                 file=path.name,
+                origin=origin,
                 path=str(path.resolve()),
                 summary=result.summary,
                 skipped_secrets=result.skipped_secrets,
@@ -582,21 +597,21 @@ def _guard(result: ImportResult) -> ImportResult:
     sentence with an address in it is removed, with the name that usually goes with it.
     Each is counted."""
 
-    def clean(value: Any) -> Any:
+    def clean(value: Any, field: str = "") -> Any:
         if isinstance(value, str):
             if EMAIL.search(value):
                 # A contact's name sits beside their address: the whole sentence goes.
                 result.skipped_people += 1
                 kept = [p for p in re.split(r"(?<=[.!?])\s+", value) if not EMAIL.search(p)]
                 return " ".join(kept)
-            if secret_like(value):
+            if secret_like(value, shape=field in SHAPE_FIELDS):
                 result.skipped_secrets += 1
                 return ""
             return value
         if isinstance(value, dict):
-            return {k: clean(v) for k, v in cast(dict[str, Any], value).items()}
+            return {k: clean(v, k) for k, v in cast(dict[str, Any], value).items()}
         if isinstance(value, list):
-            return [clean(v) for v in cast(list[Any], value)]
+            return [clean(v, field) for v in cast(list[Any], value)]
         return value
 
     for f in result.facts:
@@ -639,7 +654,11 @@ def discard_import(project: Project) -> None:
 
 
 def _source_label(f: Fact, labels: dict[str, str]) -> str:
-    return f"{labels.get(f.source.importer, f.source.importer)} ({f.source.file})"
+    name = f.source.file
+    if labels.get(f"crowded:{f.source.importer}/{name}"):
+        # Another file of this name was read too: say which folder this one is from.
+        name = f"{labels.get(f'dir:{f.source.origin}', '')}/{name}".lstrip("/")
+    return f"{labels.get(f.source.importer, f.source.importer)} ({name})"
 
 
 def _rank(f: Fact) -> int:
@@ -650,6 +669,13 @@ def _rank(f: Fact) -> int:
 
 def review(project: Project, draft: ImportDraft) -> ImportReview:
     labels = {s.importer: s.label for s in draft.sources}
+    seen: dict[tuple[str, str], int] = {}
+    for s in draft.sources:
+        seen[(s.importer, s.file)] = seen.get((s.importer, s.file), 0) + 1
+    for s in draft.sources:
+        if seen[(s.importer, s.file)] > 1:
+            labels[f"crowded:{s.importer}/{s.file}"] = "1"
+            labels[f"dir:{s.origin}"] = Path(s.path).parent.name
     by_subject: dict[str, list[Fact]] = {}
     for f in draft.facts:
         by_subject.setdefault(f.subject, []).append(f)
@@ -865,8 +891,21 @@ def _system_finding(
 COMPANY = "company"
 
 
+# Public suffixes of two labels that are common enough to matter. No list is bundled: this
+# only keeps `acme.co.uk` from being read as the domain `co.uk`.
+_TWO_LEVEL = frozenset(
+    {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "edu.au",
+        "co.nz", "co.jp", "ne.jp", "or.jp", "co.in", "co.za", "com.br", "com.mx", "com.ar",
+        "com.cn", "com.hk", "com.sg", "com.tr", "com.tw", "co.kr", "co.il", "co.id",
+    }
+)  # fmt: skip
+
+
 def _registrable(host: str) -> str:
-    return ".".join(host.split(".")[-2:])
+    labels = host.split(".")
+    last_two = ".".join(labels[-2:])
+    return ".".join(labels[-3:]) if last_two in _TWO_LEVEL and len(labels) >= 3 else last_two
 
 
 def _company_finding(
@@ -886,11 +925,15 @@ def _company_finding(
     ]
     if not hosts:
         return None
-    domain, _ = Counter(_registrable(h) for h in hosts).most_common(1)[0]
+    counts = Counter(_registrable(h) for h in hosts)
+    domain, _ = counts.most_common(1)[0]
     current = _manifest(project).company
-    if current.domain.lower() == domain:
+    now = current.domain.lower()
+    if now == domain or now.endswith("." + domain) or domain in _TWO_LEVEL:
         return None
     name = " ".join(w.capitalize() for w in domain.split(".")[0].replace("_", "-").split("-"))
+    if not 2 <= len(name) <= 80:
+        return None  # the manifest would refuse the company's name
     options = ["use-domain", "keep"]
     decision = draft.decisions.get(COMPANY)
     return Finding(
@@ -905,7 +948,8 @@ def _company_finding(
             "they work, and the company the matching name. Its people stay invented."
         ),
         options=options,
-        decision=decision if decision in options else "use-domain",
+        # Only where every system is under the one domain is changing the company a default.
+        decision=decision if decision in options else "use-domain" if len(counts) == 1 else "keep",
         proposed=decision not in options,
         facts=[],
     )
@@ -1045,7 +1089,7 @@ def decide(project: Project, subject: str, decision: str) -> ImportReview:
     if subject.endswith(".hostname") and named is not None:
         # A system no file gave a hostname for: the admin's own.
         host = decision.strip().lower().rstrip(".")
-        if not _HOSTNAME.match(host):
+        if not _HOSTNAME.match(host) or not host.rsplit(".", 1)[-1][:1].isalpha():
             raise MirrorError(
                 f"{decision!r} is not a hostname.",
                 "A hostname is names joined by dots, such as wiki.northfield-logistics.com.",
@@ -1227,11 +1271,14 @@ def _specification(draft: ImportDraft, finding: Finding) -> str:
     )
 
     wanted = {
-        f.source.file
+        (f.source.file, f.source.origin)
         for f in draft.facts
         if f.id in finding.facts and f.source.importer == "openapi"
     }
-    read = next((s for s in draft.sources if s.importer == "openapi" and s.file in wanted), None)
+    read = next(
+        (s for s in draft.sources if s.importer == "openapi" and (s.file, s.origin) in wanted),
+        None,
+    )
     path = Path(read.path) if read and read.path else None
     if path is None or not path.is_file():
         raise MirrorError(
@@ -1264,6 +1311,8 @@ def _specification(draft: ImportDraft, finding: Finding) -> str:
 def _unique_id(apps: list[dict[str, Any]], wanted: str) -> str:
     taken = {str(a.get("id", "")).lower() for a in apps}
     base = (slug(wanted) or "system")[:20].strip("-")
+    if not base[:1].isalpha():
+        base = f"system-{base}"[:20].strip("-")  # an id starts with a letter
     candidate, n = base, 2
     while candidate.lower() in taken:
         candidate, n = f"{base[:17]}-{n}", n + 1
