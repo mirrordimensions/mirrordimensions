@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // The worlds on this machine beside the current one: switch the portal to another, or
-// define a new one. Every world shares the one engine; only one world's sandbox runs.
+// define a new one, or destroy what one has in the engine. Every world shares the one
+// engine; only one world's sandbox runs.
 
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { PortalError, send, useApi } from "../api";
 import { useProgress } from "../progress";
-import type { WorldEntry } from "../types";
+import type { WorldDestroyed, WorldEntry } from "../types";
 import { ErrorBox, Loading, PageHead, capitalize } from "../ui";
 
 /** The three things done with worlds, as tabs under the Worlds menu entry. */
@@ -27,12 +28,39 @@ export function Worlds() {
   const worlds = useApi<WorldEntry[]>("/worlds");
   const navigate = useNavigate();
   const [error, setError] = useState<PortalError>();
+  const [destroying, setDestroying] = useState("");
+  const [destroyed, setDestroyed] = useState<WorldDestroyed>();
   const { progress } = useProgress(2000);
   const building = progress?.running ? progress.folder : "";
   const reload = worlds.reload;
   useEffect(() => {
     if (progress && !progress.running) reload(); // a world's state changes when its build ends
   }, [progress?.running, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  const destroy = (w: WorldEntry) => {
+    const ask =
+      `Destroy ${w.name}? Its containers, volumes and snapshots are removed from the engine, with the files its build generated. ` +
+      "Its mirror.yaml, agents and runs are kept, so it can be built again. This cannot be undone.";
+    if (!window.confirm(ask)) return;
+    setError(undefined);
+    setDestroyed(undefined);
+    setDestroying(w.folder);
+    send<WorldDestroyed>("POST", "/worlds/destroy", { folder: w.folder })
+      .then(setDestroyed)
+      .catch((err: unknown) => err instanceof PortalError && setError(err))
+      .finally(() => {
+        setDestroying("");
+        reload();
+      });
+  };
+  // Something of the world is in the engine or on disk once a build has started.
+  const built = (w: WorldEntry) => ["creating", "ready", "stale", "failed"].includes(w.state) && w.folder !== building;
+  const destroyButton = (w: WorldEntry) =>
+    built(w) && (
+      <button type="button" className="small" disabled={destroying !== ""} onClick={() => destroy(w)}>
+        {destroying === w.folder ? "Destroying…" : "Destroy"}
+        <span className="skip"> {w.name}</span>
+      </button>
+    );
   return (
     <>
       <PageHead
@@ -57,6 +85,15 @@ export function Worlds() {
         </Link>
       </div>
       <ErrorBox error={worlds.error ?? error} />
+      {destroyed && (
+        <p className="note" role="status">
+          {destroyed.world} was destroyed. Its mirror.yaml, agents and runs are kept.
+          {destroyed.sandbox_of &&
+            ` The sandbox in the engine is ${destroyed.sandbox_of}\u2019s, so its containers and volumes were left: every world\u2019s share their names.`}
+          {destroyed.left.length > 0 &&
+            ` ${destroyed.left.length} snapshot volumes were left: another world has saved over them since, and they are that world\u2019s now.`}
+        </p>
+      )}
       {!worlds.data && !worlds.error && <Loading what="worlds" />}
       {worlds.data && (
         <section className="card flush" aria-labelledby="worlds-title">
@@ -95,9 +132,13 @@ export function Worlds() {
                       <span className="row-actions">
                         {w.current && <span className="tag good">Served now</span>}
                         <Link to="/worlds/progress">{w.folder === building ? "See progress" : "See where it stopped"}</Link>
+                        {destroyButton(w)}
                       </span>
                     ) : w.current ? (
-                      <span className="tag good">Served now</span>
+                      <span className="row-actions">
+                        <span className="tag good">Served now</span>
+                        {destroyButton(w)}
+                      </span>
                     ) : w.state === "draft" ? (
                       <span className="row-actions">
                         <Link to={`/worlds/new?folder=${encodeURIComponent(w.folder)}`}>Continue defining {w.name}</Link>
@@ -117,18 +158,21 @@ export function Worlds() {
                         </button>
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() => {
-                          setError(undefined);
-                          send("POST", "/worlds/switch", { folder: w.folder })
-                            .then(() => navigate("/environment"))
-                            .catch((err: unknown) => err instanceof PortalError && setError(err));
-                        }}
-                      >
-                        Switch to {w.name}
-                      </button>
+                      <span className="row-actions">
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() => {
+                            setError(undefined);
+                            send("POST", "/worlds/switch", { folder: w.folder })
+                              .then(() => navigate("/environment"))
+                              .catch((err: unknown) => err instanceof PortalError && setError(err));
+                          }}
+                        >
+                          Switch to {w.name}
+                        </button>
+                        {destroyButton(w)}
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -139,8 +183,8 @@ export function Worlds() {
       )}
       <p className="note">
         Switching changes which world every screen shows. It does not start or stop a sandbox: <code>mirror up</code> in that world, or a
-        run, does. To remove what a world has in the engine, run <code>mirror world destroy</code> in its folder; the folder itself is
-        yours to delete.
+        run, does. Destroy removes what a world has in the engine and keeps its definition, agents and runs, as{" "}
+        <code>mirror world destroy</code> does in its folder; the folder itself is yours to delete.
       </p>
     </>
   );

@@ -44,6 +44,10 @@ class FakeDocker:
         self.containers: set[str] = set()
         self.all_images: dict[str, tuple[list[str], int]] = {}
         self.used: set[str] = set()
+        self.sandbox_of = ""  # the world whose sandbox is in the engine, if one is
+
+    def labels(self, name: str) -> dict[str, str]:
+        return {sandbox.LABEL: self.sandbox_of} if self.sandbox_of else {}
 
     # volumes
     def volume_labels(self, name: str) -> dict[str, str] | None:
@@ -185,13 +189,71 @@ def test_destroying_a_world_removes_its_snapshots_from_the_engine(
     monkeypatch.setattr(
         "mirrordimensions.service.sandbox.down", lambda project, purge=False: downs.append(purge)
     )
-    assert world_svc.destroy(project) == []
+    done = world_svc.destroy(project)
+    assert (done.world, done.left, done.sandbox_of) == (WORLD, [], "")
     assert downs == [True]
     assert not [v for v in docker.volumes if v.startswith("snap-")]
     assert not (project.state_dir / "snapshots").exists()
     assert not (project.state_dir / "world.json").exists()
     assert (project.state_dir / "runs" / portal_fixture.FINISHED).is_dir()  # runs are kept
     assert (root / "mirror.yaml").is_file()
+
+
+def test_destroying_a_world_leaves_another_worlds_sandbox_standing(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every world's containers and volumes share their names: while the engine holds
+    another world's sandbox, taking them down by name would take that world's."""
+    project = load_project(root)
+    docker = FakeDocker()
+    docker.sandbox_of = "harbour-lab"
+    index = project.state_dir / "snapshots" / "index.json"
+    _save(docker, index, "base")
+    downs: list[bool] = []
+    monkeypatch.setattr(world_svc, "_docker", lambda: (docker, "lima", "", 0.0))
+    monkeypatch.setattr(
+        "mirrordimensions.service.sandbox.down", lambda project, purge=False: downs.append(purge)
+    )
+    done = world_svc.destroy(project)
+    assert done.sandbox_of == "harbour-lab" and downs == []
+    assert not [v for v in docker.volumes if v.startswith("snap-")]  # its own snapshots go
+    assert not (project.state_dir / "world.json").exists()
+
+
+def test_the_portal_destroys_a_world_in_the_list_and_no_other_folder(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<!doctype html><title>Mirror</title>", encoding="utf-8")
+    project = load_project(root)
+    docker = FakeDocker()
+    _save(docker, project.state_dir / "snapshots" / "index.json", "base")
+    monkeypatch.setattr(world_svc, "_docker", lambda: (docker, "lima", "", 0.0))
+    monkeypatch.setattr("mirrordimensions.service.sandbox.down", lambda project, purge=False: None)
+    port = 7497
+    made = server.create_app(project, portal_fixture.TOKEN, port, static)
+    write = {"Authorization": f"Bearer {portal_fixture.TOKEN}", "X-Mirror-Portal": "1"}
+    with TestClient(made, base_url=f"http://127.0.0.1:{port}") as client:
+        url = "/api/v1/worlds/destroy"
+        assert client.post(url, json={"folder": str(root)}).status_code in (401, 403)
+        (tmp_path / "notes").mkdir()
+        stray = client.post(url, headers=write, json={"folder": str(tmp_path / "notes")})
+        assert stray.status_code >= 400 and "no world" in stray.json()["what"]
+        held = portal_fixture.hold_run_lock(root)
+        try:
+            busy = client.post(url, headers=write, json={"folder": str(root)})
+            assert busy.status_code >= 400 and (project.state_dir / "world.json").exists()
+        finally:
+            held.release()
+        done = client.post(url, headers=write, json={"folder": str(root)})
+        assert done.status_code == 200, done.text
+        assert done.json() == {"world": WORLD, "left": [], "sandbox_of": ""}
+        assert not (project.state_dir / "world.json").exists()
+        assert not [v for v in docker.volumes if v.startswith("snap-")]
+        assert (project.state_dir / "runs" / portal_fixture.FINISHED).is_dir()
+        states = {w["name"]: w["state"] for w in client.get("/api/v1/worlds", headers=write).json()}
+        assert states[WORLD] == "defined"  # still there, to build again
 
 
 # Runs

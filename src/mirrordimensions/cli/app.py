@@ -1445,12 +1445,20 @@ def world_destroy(
         "Remove this world's containers, volumes, snapshots and generated files?"
     ):
         raise typer.Exit(1)
-    left = world_svc.destroy(project)
+    done = world_svc.destroy(project)
+    if st.out.json_mode:
+        st.out.document(done)
+        return
     st.out.ok("World destroyed; mirror.yaml, agents, runs and the root CA are kept")
-    if left:
+    if done.sandbox_of:
         st.out.note(
-            f"{len(left)} snapshot volumes were left in the engine: another world has saved "
-            "over them since, and they are that world's now."
+            f"The sandbox in the engine is {done.sandbox_of}'s, so its containers and volumes "
+            "were left: every world's share their names."
+        )
+    if done.left:
+        st.out.note(
+            f"{len(done.left)} snapshot volumes were left in the engine: another world has "
+            "saved over them since, and they are that world's now."
         )
     st.out.next_step(
         "To remove its runs as well: mirror runs rm --all. The folder itself is yours to delete."

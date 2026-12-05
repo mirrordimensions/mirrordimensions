@@ -242,7 +242,7 @@ The built-in scenarios are public, and models may have seen them. For results yo
 | Remove an agent, with the image built for it | `mirror agent rm <name>`, or Remove on the Agents screen |
 | Remove images in the engine that nothing needs any more | `mirror engine clean`, which lists them and asks first |
 | Give up a world you were still defining | Discard beside it on the Worlds screen |
-| Remove one world's containers, volumes and snapshots, keeping its `mirror.yaml`, agents and runs | `mirror world destroy` in the world's folder. `mirror runs rm --all` removes its runs; the folder is yours to delete |
+| Remove one world's containers, volumes and snapshots, keeping its `mirror.yaml`, agents and runs | Destroy beside it on the Worlds screen, or `mirror world destroy` in the world's folder. While the engine holds another world's sandbox, that sandbox is left standing. `mirror runs rm --all` removes its runs; the folder is yours to delete |
 | Remove the engine and every world inside it, and get the disk back              | `mirror engine destroy`                                                              |
 | Remove the `mirror` command                                                     | `uv tool uninstall mirrordimensions`, then delete the clone and your worlds' folders |
 

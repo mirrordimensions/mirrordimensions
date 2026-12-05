@@ -429,29 +429,42 @@ def _drop_removed(project: Project, docker: Docker, plan: sandbox.Plan) -> None:
                     docker.remove_volume(target)
 
 
-def destroy(project: Project) -> list[str]:
+class Destroyed(BaseModel):
+    """What destroying a world removed, and what it left because it is another world's."""
+
+    world: str
+    left: list[str] = []  # snapshot volumes another world has saved over since
+    sandbox_of: str = ""  # the world whose sandbox the engine holds; it was not touched
+
+
+def destroy(project: Project) -> Destroyed:
     """Remove what the world has in the engine (containers, volumes, every snapshot) and
     the files a build generated. mirror.yaml, the agents, the runs and the root CA are
-    kept. Returns the snapshot volumes left because another world has saved over them."""
+    kept. Every world's containers and volumes share their names, so while the engine
+    holds another world's sandbox they are that world's, and are left."""
     import shutil
 
     from mirrordimensions.service import sandbox as sandbox_svc
 
     plan = sandbox_svc.world_plan(project)
     index = project.state_dir / "snapshots" / "index.json"
-    left: list[str] = []
-    sandbox_svc.down(project, purge=True)
+    done = Destroyed(world=plan.world)
     docker, *_ = _docker()
+    owner = docker.labels(sandbox.GATEWAY_NAME).get(sandbox.LABEL, "")
+    if owner and owner != plan.world:
+        done.sandbox_of = owner
+    else:
+        sandbox_svc.down(project, purge=True)
     with ProjectLock(project.state_dir, "snapshot"), engine_in_use(project, "snapshot"):
         for name in list(snap.read_index(index)):
-            left += snap.remove(docker, name, index, plan.world).left
+            done.left += snap.remove(docker, name, index, plan.world).left
     for name in ("world.json", "create.json", "build.json", "snapshots", "sandbox"):
         target = project.state_dir / name
         if target.is_dir():
             shutil.rmtree(target)
         else:
             target.unlink(missing_ok=True)
-    return left
+    return done
 
 
 def run_stages(
