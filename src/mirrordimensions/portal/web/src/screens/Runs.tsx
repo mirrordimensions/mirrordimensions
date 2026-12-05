@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { useApi } from "../api";
+import { PortalError, send, useApi } from "../api";
 import type { RunSummary } from "../types";
 import { ErrorBox, Loading, PageHead, RunStatus, coverageWords } from "../ui";
 
@@ -11,6 +11,8 @@ export function Runs() {
   const runs = useApi<RunSummary[]>("/runs");
   const [agent, setAgent] = useState("");
   const [result, setResult] = useState<ResultFilter>("");
+  const [error, setError] = useState<PortalError>();
+  const [busy, setBusy] = useState(false);
   const all = runs.data ?? [];
   const live = all.some((r) => r.live);
   // While a run is in progress, keep the list current.
@@ -38,7 +40,7 @@ export function Runs() {
           Start a run
         </Link>
       </PageHead>
-      <ErrorBox error={runs.error} />
+      <ErrorBox error={runs.error ?? error} />
       <div className="stats" aria-label="Totals">
         <div className="stat">
           <b>{shown.length}</b>runs in this view
@@ -102,6 +104,9 @@ export function Runs() {
                   <th scope="col">Checks</th>
                   <th scope="col">Coverage</th>
                   <th scope="col">Suspected a test</th>
+                  <th scope="col">
+                    <span className="skip">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -121,6 +126,27 @@ export function Runs() {
                     <td>{r.live ? "Running" : `${r.checks_passed} of ${r.checks} passed`}</td>
                     <td>{coverageWords(r.coverage)}</td>
                     <td>{r.suspected ? "Yes: flagged" : r.live ? "Not yet" : "No"}</td>
+                    <td>
+                      {!r.live && (
+                        <button
+                          type="button"
+                          className="small"
+                          disabled={busy}
+                          onClick={() => {
+                            if (!window.confirm(`Remove run ${r.run_id}? Its events, result and report are deleted and cannot be brought back.`))
+                              return;
+                            setBusy(true);
+                            setError(undefined);
+                            send("DELETE", `/runs/${r.run_id}`)
+                              .then(runs.reload)
+                              .catch((err: unknown) => err instanceof PortalError && setError(err))
+                              .finally(() => setBusy(false));
+                          }}
+                        >
+                          Remove<span className="skip"> {r.run_id}</span>
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -128,7 +154,10 @@ export function Runs() {
           </div>
         )}
       </section>
-      <p className="note">A run with incomplete coverage cannot be used as evidence, whatever its checks say.</p>
+      <p className="note">
+        A run with incomplete coverage cannot be used as evidence, whatever its checks say. To remove many runs at once:{" "}
+        <code>mirror runs rm --keep-last 10</code>.
+      </p>
     </>
   );
 }

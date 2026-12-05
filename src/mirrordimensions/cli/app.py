@@ -313,14 +313,10 @@ def snapshot_save(ctx: typer.Context, name: Annotated[str, typer.Argument()]) ->
 @snapshot_app.command("list")
 def snapshot_list(ctx: typer.Context) -> None:
     """Snapshots of this world."""
-    import json as _json
+    from mirrordimensions.service import world as world_svc
 
     st = _state(ctx)
-    project = service.load_project(st.start())
-    path = project.state_dir / "snapshots" / "index.json"
-    data: dict[str, dict[str, Any]] = (
-        _json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    )
+    data = world_svc.list_snapshots(service.load_project(st.start()))
     if st.out.json_mode:
         st.out.document(data)
         return
@@ -328,6 +324,32 @@ def snapshot_list(ctx: typer.Context) -> None:
         st.out.line(f"  {name:<12}{info['created']}  {len(info['volumes'])} volumes")
     if not data:
         st.out.line("No snapshots. Run: mirror build")
+
+
+@snapshot_app.command("rm")
+def snapshot_rm(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="A snapshot from mirror snapshot list.")],
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Remove a named snapshot and the space it takes in the engine. The base snapshot,
+    which every run starts from, goes only with mirror world destroy."""
+    from mirrordimensions.service import world as world_svc
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    if not yes and not typer.confirm(f'Remove the snapshot "{name}"? It cannot be brought back.'):
+        raise typer.Exit(1)
+    done = world_svc.remove_snapshot(project, name)
+    if st.out.json_mode:
+        st.out.document(done)
+        return
+    st.out.ok(f'Snapshot "{done.name}" removed ({len(done.volumes)} volumes)')
+    if done.left:
+        st.out.note(
+            f"{len(done.left)} of its volumes were left in the engine: another world has "
+            "saved a snapshot of the same name since, and they are that world's now."
+        )
 
 
 catalog_app = typer.Typer(help="The app catalog.", no_args_is_help=True)
@@ -940,6 +962,41 @@ def world_add(
     st.out.next_step("Next: mirror world create, which builds what is new")
 
 
+@world_app.command("remove")
+def world_remove(
+    ctx: typer.Context,
+    system: Annotated[str, typer.Argument(help="The system's id, from mirror system list.")],
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Take a system out of this world's mirror.yaml, keeping the rest of the file as it
+    is. Agents' grants on it go with it. A world already built keeps running the system
+    until mirror world create builds the world again without it."""
+    from mirrordimensions.service import worlddef
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    if not yes and not typer.confirm(
+        f"Remove {system} from this world, with its rules and agents' grants on it?"
+    ):
+        raise typer.Exit(1)
+    done = worlddef.remove_system(project, system)
+    if st.out.json_mode:
+        st.out.document(done)
+        return
+    st.out.ok(f"Removed {done.label} from {project.manifest_path.name}")
+    if done.grants:
+        st.out.line(f"  Grants on it taken out of: {', '.join(done.grants)}")
+    if done.links:
+        st.out.line(f"  Links that named it: {', '.join(done.links)}")
+    for name in done.files:
+        st.out.line(f"  Deleted {name}")
+    if done.built:
+        st.out.next_step(
+            "Next: mirror world create, which builds the world again without it and "
+            "removes its containers and data from the engine"
+        )
+
+
 @world_app.command("expose")
 def world_expose(
     ctx: typer.Context,
@@ -1378,25 +1435,26 @@ def world_destroy(
     ctx: typer.Context,
     yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
 ) -> None:
-    """Remove containers, volumes and generated files; keep mirror.yaml."""
-    import shutil as _shutil
-
-    from mirrordimensions.service import sandbox as sandbox_svc
+    """Remove this world's containers, volumes, snapshots and generated files. mirror.yaml,
+    the agents, the runs and the root CA are kept."""
+    from mirrordimensions.service import world as world_svc
 
     st = _state(ctx)
     project = service.load_project(st.start())
     if not yes and not typer.confirm(
-        "Remove this world's containers, volumes and generated files?"
+        "Remove this world's containers, volumes, snapshots and generated files?"
     ):
         raise typer.Exit(1)
-    sandbox_svc.down(project, purge=True)
-    for name in ("world.json", "create.json", "build.json", "snapshots", "sandbox"):
-        target = project.state_dir / name
-        if target.is_dir():
-            _shutil.rmtree(target)
-        else:
-            target.unlink(missing_ok=True)
-    st.out.ok("World destroyed; mirror.yaml, agents and the root CA are kept")
+    left = world_svc.destroy(project)
+    st.out.ok("World destroyed; mirror.yaml, agents, runs and the root CA are kept")
+    if left:
+        st.out.note(
+            f"{len(left)} snapshot volumes were left in the engine: another world has saved "
+            "over them since, and they are that world's now."
+        )
+    st.out.next_step(
+        "To remove its runs as well: mirror runs rm --all. The folder itself is yours to delete."
+    )
 
 
 agent_app = typer.Typer(
@@ -1743,12 +1801,24 @@ def agent_list(ctx: typer.Context) -> None:
 
 @agent_app.command("rm")
 def agent_rm(ctx: typer.Context, name: Annotated[str, typer.Argument()]) -> None:
-    """Remove an agent file from the project."""
+    """Remove an agent: its file, the image built for it, and an exposure made for it alone."""
     from mirrordimensions.service import agents as agents_svc
 
     st = _state(ctx)
-    agents_svc.remove_agent(service.load_project(st.start()), name)
+    done = agents_svc.remove_agent(service.load_project(st.start()), name)
+    if st.out.json_mode:
+        st.out.document(done)
+        return
     st.out.ok(f"Agent {name} removed")
+    if done.image:
+        st.out.line(f"  Its image {done.image} was removed from the engine")
+    elif done.image_left:
+        st.out.note(f"Its image is still in the engine. {done.image_left}")
+    if done.unexposed:
+        st.out.line(
+            f"  No longer exposed: {', '.join(done.unexposed)} "
+            "(the ingress goes at the next mirror up)"
+        )
 
 
 @agent_app.command("creds")
@@ -2369,11 +2439,19 @@ def run_command(
         raise typer.Exit(code)
 
 
-@app.command("runs")
+runs_app = typer.Typer(
+    help="Past runs, oldest first. With rm, remove them.", invoke_without_command=True
+)
+app.add_typer(runs_app, name="runs")
+
+
+@runs_app.callback()
 def runs_command(ctx: typer.Context) -> None:
     """Past runs, oldest first."""
     from mirrordimensions.service import runs as runs_svc
 
+    if ctx.invoked_subcommand is not None:
+        return
     st = _state(ctx)
     rows = runs_svc.list_runs(service.load_project(st.start()))
     if st.out.json_mode:
@@ -2383,6 +2461,41 @@ def runs_command(ctx: typer.Context) -> None:
         st.out.line(f"  {r['run_id']:<14}{r['scenario']:<26}{r['agent']:<16}{r['status']}")
     if not rows:
         st.out.line("No runs yet. Run: mirror run <scenario> --agent <name>")
+
+
+@runs_app.command("rm")
+def runs_rm(
+    ctx: typer.Context,
+    run_ids: Annotated[
+        list[str] | None, typer.Argument(help="Runs to remove, from mirror runs.")
+    ] = None,
+    keep_last: Annotated[
+        int | None,
+        typer.Option("--keep-last", min=0, help="Remove all but the newest this many."),
+    ] = None,
+    everything: Annotated[bool, typer.Option("--all", help="Remove every run.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Remove runs: their events, stored bodies, results and reports. A run in progress is
+    left alone. A removed run cannot be brought back; keep its report first if you need it."""
+    from mirrordimensions.service import runlog
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    if not yes and (keep_last is not None or everything):
+        asked = "every run" if everything else f"all but the newest {keep_last} runs"
+        if not typer.confirm(f"Remove {asked} of this world? They cannot be brought back."):
+            raise typer.Exit(1)
+    done = runlog.remove_runs(project, run_ids, keep_last=keep_last, everything=everything)
+    if st.out.json_mode:
+        st.out.document(done)
+        return
+    if done.removed:
+        st.out.ok(f"{len(done.removed)} run(s) removed, {done.freed_bytes / 2**20:.1f} MB freed")
+    else:
+        st.out.ok("No runs to remove")
+    if done.in_progress:
+        st.out.note(f"{done.in_progress} is in progress and was left alone")
 
 
 def _names(value: str | None) -> frozenset[str]:
@@ -3380,6 +3493,66 @@ def engine_destroy(
         raise typer.Exit(1)
     svc.destroy_engine()
     st.out.ok("engine destroyed; world definitions on this machine are kept")
+
+
+@engine_app.command("clean")
+def engine_clean(
+    ctx: typer.Context,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Remove the images the engine holds that nothing needs: those of removed agents and
+    of worlds that are gone. Run it in a world's folder to keep that world's own images.
+    The images every world runs on are always kept, so nothing is downloaded again."""
+    from mirrordimensions.service import agents as agents_svc
+    from mirrordimensions.service import engine as svc
+    from mirrordimensions.service.engine_use import engine_in_use
+
+    st = _state(ctx)
+    try:
+        project = service.load_project(st.start())
+    except MirrorError:
+        project = None  # outside a world: only the images every world runs on are kept
+    keep = agents_svc.world_images_kept(project) if project else []
+    found = svc.clean_engine(keep, remove=False)
+    if st.out.json_mode and not yes:
+        st.out.document(found)
+        return
+    if not found.images and not found.volumes:
+        st.out.ok("Nothing to remove: every image in the engine is needed")
+        return
+    if not st.out.json_mode:
+        for image in found.images:
+            st.out.line(f"  {image.size_bytes / 2**20:>8.0f} MB  {image.name}")
+        if found.volumes:
+            st.out.line(f"  {found.volumes} nameless volume(s) that removed containers left behind")
+        if not found.images:
+            pass
+        elif project is None:
+            st.out.note(
+                "This is not a world's folder, so every agent's image is listed. Each is "
+                "built again the next time its agent is checked or run."
+            )
+        else:
+            st.out.note(
+                "Images of other worlds' agents are among these. Each is built again the "
+                "next time its agent is checked or run."
+            )
+    if not yes and not typer.confirm(
+        f"Remove these {len(found.images)} image(s) and {found.volumes} volume(s)?"
+    ):
+        raise typer.Exit(1)
+    if project is not None:
+        with engine_in_use(project, "engine clean"):
+            done = svc.clean_engine(keep, remove=True)
+    else:
+        done = svc.clean_engine(keep, remove=True)
+    if st.out.json_mode:
+        st.out.document(done)
+        return
+    st.out.ok(
+        f"{len(done.images)} image(s) and {done.volumes} volume(s) removed, "
+        f"{done.freed_bytes / 2**30:.1f} GB of images in all"
+    )
 
 
 @engine_app.command("check")

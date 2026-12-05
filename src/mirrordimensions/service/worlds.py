@@ -245,6 +245,31 @@ def open_draft(current: Project, folder: str) -> WorldDraftView:
     return _view(root, worlddef.load_draft(root))
 
 
+def discard_draft(current: Project, folder: str) -> Path:
+    """Give up a world that is still being defined: its answers and the draft mirror.yaml
+    written from them. Anything else in the folder (files imported, a seed folder's record,
+    the root CA) is left, so starting again there finds it. Never a defined world."""
+    root = resolve_folder(current, folder)
+    manifest = root / MANIFEST
+    if not worlddef.draft_path(root).is_file():
+        raise MirrorError(
+            f"{root} holds no world that is still being defined.",
+            "Only a draft is discarded here. A defined world is yours to keep or delete: "
+            "mirror world destroy removes what it has in the engine.",
+            "Choose a draft from the list of worlds.",
+        )
+    if root == current.root.resolve():
+        raise MirrorError(
+            "This is the world the portal is serving.",
+            "Discarding it would leave every screen with nothing to show.",
+            "Switch to another world first.",
+        )
+    worlddef.draft_path(root).unlink()
+    if manifest.is_file() and worlddef.is_draft(manifest):
+        manifest.unlink()
+    return root
+
+
 class DraftFields(BaseModel):
     """One step's answers. Fields left out keep their value."""
 

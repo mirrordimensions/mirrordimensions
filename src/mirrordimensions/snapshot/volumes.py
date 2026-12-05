@@ -4,6 +4,10 @@
 A throwaway helper container with no network mounts the live volume and its snapshot and
 copies one onto the other. Twins are stopped while their volumes are copied, so the copy is
 consistent. Snapshots never cross to the host; the project keeps only their index.
+
+Every world's volumes have the same names, so a snapshot's volumes carry a label saying
+which world saved them. Removing a snapshot leaves a volume another world has since saved
+over, and restoring refuses one that is no longer this world's.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import write_text
 
+WORLD_LABEL = "com.mirrordimensions.world"  # as on the sandbox's containers
+BASE = "base"  # the snapshot every run starts from
 HELPER_IMAGE = "alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 
 
@@ -65,12 +71,41 @@ def _copy(docker: Docker, source: str, target: str) -> str:
     return result.output.strip().splitlines()[-1] if result.output.strip() else ""
 
 
+def read_index(index: Path) -> dict[str, Any]:
+    return json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
+
+
+def _owner(docker: Docker, volume: str) -> str | None:
+    """The world a snapshot volume belongs to: "" for one saved before worlds were
+    recorded, None when the engine has no such volume."""
+    labels = docker.volume_labels(volume)
+    return None if labels is None else labels.get(WORLD_LABEL, "")
+
+
+def _claim(docker: Docker, volume: str, world: str) -> None:
+    """Make the snapshot volume this world's: one left by another world, or saved before
+    worlds were recorded, is replaced, since a volume's labels cannot be changed."""
+    owner = _owner(docker, volume)
+    if owner == world:
+        return
+    if owner is not None:
+        docker.remove_volume(volume)
+    docker.create_volume(volume, {WORLD_LABEL: world})
+
+
 def save(
-    docker: Docker, name: str, volumes: list[str], containers: list[str], index: Path
+    docker: Docker,
+    name: str,
+    volumes: list[str],
+    containers: list[str],
+    index: Path,
+    world: str,
 ) -> SnapshotInfo:
     started = time.time()
     for c in containers:
         docker.stop(c)
+    for v in volumes:
+        _claim(docker, snapshot_volume(name, v), world)
     digests = [_copy(docker, v, snapshot_volume(name, v)) for v in volumes]
     info = SnapshotInfo(
         name=name,
@@ -79,18 +114,16 @@ def save(
         created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         seconds=round(time.time() - started, 1),
     )
-    current: dict[str, Any] = (
-        json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
-    )
+    current = read_index(index)
     current[name] = info.model_dump()
     write_text(index, json.dumps(current, indent=2, sort_keys=True) + "\n")
     return info
 
 
-def restore(docker: Docker, name: str, index: Path, containers: list[str]) -> float:
-    current: dict[str, Any] = (
-        json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
-    )
+def restore(
+    docker: Docker, name: str, index: Path, containers: list[str], world: str | None = None
+) -> float:
+    current = read_index(index)
     if name not in current:
         raise MirrorError(
             f"No snapshot called {name!r}.",
@@ -98,9 +131,56 @@ def restore(docker: Docker, name: str, index: Path, containers: list[str]) -> fl
             "Run: mirror build, or mirror snapshot list",
         )
     info = SnapshotInfo.model_validate(current[name])
+    for volume in info.volumes:
+        # Mounting a volume that is not there makes an empty one, and the restore would
+        # then empty the system without a word.
+        owner = _owner(docker, snapshot_volume(name, volume))
+        if owner is None or (world is not None and owner not in ("", world)):
+            whose = "is no longer in the engine" if owner is None else f"is now {owner}'s"
+            raise MirrorError(
+                f"The snapshot {name!r} cannot be restored.",
+                f"Its copy of {volume} {whose}: every world's volumes have the same names, "
+                "and the engine was set up again or another world was built since.",
+                "Build this world again: mirror world create",
+            )
     started = time.time()
     for c in containers:
         docker.stop(c)
     for volume in info.volumes:
         _copy(docker, snapshot_volume(name, volume), volume)
     return time.time() - started
+
+
+class Removed(BaseModel):
+    """What removing a snapshot did."""
+
+    name: str
+    volumes: list[str] = []  # removed from the engine
+    left: list[str] = []  # another world has saved over these since; they are its own
+
+
+def remove(docker: Docker, name: str, index: Path, world: str) -> Removed:
+    """Remove a snapshot: its volumes in the engine, its entry and its saved dump."""
+    current = read_index(index)
+    if name not in current:
+        raise MirrorError(
+            f"No snapshot called {name!r}.",
+            f"Snapshots: {', '.join(current) or 'none'}.",
+            "Run: mirror snapshot list",
+        )
+    info = SnapshotInfo.model_validate(current[name])
+    done = Removed(name=name)
+    for volume in info.volumes:
+        target = snapshot_volume(name, volume)
+        owner = _owner(docker, target)
+        if owner is None:
+            continue
+        if owner not in ("", world):
+            done.left.append(target)
+            continue
+        docker.remove_volume(target)
+        done.volumes.append(target)
+    del current[name]
+    write_text(index, json.dumps(current, indent=2, sort_keys=True) + "\n")
+    (index.parent / f"{name}.dump.json").unlink(missing_ok=True)
+    return done

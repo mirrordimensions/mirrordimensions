@@ -99,7 +99,23 @@ export function Worlds() {
                     ) : w.current ? (
                       <span className="tag good">Served now</span>
                     ) : w.state === "draft" ? (
-                      <Link to={`/worlds/new?folder=${encodeURIComponent(w.folder)}`}>Continue defining {w.name}</Link>
+                      <span className="row-actions">
+                        <Link to={`/worlds/new?folder=${encodeURIComponent(w.folder)}`}>Continue defining {w.name}</Link>
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() => {
+                            if (!window.confirm(`Discard the unfinished world ${w.name}? Its answers so far are deleted; other files in its folder are left.`))
+                              return;
+                            setError(undefined);
+                            send("DELETE", `/worlds/draft?folder=${encodeURIComponent(w.folder)}`)
+                              .then(reload)
+                              .catch((err: unknown) => err instanceof PortalError && setError(err));
+                          }}
+                        >
+                          Discard<span className="skip"> {w.name}</span>
+                        </button>
+                      </span>
                     ) : (
                       <button
                         type="button"
@@ -123,7 +139,8 @@ export function Worlds() {
       )}
       <p className="note">
         Switching changes which world every screen shows. It does not start or stop a sandbox: <code>mirror up</code> in that world, or a
-        run, does.
+        run, does. To remove what a world has in the engine, run <code>mirror world destroy</code> in its folder; the folder itself is
+        yours to delete.
       </p>
     </>
   );

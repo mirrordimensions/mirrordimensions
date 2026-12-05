@@ -325,6 +325,33 @@ JOBS: list[Job] = [
         ("/health", "Health"),
     ),
     _job(
+        "remove",
+        "Remove what you no longer need",
+        "Runs, snapshots and images add up, or a system or an agent is no longer wanted.",
+        "world",
+        [
+            (
+                "mirror runs rm --keep-last <n>",
+                "Remove all but the newest runs, with their reports.",
+            ),
+            (
+                "mirror snapshot rm <name>",
+                "Remove a snapshot and the space it takes in the engine.",
+            ),
+            (
+                "mirror world remove <system>",
+                "Take a system out of the definition, with every agent's grants on it.",
+            ),
+            ("mirror agent rm <name>", "Remove an agent, and the image that was built for it."),
+            ("mirror engine clean", "Remove the images in the engine that nothing needs."),
+            (
+                "mirror world destroy",
+                "Remove everything this world has in the engine. Its files and runs are kept.",
+            ),
+        ],
+        ("/runs", "Runs"),
+    ),
+    _job(
         "trouble",
         "Find out what is wrong",
         "Something fails and the message is not enough.",
@@ -409,6 +436,8 @@ def tree() -> dict[str, Any]:
             for name, child in sorted(children.items()):
                 if not child.hidden:
                     walk(child, [*path, name])
+            if path and getattr(command, "invoke_without_command", False):
+                found[" ".join(path)] = command  # `mirror runs` lists, beside `mirror runs rm`
         elif path:
             found[" ".join(path)] = command
 

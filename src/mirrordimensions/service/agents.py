@@ -175,9 +175,58 @@ def list_agents(project: Project) -> list[AgentSummary]:
     return rows
 
 
-def remove_agent(project: Project, name: str) -> None:
-    _, path = load_agent(project, name)
+def world_images_kept(project: Project) -> list[str]:
+    """The images that are this world's own: its agents' and its browser's. Cleaning the
+    engine keeps them."""
+    images = [
+        a.image
+        for a in (load_model(p, Agent)[0] for p in agent_files(project).values())
+        if a is not None and a.image
+    ]
+    ca = project.state_dir / "ca" / "root-ca.crt"
+    if ca.is_file():
+        images.append(browser.image_tag(ca.read_bytes()))
+    return images
+
+
+class AgentRemoved(BaseModel):
+    """What removing an agent did beyond deleting its file."""
+
+    removed: str
+    image: str | None = Field(default=None, description="Its built image, removed from the engine")
+    image_left: str = Field(default="", description="Why its built image is still in the engine")
+    unexposed: list[str] = Field(
+        default_factory=list[str],
+        description="MCP servers that were exposed for it alone, and no longer are",
+    )
+
+
+def remove_agent(project: Project, name: str) -> AgentRemoved:
+    """Remove an agent: its file, the image the mirror built for it, and an exposure made
+    for it alone. An image it brought, or one another agent uses, is left where it is."""
+    agent, path = load_agent(project, name)
     path.unlink()
+    done = AgentRemoved(removed=name)
+    others = [load_model(p, Agent)[0] for n, p in agent_files(project).items() if n != name]
+    rest = [a for a in others if a is not None]
+    if agent.build is not None and agent.image:
+        if any(a.image == agent.image for a in rest):
+            done.image_left = "Another agent uses the same image."
+        else:
+            try:
+                _docker()[0].remove_image(agent.image)
+                done.image = agent.image
+            except MirrorError as exc:
+                done.image_left = f"{exc.what} It goes with: mirror engine clean"
+    if agent.mode == "remote":
+        from mirrordimensions.service import expose
+
+        still = {app_id for a in rest if a.mode == "remote" for app_id in a.grants}
+        for app in _manifest(project).apps:
+            if app.remote is not None and app.id in agent.grants and app.id not in still:
+                expose.unexpose(project, app.id)
+                done.unexposed.append(app.id)
+    return done
 
 
 def _world(project: Project) -> World:

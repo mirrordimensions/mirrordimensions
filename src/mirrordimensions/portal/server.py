@@ -798,9 +798,8 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
         return {"name": agent.name}
 
     @app.delete(f"{api}/agents/{{name}}")
-    def delete_agent(name: str) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
-        agents_svc.remove_agent(holder.project, name)
-        return {"removed": name}
+    def delete_agent(name: str) -> agents_svc.AgentRemoved:  # pyright: ignore[reportUnusedFunction]
+        return agents_svc.remove_agent(holder.project, name)
 
     @app.get(f"{api}/agents/{{name}}/reach")
     def get_reach(name: str, run: str | None = None) -> runs_svc.Reach:  # pyright: ignore[reportUnusedFunction]
@@ -908,6 +907,10 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     @app.patch(f"{api}/worlds/draft")
     def patch_world_draft(body: WorldDraftUpdate) -> worlds_svc.WorldDraftView:  # pyright: ignore[reportUnusedFunction]
         return worlds_svc.update_draft(holder.project, body.folder, body.fields)
+
+    @app.delete(f"{api}/worlds/draft")
+    def delete_world_draft(folder: str) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+        return {"discarded": str(worlds_svc.discard_draft(holder.project, folder))}
 
     @app.post(f"{api}/worlds/create")
     def post_world_create(body: Folder) -> BuildJob:  # pyright: ignore[reportUnusedFunction]
@@ -1059,6 +1062,10 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
             options=_grant_choices(holder.project),
         )
 
+    @app.delete(f"{api}/models/routes/{{name}}")
+    def delete_model_route(name: str) -> dict[str, list[str]]:  # pyright: ignore[reportUnusedFunction]
+        return {"removed": onboard_svc.remove_model_route(holder.project, name)}
+
     @app.get(f"{api}/models/services")
     def get_model_services() -> list[ModelService]:  # pyright: ignore[reportUnusedFunction]
         from mirrordimensions.catalog import models as model_services
@@ -1098,6 +1105,10 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     @app.get(f"{api}/systems/{{app_id}}")
     def get_system(app_id: str) -> systems_svc.SystemDetail:  # pyright: ignore[reportUnusedFunction]
         return systems_svc.show_system(holder.project, app_id)
+
+    @app.delete(f"{api}/systems/{{app_id}}")
+    def delete_system(app_id: str) -> worlddef_svc.SystemRemoved:  # pyright: ignore[reportUnusedFunction]
+        return worlddef_svc.remove_system(holder.project, app_id)
 
     @app.put(f"{api}/systems/{{app_id}}/rules/{{name}}")
     def put_rule(app_id: str, name: str, rule: dict[str, Any]) -> changes_svc.Change:  # pyright: ignore[reportUnusedFunction]
@@ -1378,6 +1389,10 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     def post_stop(run_id: str) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
         runs_svc.stop_run(holder.project, run_id)
         return {"stopping": run_id}
+
+    @app.delete(f"{api}/runs/{{run_id}}")
+    def delete_run(run_id: str) -> runlog.RunsRemoved:  # pyright: ignore[reportUnusedFunction]
+        return runlog.remove_runs(holder.project, [run_id])
 
     @app.get(f"{api}/runs/{{run_id}}/events")
     def get_events(  # pyright: ignore[reportUnusedFunction]
