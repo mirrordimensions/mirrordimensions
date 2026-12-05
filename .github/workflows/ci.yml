@@ -97,8 +97,10 @@ jobs:
           python3 -m http.server 8792 --bind 127.0.0.1 --directory changed >/dev/null 2>&1 &
           sleep 2
           MIRROR_RELEASE_BASE=http://127.0.0.1:8791 sh scripts/install.sh
-          test "$("$HOME/.local/bin/mirror" --version)" = "mirror $MIRROR_VERSION"
-          "$HOME/.local/bin/mirror" --help >/dev/null
+          # Where uv puts a tool's command can be set by the environment: ask the uv it fetched.
+          bin="$("$HOME/.local/bin/uv" tool dir --bin)"
+          test "$("$bin/mirror" --version)" = "mirror $MIRROR_VERSION"
+          "$bin/mirror" --help >/dev/null
           if MIRROR_RELEASE_BASE=http://127.0.0.1:8792 sh scripts/install.sh; then
             echo "a changed download was installed" >&2; exit 1
           fi
@@ -113,7 +115,9 @@ jobs:
           Start-Sleep -Seconds 3
           $env:MIRROR_RELEASE_BASE = 'http://127.0.0.1:8791'
           & .\scripts\install.ps1
-          $mirror = Join-Path $HOME '.local\bin\mirror.exe'
+          # Where uv puts a tool's command can be set by the environment: ask the uv it fetched.
+          $bin = (& (Join-Path $HOME '.local\bin\uv.exe') tool dir --bin).Trim()
+          $mirror = Join-Path $bin 'mirror.exe'
           $said = & $mirror --version
           if ($said -ne "mirror $($env:MIRROR_VERSION)") { throw "installed: $said" }
           $env:MIRROR_RELEASE_BASE = 'http://127.0.0.1:8792'
