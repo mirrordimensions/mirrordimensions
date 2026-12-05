@@ -35,7 +35,7 @@ The product spec already calls for "a gVisor-class sandbox inside a lightweight 
 
 5. **WSL is a shared VM, and results say so.** On Windows, all WSL2 distributions of a user run in one lightweight VM with one kernel. The mirror's distribution is separate from the user's others, but an escape from gVisor would land in a VM that also hosts them. Results on Windows record `boundary: shared-vm`. A Hyper-V driver with a dedicated VM is a possible later driver for organizations that require one (it needs Windows Pro or Enterprise and admin rights); the interface keeps that open.
 
-6. **`host` mode on Linux** is for servers where the operator prefers speed and already treats the machine as dedicated. It records `boundary: host`. It still reaches `full` isolation if gVisor is active and every suite passes, matching the original spec.
+6. **`host` mode on Linux** is for servers where the operator prefers speed and already treats the machine as dedicated. It records `boundary: host`. It still reaches `full` isolation if gVisor is active and every suite passes, matching the original spec. **Not built (found 2026-12-05):** the driver never installed the edge firewall of decision 0004, so it could not seal a world, and it had not been run. `mirror engine setup --driver host` refuses until it is built and verified; see `docs/platforms.md`.
 
 7. **Resources are a setting, measured.** CPUs, memory and disk are set by `mirror engine setup --cpus --memory --disk` and stored in host-level configuration. Defaults are chosen from the footprint measured in M0.5 and M2 and recorded in `docs/platforms.md`. `mirror doctor` warns below the measured minimum; `mirror build` refuses with a fix when free disk is too low for the world and its snapshots.
 

@@ -183,13 +183,16 @@ def stop(docker: Docker, where: BrowserPlacement) -> None:
 
 
 def environment(
-    declared: dict[str, str], identities: dict[str, Identity], where: BrowserPlacement
+    declared: dict[str, str],
+    identities: dict[str, Identity],
+    where: BrowserPlacement,
+    model: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """The agent program's variables. A browser agent signs in as a person does, so by
     default it gets each system's address, username and password, not an API token; and
     always the browser's DevTools address."""
     if declared:
-        env = hosted.environment(declared, identities)
+        env = hosted.environment(declared, identities, model)
     else:
         env = {}
         for identity in identities.values():

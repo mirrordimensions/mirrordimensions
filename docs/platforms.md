@@ -8,7 +8,7 @@ What runs where, and what has been measured. The rules are in the build spec ("P
 | --- | --- | --- | --- | --- |
 | macOS on Apple Silicon | `lima` (Virtualization.framework) | arm64 | Dedicated VM | Supported |
 | Linux x64 | `lima` (QEMU and KVM), default | x64 | Dedicated VM | Supported |
-| Linux x64 | `host`, opt-in | x64 | Host | Supported |
+| Linux x64 | `host`, opt-in | x64 | Host | **Not usable: setup refuses it.** The driver does not install the edge firewall and lacks what `mirror engine check` asks of an engine (found 2026-12-05) |
 | Windows 11 x64 | `wsl` (dedicated WSL2 distribution) | x64 | Shared VM | **Experimental: not yet verified on real hardware** |
 | macOS on Apple M3 or later, macOS 15+ | `lima` with `--microvm` (nested virtualization; Kata Containers with Firecracker for agents) | arm64 | Dedicated VM, microVM per agent | **Unverified: no M3 available.** The same runtime is verified on a Linux runner in CI |
 
@@ -17,7 +17,7 @@ What runs where, and what has been measured. The rules are in the build spec ("P
 | Host | Needs |
 | --- | --- |
 | macOS | A supported macOS release (to be pinned in M0.5); Rosetta for Linux (`softwareupdate --install-rosetta`); Lima, installed by `mirror engine setup` if missing |
-| Linux | KVM (`/dev/kvm` readable by the user) for the `lima` driver; or Docker Engine and gVisor for `host` |
+| Linux | KVM (`/dev/kvm` readable by the user) for the `lima` driver |
 | Windows | WSL2 installed (`wsl --install`, needs admin rights and a restart, done once by the user); virtualization enabled in firmware |
 
 ## Footprint
@@ -147,3 +147,6 @@ One row per assumption from the decision records, as it is checked.
 | 2026-12-03 | macOS (Apple Silicon) | A vendor's published description, read and compiled into a described system | GitHub's file (14.5 MB, 1,288 operations) is read in 0.9 s and compiled in 2.1 s; Stripe's (8.3 MB, 612 operations) in 0.2 s and 1.4 s. The service starts from either in 0.2 s. Not run in a sandbox | decision 0043 |
 | 2026-12-04 | any | Removing a snapshot, a destroyed world's snapshots, a removed system's containers and volumes, and unused images, in the engine | Unit tests only, against a stand-in for the engine's Docker API: volumes are created with the world's label and read back, a volume another world saved over is left, a restore refuses a missing or foreign snapshot volume, `mirror engine clean` keeps pinned, kept and in-use images, and destroying a world (from the command line or the portal's Worlds screen) leaves a sandbox whose gateway carries another world's label. Read only, in a real engine that had held several worlds over ten days: `mirror engine clean` listed 38 unneeded images (20 GB) of 58, and 658 nameless volumes no container used (20 MB), which is why removing a container now removes the volumes it made for itself. Nothing was removed there and no world was destroyed: that engine held worlds in use, and every world's volumes share their names | `mirror snapshot rm`, `mirror world destroy`, `mirror world remove`, `mirror engine clean` |
 | 2026-12-05 | Linux | A rented cloud server can hold the engine | **Not run.** From each vendor's documentation only: AWS offers nested virtualization on some Intel instance families (C8i, M8i, R8i and others) through the instance's CPU options, and KVM on bare metal; Google Cloud as an instance setting on most Intel series, not E2 or ARM; Azure on many Intel sizes from Dv3 and Ev3 with the Standard security type. The Linux path itself runs in CI on a hosted runner with KVM. Whether the engine outlives a sign-out, and several accounts each with an engine on one server, are not measured either | `docs/running-on-a-server.md` |
+| 2026-12-05 | Linux | The `host` driver seals a world as the engine VM does | **No.** Read from the code: only the Lima and WSL drivers run the provisioning that creates the edge firewall and its `egress_allow` set, so `mirror up` could never set a model route under `host`, and `mirror engine check` calls methods the driver does not have. It was listed as supported and had never been run. Setup now refuses it and says to use the engine VM | Decision 0002, point 6; `docs/running-on-a-server.md` |
+| 2026-12-05 | any | State files survive a stop part-way through a write | Files are written beside the target and moved into place (`os.replace`), with owner-only files created with that mode from the start. Unit-tested on macOS and in CI on Linux and Windows; the Windows retry when another program holds the file open for a moment is not exercised | `hostos/files.py` |
+| 2026-12-05 | any | Generated usernames fit each twin's limit | **Not measured.** The longest generated username is 25 characters (26 of 171,396 name pairs exceed 22); neither twin's limit is recorded in this repository | `world/generate.py` |

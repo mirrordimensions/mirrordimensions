@@ -35,6 +35,7 @@ export function WorldProgress() {
   const [error, setError] = useState<PortalError>();
   const wasRunning = useRef(false);
   const [ended, setEnded] = useState(false);
+  const [starting, setStarting] = useState(false);
   useEffect(() => {
     if (p?.running) wasRunning.current = true;
     else if (p && wasRunning.current) setEnded(true);
@@ -54,9 +55,11 @@ export function WorldProgress() {
   const unfinished = !p.running && !ready && (p.last_stage > 0 || p.error || p.failed);
   const build = (resume: boolean) => {
     setError(undefined);
+    setStarting(true);
     send<BuildJob>("POST", "/world/build", { resume })
       .then(reload)
-      .catch((err: unknown) => err instanceof PortalError && setError(err));
+      .catch((err: unknown) => err instanceof PortalError && setError(err))
+      .finally(() => setStarting(false));
   };
   return (
     <>
@@ -111,10 +114,10 @@ export function WorldProgress() {
         )}
         {unfinished && p.current && (
           <div className="toolbar">
-            <button type="button" className="primary" onClick={() => build(true)}>
+            <button type="button" className="primary" disabled={starting} onClick={() => build(true)}>
               Resume from stage {Math.min(p.last_stage + 1, p.stages.length)}
             </button>
-            <button type="button" onClick={() => build(false)}>
+            <button type="button" disabled={starting} onClick={() => build(false)}>
               Start over
             </button>
           </div>

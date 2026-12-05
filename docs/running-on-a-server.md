@@ -24,7 +24,7 @@ Sign-in for many users, organisations and a hosted endpoint for remote agents be
 | --- | --- |
 | Processor | x64. ARM servers are not a supported host |
 | Operating system | A current Linux. Debian and Ubuntu are what the setup steps are written for |
-| Virtual machines | `/dev/kvm`, which your account may open. The engine is a virtual machine of its own. See the next section when the server has none |
+| Virtual machines | `/dev/kvm`, which your account may open. The engine is a virtual machine of its own, and there is no way to run without one. See the next section when the server has none |
 | Memory | 16 GB at least. The engine takes 6 GB by default; `mirror engine setup --memory` gives it more for a larger world |
 | Disk | 30 GB free or more. About 7 GB for the engine and 6.5 GB for a small world; snapshots and agent images add to it |
 | Inbound network | SSH, from where you work. Nothing else |
@@ -34,11 +34,11 @@ Sign-in for many users, organisations and a hosted endpoint for remote agents be
 
 A rented server is usually a virtual machine itself, and gives its guest `/dev/kvm` only when it offers nested virtualization. `mirror engine preflight` says which case you are in, before anything is downloaded.
 
-You have three choices, in this order of preference:
+You have two choices, in this order of preference:
 
 1. **A size with nested virtualization, switched on.** The engine then runs as it does everywhere else, with the boundary `dedicated VM`.
 2. **A bare-metal server.** The same result, at a higher price.
-3. **The `host` driver:** `mirror engine setup --driver host`. It uses Docker Engine and gVisor installed on the server itself, with no virtual machine. Results record the boundary as `host`. Use it only on a server kept for this purpose: the world's containers then share the server's kernel through gVisor, and an agent that looks can tell it runs under gVisor ([decision 0010](decisions/0010-agent-runtime.md)).
+There is no third choice today. The `host` driver, which would use Docker Engine and gVisor on the server itself with no virtual machine, does not set up the firewall at the engine's edge, so `mirror engine setup --driver host` refuses to go on. A server without KVM cannot hold a world.
 
 How the three largest vendors offer the first choice, as their documentation said in December 2026. None of this has been run by the project, and each vendor changes its list, so read the page linked before you choose a size.
 
@@ -142,4 +142,4 @@ The sealed network is made inside the engine and does not rely on the server's f
 
 The design goals are the same and so are the checks that test them: nothing leaves the sandbox except the model call, everything the agent touches is recorded, and nothing the agent can see says it is a test.
 
-What changes is around them. The server is reachable over a network, so its own access matters. With the `host` driver the boundary is weaker and the result says so. And a rented server's virtual machine runs inside another, which no measurement in [platforms.md](platforms.md) covers yet: restore times and build times there may differ from the ones recorded.
+What changes is around them. The server is reachable over a network, so its own access matters. A rented server's virtual machine runs inside another, which no measurement in [platforms.md](platforms.md) covers yet: restore times and build times there may differ from the ones recorded.

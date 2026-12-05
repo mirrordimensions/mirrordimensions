@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
+from mirrordimensions.errors import MirrorError
 from mirrordimensions.importers import Fact, ImportResult
 from mirrordimensions.importers._common import fact, product, subject_for
 from mirrordimensions.importers.scrub import person_like, secret_like
@@ -108,6 +109,14 @@ class Terraform:
 
     def read(self, path: Path, data: Any) -> ImportResult:
         doc = cast(dict[str, Any], data)
+        if "values" not in doc and "resources" in doc:
+            # The state file itself (terraform.tfstate): its resources sit elsewhere and
+            # hold secrets unmasked, so it is not read as if it were empty.
+            raise MirrorError(
+                f"{path.name} is a Terraform state file, not its JSON description.",
+                "Import reads what `terraform show -json` prints: it marks sensitive values.",
+                "Run: terraform show -json > state.json, then import state.json",
+            )
         out = ImportResult(importer=self.name, file=path.name)
         values = cast(dict[str, Any], doc.get("values") or {})
         for name, output in cast(dict[str, Any], values.get("outputs") or {}).items():

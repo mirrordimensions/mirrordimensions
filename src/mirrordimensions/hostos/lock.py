@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -30,7 +31,14 @@ class ProjectLock:
     def acquire(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         handle = open(self.path, "a+b")  # noqa: SIM115  (kept open while held)
-        if not _try_lock(handle):
+        # `held()` takes the lock for an instant to probe it; a few short retries keep that
+        # probe from refusing a real command. A genuinely held lock still refuses.
+        for attempt in range(4):
+            if _try_lock(handle):
+                break
+            if attempt < 3:
+                time.sleep(0.02)
+        else:
             handle.close()
             raise LockHeldError(self._describe_holder())
         self._handle = handle

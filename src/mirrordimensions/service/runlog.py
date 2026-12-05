@@ -48,7 +48,8 @@ class EventPage(BaseModel):
 def running(project: Project) -> bool:
     """Whether a run is in progress now: one holds the project's run lock. A run that has
     no result but whose process is gone (it crashed) did not finish, and is not live."""
-    return ProjectLock(project.state_dir, "run").held() is not None
+    # Every operation shares the one lock; only a `run` (or rehearsal) makes a run live.
+    return ProjectLock(project.state_dir, "run").held() == "run"
 
 
 def _summary(folder: Path, active: bool = False) -> RunSummary:
@@ -251,12 +252,19 @@ def read_body(project: Project, run_id: str, ref: str) -> tuple[bytes, str]:
     (`bodies/<name>` or `model/<name>`), with a content type for display."""
     folder = run_dir(project, run_id)
     parts = ref.split("/")
-    if len(parts) != 2 or parts[0] not in ("bodies", "model") or parts[1] in ("", ".", ".."):
+    # A name no folder can leave on any OS: backslash and colon are separators or stream
+    # markers on Windows, and a null ends a path.
+    if (
+        len(parts) != 2
+        or parts[0] not in ("bodies", "model")
+        or parts[1] in ("", ".", "..")
+        or any(c in ref for c in ("\\", ":", "\x00"))
+    ):
         raise MirrorError(
             f"{ref!r} is not a stored body.", "Bodies are named bodies/<name> or model/<name>.", ""
         )
     path = folder / parts[0] / parts[1]
-    if not path.is_file():
+    if not path.resolve().is_relative_to((folder / parts[0]).resolve()) or not path.is_file():
         raise MirrorError(
             f"Run {run_id} has no {ref}.",
             "The run kept no body by that name (empty bodies are not stored).",

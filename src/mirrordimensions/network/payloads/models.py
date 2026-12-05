@@ -83,6 +83,9 @@ HOSTED_FIELDS = {
     "openai": ("web_search_options",),
     "self-hosted": (),
 }
+# OpenAI models that search the web on OpenAI's servers whenever they are called, with no
+# tool entry in the request (named in OpenAI's chat completions guide for web search).
+SEARCH_MODELS = {"openai": {"gpt-4o-search-preview", "gpt-4o-mini-search-preview"}}
 CREDENTIAL_HEADER = {
     "anthropic": "x-api-key",
     "openai": "authorization",
@@ -193,6 +196,9 @@ def hosted_tools_in(provider: str, body: bytes) -> list[str]:
     for name in HOSTED_FIELDS.get(provider, ()):
         if request.get(name):
             found.append(name)
+    model = str(request.get("model", "")).lower()
+    if model in SEARCH_MODELS.get(provider, set()):
+        found.append(f"model:{model}")
     return found
 
 
@@ -254,6 +260,11 @@ def refuse_hosted(provider: str, tools: list[str]) -> tuple[int, list[list[str]]
     if provider == "aws-bedrock":
         return error(provider, 400, f"This model doesn't support the tools requested: {names}.")
     return error(provider, 400, f"The following tools are not available for this project: {names}")
+
+
+def undecodable(provider: str) -> tuple[int, list[list[str]], bytes]:
+    """A request body whose Content-Encoding the gateway cannot read, so cannot check."""
+    return error(provider, 400, "Unsupported Content-Encoding for this request body.")
 
 
 def not_inference(provider: str, method: str, path: str) -> tuple[int, list[list[str]], bytes]:

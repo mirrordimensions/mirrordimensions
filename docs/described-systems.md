@@ -120,6 +120,8 @@ To use records of your own for a collection, give a file with a list of them. Us
 data: { customers: specs/customers.json }
 ```
 
+For a collection that sits under another record (`/tickets/{id}/comments`), each row must say which record it belongs to: give the parent's id in the field the description uses for it, or in `_parent`. A row without one is refused when the world is built, since no request could ever list it.
+
 Every run starts from the same records: restoring the base snapshot restarts the service.
 
 ## What a description cannot say

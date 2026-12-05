@@ -32,13 +32,16 @@ class Routes:
     """Broker hostnames to their address on the systems' network, reloaded when changed."""
 
     def __init__(self) -> None:
-        self.stamp = 0.0
+        self.stamp: tuple[int, int, int] = (0, 0, 0)
         self.brokers: dict[str, dict[str, str]] = {}
         self.contexts: dict[str, ssl.SSLContext] = {}
 
     def reload(self) -> None:
         try:
-            stamp = os.stat(ROUTES).st_mtime
+            # As edge.py does: a file copied in has its mtime to the second, its ctime is
+            # the kernel's own, so two rewrites in one second are still told apart.
+            st = os.stat(ROUTES)
+            stamp = (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
         except OSError:
             return
         if stamp == self.stamp:

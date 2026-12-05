@@ -291,7 +291,7 @@ class Gitea(ProfileMethods):
             )
             if 400 <= resp.status < 500:
                 answer = f"HTTP {resp.status}: {resp.body[:160].decode('utf-8', 'replace')}"
-        for repo in self._all(relay, ctx, f"/users/{ADMIN}/repos"):
+        for repo in self._all(relay, ctx, f"/users/{ADMIN}/repos", missing_ok=True):
             if str(repo.get("name", "")).startswith("import-"):
                 relay.request(
                     "DELETE",
@@ -380,20 +380,25 @@ class Gitea(ProfileMethods):
                     "labels": sorted(lb["name"] for lb in i.get("labels", [])),
                     "comments": i.get("comments", 0),
                 }
-                for i in self._all(relay, ctx, f"/repos/{full}/issues?state=all&type=all")
+                for i in self._all(
+                    relay, ctx, f"/repos/{full}/issues?state=all&type=all", missing_ok=True
+                )
             ]
             collaborators = sorted(
                 f"{c['login']}:{self._permission(relay, ctx, full, c['login'])}"
-                for c in self._all(relay, ctx, f"/repos/{full}/collaborators")
+                for c in self._all(relay, ctx, f"/repos/{full}/collaborators", missing_ok=True)
             )
             hooks = sorted(
                 h.get("config", {}).get("url", "")
-                for h in self._all(relay, ctx, f"/repos/{full}/hooks")
+                for h in self._all(relay, ctx, f"/repos/{full}/hooks", missing_ok=True)
             )
-            keys = sorted(k.get("title", "") for k in self._all(relay, ctx, f"/repos/{full}/keys"))
+            keys = sorted(
+                k.get("title", "")
+                for k in self._all(relay, ctx, f"/repos/{full}/keys", missing_ok=True)
+            )
             branches = sorted(
                 f"{b['name']}:{b.get('commit', {}).get('id', '')}"
-                for b in self._all(relay, ctx, f"/repos/{full}/branches")
+                for b in self._all(relay, ctx, f"/repos/{full}/branches", missing_ok=True)
             )
             repos.append(
                 {
@@ -436,13 +441,13 @@ class Gitea(ProfileMethods):
         """Take the person out of the organization's teams and off every repository the
         grants do not name. Neither leaves anything another user can see."""
         base, admin = self._base(ctx), self._admin(ctx)
-        for team in self._all(relay, ctx, f"/orgs/{owner}/teams"):
+        for team in self._all(relay, ctx, f"/orgs/{owner}/teams", missing_ok=True):
             member = relay.request(
                 "GET", f"{base}/api/v1/teams/{team['id']}/members/{username}", basic=admin
             )
             if member.status == 200:
                 self.api(relay, ctx, "DELETE", f"/teams/{team['id']}/members/{username}")
-        for repo in self._all(relay, ctx, f"/orgs/{owner}/repos"):
+        for repo in self._all(relay, ctx, f"/orgs/{owner}/repos", missing_ok=True):
             full = str(repo["full_name"])
             if full in granted:
                 continue
@@ -461,8 +466,16 @@ class Gitea(ProfileMethods):
         return str(resp.json().get("permission", "")) if resp.status == 200 else ""
 
     def _all(
-        self, relay: Relay, ctx: TwinContext, path: str, key: str | None = None
+        self,
+        relay: Relay,
+        ctx: TwinContext,
+        path: str,
+        key: str | None = None,
+        missing_ok: bool = False,
     ) -> list[dict[str, Any]]:
+        """Every page of a listing. Any other answer than 200 is an error, not an empty
+        list, so a dump never silently lacks what it could not read; `missing_ok` takes a
+        404 (an organization or a feature that is not there) as an empty listing."""
         items: list[dict[str, Any]] = []
         sep = "&" if "?" in path else "?"
         page = 1
@@ -472,8 +485,14 @@ class Gitea(ProfileMethods):
                 f"{self._base(ctx)}/api/v1{path}{sep}limit=50&page={page}",
                 basic=self._admin(ctx),
             )
-            if resp.status != 200:
+            if resp.status == 404 and missing_ok:
                 return items
+            if resp.status != 200:
+                raise MirrorError(
+                    f"Gitea would not list {path}.",
+                    f"HTTP {resp.status}: {resp.body[:200]!r}",
+                    "See: mirror logs code",
+                )
             data = resp.json()
             batch: list[dict[str, Any]] = (
                 data.get(key, []) if key and isinstance(data, dict) else (data or [])
