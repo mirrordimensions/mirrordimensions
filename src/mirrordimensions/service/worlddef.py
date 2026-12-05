@@ -243,7 +243,7 @@ def save_draft(root: Path, draft: Draft) -> list[Change]:
     file always holds both; the changes the import made are returned."""
     root = root.resolve()
     existing = root / MANIFEST
-    if existing.is_file() and not _is_draft(existing):
+    if existing.is_file() and not is_draft(existing):
         raise MirrorError(
             f"{root} already holds a world.", f"{MANIFEST} exists there.", "Choose another folder."
         )
@@ -255,7 +255,7 @@ def save_draft(root: Path, draft: Draft) -> list[Change]:
     return []
 
 
-def _is_draft(path: Path) -> bool:
+def is_draft(path: Path) -> bool:
     return any(line.strip() == "status: draft" for line in path.read_text("utf-8").splitlines())
 
 
@@ -455,7 +455,7 @@ def check_company(company: CompanySuggestion) -> None:
 def _write_world(root: Path, draft: Draft) -> Path:
     root = root.resolve()
     existing = root / MANIFEST
-    if existing.exists() and not _is_draft(existing):
+    if existing.exists() and not is_draft(existing):
         raise MirrorError(
             f"{root} already holds a world.", f"{MANIFEST} exists there.", "Choose another folder."
         )
@@ -792,6 +792,131 @@ def add_systems(project: Project, systems: list[str], substitute: bool = True) -
         )
     write_text(project.manifest_path, updated)
     return sorted(built.ids - {a.id for a in manifest.apps})
+
+
+class SystemRemoved(BaseModel):
+    """What removing a system from a world's definition changed."""
+
+    id: str
+    label: str
+    built: bool = Field(description="The world was built with it, so it goes at the next rebuild")
+    grants: list[str] = Field(description="Agents whose grants on it were taken out")
+    links: list[str] = Field(description="Links between systems that named it")
+    files: list[str] = Field(description="Files of its own that were deleted")
+
+
+def _without(link: dict[str, Any], app_id: str) -> dict[str, Any] | None:
+    """A link with one system taken out of it, or None when nothing is left to link."""
+    out: dict[str, Any] = {}
+    for kind, said in link.items():
+        kept: dict[str, Any] = {}
+        for key, value in dict(said).items():
+            if value == app_id:
+                return None
+            if isinstance(value, list) and app_id in value:
+                rest = [v for v in cast(list[Any], value) if v != app_id]
+                if len(rest) < 2:
+                    return None
+                value = rest
+            kept[key] = value
+        out[kind] = kept
+    return out
+
+
+def remove_system(project: Project, app_id: str) -> SystemRemoved:
+    """Take a system out of a world's mirror.yaml, keeping the rest of the file as it is.
+    Agents' grants on it and links that name it go with it, since each would make its file
+    invalid; so does the description a described system was built from. A system that
+    devices are on, or that an MCP server is backed by, is refused until those are changed.
+    A world already built keeps running it until it is built again."""
+    from io import StringIO
+
+    from mirrordimensions.config.agent import Agent
+    from mirrordimensions.config.loader import read_yaml
+    from mirrordimensions.service import agents as agents_svc
+    from mirrordimensions.service import changes as changes_svc
+    from mirrordimensions.service.environment import system_label
+    from mirrordimensions.service.systems import edit_manifest
+
+    manifest, problems = load_model(project.manifest_path, Manifest)
+    if manifest is None:
+        raise MirrorError(
+            "mirror.yaml is not valid, so nothing was removed.",
+            "; ".join(p.message for p in problems[:3]),
+            "Fix it first: mirror validate",
+        )
+    app = next((a for a in manifest.apps if a.id == app_id), None)
+    if app is None:
+        raise MirrorError(
+            f"There is no system {app_id!r}.",
+            f"Systems: {', '.join(a.id for a in manifest.apps)}.",
+            "Run: mirror system list",
+        )
+    devices = [d.id for d in manifest.devices if d.platform == app_id]
+    if devices:
+        raise MirrorError(
+            f"{len(devices)} device(s) are on {app_id}.",
+            f"{', '.join(devices[:6])}{' and more' if len(devices) > 6 else ''}: a device "
+            "exists only on a system that reaches it.",
+            "Take those devices out of mirror.yaml first, or move them to another system.",
+        )
+    backs = [a.id for a in manifest.apps if a.serves and app_id in a.serves.backed_by]
+    if backs:
+        raise MirrorError(
+            f"{', '.join(backs)} is backed by {app_id}.",
+            "An MCP server's tools act on the systems behind it.",
+            f"Remove {backs[0]} first, or take {app_id} out of its backed_by in mirror.yaml.",
+        )
+    gone_links: list[str] = []
+
+    def edit(data: Any) -> None:
+        # In place, so the comments and layout of what stays are kept.
+        apps = data["apps"]
+        del apps[next(i for i, entry in enumerate(apps) if entry["id"] == app_id)]
+        links: Any = data.get("links") or []
+        for at in range(len(links) - 1, -1, -1):
+            kept = _without(dict(links[at]), app_id)
+            if kept == dict(links[at]):
+                continue
+            gone_links.append(str(next(iter(links[at]))))
+            if kept is None:
+                del links[at]
+            else:
+                links[at] = kept
+
+    edit_manifest(project, edit)
+    granted: list[str] = []
+    for name, path in agents_svc.agent_files(project).items():
+        data, unreadable = read_yaml(path)
+        if unreadable or not isinstance(data, dict):
+            continue
+        grants = cast(dict[str, Any], data).get("grants")
+        if not isinstance(grants, dict) or app_id not in grants:
+            continue
+        del grants[app_id]
+        yaml = YAML(typ="rt")
+        yaml.preserve_quotes = True
+        buffer = StringIO()
+        yaml.dump(data, buffer)  # pyright: ignore[reportUnknownMemberType]
+        text = buffer.getvalue()
+        Agent.model_validate(YAML(typ="safe").load(text))  # pyright: ignore[reportUnknownMemberType]
+        path.write_bytes(text.encode("utf-8"))
+        granted.append(name)
+    files: list[str] = []
+    if app.described is not None:
+        # The world's own copy, made when the system was added; never a file outside it.
+        spec = (project.root / app.described.spec).resolve()
+        if spec.is_file() and project.root.resolve() in spec.parents:
+            spec.unlink()
+            files.append(app.described.spec)
+    return SystemRemoved(
+        id=app_id,
+        label=system_label(app.kind, app.product, app.id),
+        built=changes_svc.built_visibility(project, app_id) is not None,
+        grants=sorted(granted),
+        links=gone_links,
+        files=files,
+    )
 
 
 def add_app_lines(project: Project, entry: list[str]) -> None:

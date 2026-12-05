@@ -515,6 +515,7 @@ function Detail({
   const [saved, setSaved] = useState<Change>();
   const [error, setError] = useState<PortalError>();
   const [choice, setChoice] = useState(node?.visibility ?? undefined);
+  const [removed, setRemoved] = useState("");
   useEffect(() => {
     setChoice(node?.visibility ?? undefined);
   }, [node?.visibility]);
@@ -522,6 +523,11 @@ function Detail({
     return (
       <>
         <h2>Selected</h2>
+        {removed && (
+          <p role="status" className="note">
+            {removed}
+          </p>
+        )}
         <p className="muted">Choose a box on the map to see its details.</p>
       </>
     );
@@ -635,9 +641,45 @@ function Detail({
           <Link to={`/environment/systems/${node.id.slice("system:".length)}`}>Inputs and outputs of {node.label}</Link>
         </p>
       )}
+      {removed && (
+        <p role="status" className="note">
+          {removed}
+        </p>
+      )}
+      {(node.kind === "system" || node.kind === "model") && !removed && (
+        <p style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="small"
+            onClick={() => {
+              const system = node.kind === "system";
+              const name = node.id.slice(node.id.indexOf(":") + 1);
+              const asked = system
+                ? `Remove ${node.label} (${name}) from this world? Its rules and every agent's grants on it go with it.`
+                : `Remove the model route ${name}? Agents that call this model can no longer reach it.`;
+              if (!window.confirm(asked)) return;
+              setError(undefined);
+              send("DELETE", system ? `/systems/${encodeURIComponent(name)}` : `/models/routes/${encodeURIComponent(name)}`)
+                .then(() => {
+                  setRemoved(
+                    system
+                      ? "Removed from mirror.yaml. A world already built runs it until the world is rebuilt."
+                      : "Removed from mirror.yaml. It takes effect when the sandbox restarts.",
+                  );
+                  onEdited();
+                })
+                .catch((err: unknown) => err instanceof PortalError && setError(err));
+            }}
+          >
+            {node.kind === "system" ? "Remove from this world" : "Remove this model route"}
+            <span className="skip"> {node.label}</span>
+          </button>
+        </p>
+      )}
       <p className="note" style={{ marginTop: 16 }}>
         Changes are written to mirror.yaml. Visibility, rules and grants take effect at the next run; making a system absent, or bringing
-        one back, restarts the sandbox when you apply it.
+        one back, restarts the sandbox when you apply it. Removing a system takes it out of the definition, and out of the world at the
+        next rebuild.
       </p>
     </>
   );

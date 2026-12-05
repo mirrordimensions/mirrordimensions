@@ -107,6 +107,72 @@ def list_runs(project: Project) -> list[RunSummary]:
     return sorted(found, key=lambda r: (r.started or "", r.run_id), reverse=True)
 
 
+class RunsRemoved(BaseModel):
+    """What removing runs did."""
+
+    removed: list[str]
+    freed_bytes: int
+    in_progress: str | None = Field(
+        default=None, description="The run going on now, which was left alone"
+    )
+
+
+def _size(folder: Path) -> int:
+    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+
+
+def remove_runs(
+    project: Project,
+    run_ids: list[str] | None = None,
+    *,
+    keep_last: int | None = None,
+    everything: bool = False,
+) -> RunsRemoved:
+    """Remove runs' folders: their events, stored bodies, result and report. Either the
+    runs named, or all but the newest `keep_last`, or every one. The run in progress is
+    never removed; nothing else in the world refers to a run, so nothing else changes."""
+    import shutil
+
+    chosen = sum((bool(run_ids), keep_last is not None, everything))
+    if chosen != 1:
+        raise MirrorError(
+            "Say which runs to remove, one way.",
+            "Name runs, or keep the newest few, or remove them all.",
+            "Run: mirror runs rm <run id>, mirror runs rm --keep-last 10, or mirror runs rm --all",
+        )
+    if keep_last is not None and keep_last < 0:
+        raise MirrorError(
+            "--keep-last cannot be negative.", "", "Run: mirror runs rm --keep-last 10"
+        )
+    folder = project.state_dir / "runs"
+    current = current_run(project)
+    if run_ids:
+        targets = list(dict.fromkeys(run_dir(project, r) for r in run_ids))
+        if any(t.name == current for t in targets):
+            raise MirrorError(
+                f"Run {current} is in progress.",
+                "A run is removed once it has ended.",
+                f"Stop it first: mirror run stop {current}, or wait for it to end.",
+            )
+    else:
+        # Folders with no events too: a run that stopped before it wrote any.
+        every = sorted(
+            (p for p in folder.glob("r_*") if p.is_dir()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        listed = [r.run_id for r in list_runs(project)]  # newest first, as `mirror runs` has them
+        kept = set(listed[: keep_last or 0])
+        targets = [p for p in every if p.name not in kept and p.name != current]
+    freed = 0
+    removed: list[str] = []
+    for target in targets:
+        freed += _size(target)
+        shutil.rmtree(target)
+        removed.append(target.name)
+    return RunsRemoved(removed=removed, freed_bytes=freed, in_progress=None if run_ids else current)
+
+
 def current_run(project: Project) -> str | None:
     """The run in progress: while a run holds the lock, the newest run with no result.
     Runs go one at a time, so no other run without a result can still be going."""

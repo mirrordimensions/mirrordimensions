@@ -399,8 +399,11 @@ class Docker:
         return bytes(raw).decode("utf-8", "replace")
 
     def remove(self, name: str) -> None:
+        # With the volumes it made for itself: an image that declares a volume gets a
+        # nameless one per container, which would otherwise stay for good. Named volumes
+        # (a twin's data, a snapshot) are never removed with a container.
         with contextlib.suppress(DockerException):
-            self._client.api.remove_container(name, force=True)
+            self._client.api.remove_container(name, force=True, v=True)
 
     def exec(
         self,
@@ -440,6 +443,47 @@ class Docker:
     def remove_volume(self, name: str) -> None:
         with contextlib.suppress(DockerException):
             self._client.api.remove_volume(name, force=True)
+
+    def volume_labels(self, name: str) -> dict[str, str] | None:
+        """A volume's labels, or None if the engine has no volume of that name."""
+        try:
+            found: dict[str, Any] = self._client.api.inspect_volume(name)
+        except NotFound:
+            return None
+        return {str(k): str(v) for k, v in (found.get("Labels") or {}).items()}
+
+    def create_volume(self, name: str, labels: dict[str, str]) -> None:
+        self._client.api.create_volume(name, labels=labels)
+
+    def images(self) -> list[tuple[str, list[str], int]]:
+        """Every image the engine holds: its id, its names and its size in bytes."""
+        return [
+            (str(i["Id"]), [str(t) for t in (i.get("RepoTags") or [])], int(i.get("Size") or 0))
+            for i in self._client.api.images()
+        ]
+
+    def image_id(self, image: str) -> str | None:
+        """The id of a local image by any of its names, or None if it is not present."""
+        try:
+            return str(self._client.images.get(image).id)
+        except DockerException:
+            return None
+
+    def nameless_volumes(self) -> list[str]:
+        """Volumes no container uses that an image's own declaration made, not the mirror:
+        left by containers removed before their volumes went with them."""
+        found: list[dict[str, Any]] = (
+            self._client.api.volumes(filters={"dangling": True}).get("Volumes") or []
+        )
+        return [
+            str(v["Name"])
+            for v in found
+            if "com.docker.volume.anonymous" in (v.get("Labels") or {})
+        ]
+
+    def images_in_use(self) -> set[str]:
+        """The ids of the images a container, running or stopped, was made from."""
+        return {str(c["ImageID"]) for c in self._client.api.containers(all=True)}
 
     def changes(self, name: str) -> list[dict[str, Any]]:
         """Files added, changed or deleted in a container since it was created."""

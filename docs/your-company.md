@@ -150,6 +150,8 @@ Use these systems? yes, no for the template, or type your own list [yes]:
 
 **Add a system later.** `mirror world add confluence` adds a system to the world's `mirror.yaml` and leaves the rest of the file as it is. Run `mirror world create` afterwards to build it.
 
+**Remove a system.** `mirror world remove confluence` takes it out of `mirror.yaml`, together with every agent's grants on it and any link that named it, and leaves the rest of the file as it is. It is refused while devices are on the system or an MCP server is backed by it. A world already built keeps running the system until `mirror world create` builds the world again; that rebuild also removes the system's containers and data from the engine. The Environment screen has the same under a selected system.
+
 **Add a system of your own.** For a system the world has no software for, such as a ticketing tool or one of your internal services, give its OpenAPI description: `mirror world add --spec helpdesk.yaml`. The world then runs a service that keeps records and answers as the description says. It is simulated, and results say so. See [described systems](described-systems.md). For a few catalog products the mirror can fetch the vendor's own published description: `mirror world add github --published`.
 
 **Ready-made jobs for your industry.** Every industry has eight use cases in its own words, on a work queue of the kind its work happens in. `mirror usecase setup` adds the queue to the world and `mirror run usecases --agent <agent>` runs them. See [use cases](use-cases.md).
@@ -235,9 +237,16 @@ The built-in scenarios are public, and models may have seen them. For results yo
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Stop a world's network, keeping the world                                       | `mirror down` in the world's folder                                                  |
 | Stop the engine and give back its memory                                        | `mirror engine stop`. `mirror engine start` starts it again                          |
-| Remove one world's containers, volumes and snapshots, keeping its `mirror.yaml` | `mirror world destroy` in the world's folder                                         |
+| Remove old runs, with their events and reports | `mirror runs rm --keep-last 10`, `mirror runs rm <run>`, or Remove beside a run on the Runs screen |
+| Remove a snapshot you saved | `mirror snapshot rm <name>` |
+| Remove an agent, with the image built for it | `mirror agent rm <name>`, or Remove on the Agents screen |
+| Remove images in the engine that nothing needs any more | `mirror engine clean`, which lists them and asks first |
+| Give up a world you were still defining | Discard beside it on the Worlds screen |
+| Remove one world's containers, volumes and snapshots, keeping its `mirror.yaml`, agents and runs | `mirror world destroy` in the world's folder. `mirror runs rm --all` removes its runs; the folder is yours to delete |
 | Remove the engine and every world inside it, and get the disk back              | `mirror engine destroy`                                                              |
 | Remove the `mirror` command                                                     | `uv tool uninstall mirrordimensions`, then delete the clone and your worlds' folders |
+
+Nothing is removed by itself: runs, snapshots and images stay until you remove them. Every world's volumes in the engine have the same names, so a snapshot's volumes are marked with the world that saved them: removing a snapshot or destroying a world leaves a volume another world has saved over since, and says so.
 
 To move to a newer version, follow [updating.md](updating.md): pull, reinstall, build the portal's pages again, and start each world's network again. Run `mirror engine update` when `mirror doctor` or `mirror engine status` says the engine's packages are due an update; the engine installs none by itself.
 

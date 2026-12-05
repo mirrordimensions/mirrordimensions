@@ -118,6 +118,61 @@ def destroy_engine() -> None:
     get_engine().destroy()
 
 
+class UnusedImage(BaseModel):
+    name: str
+    size_bytes: int
+
+
+class Cleaned(BaseModel):
+    """Images in the engine that nothing kept needs: found, and removed when asked to."""
+
+    images: list[UnusedImage]
+    freed_bytes: int
+    volumes: int = 0  # nameless volumes no container uses, left by removed containers
+    removed: bool
+
+
+def clean_engine(keep: list[str], *, remove: bool) -> Cleaned:
+    """Find the images the engine holds that are not needed, and with `remove` take them
+    out. Needed: every image the mirror pins for a world, the images named in `keep` (a
+    world's own: its agents' and its browser's), and any image a container was made from.
+    What goes is what removed agents and other worlds left; an agent's image is built
+    again the next time that agent is checked or run. Nameless volumes that no container
+    uses go too: an image's own declaration made them, and nothing can reach them again."""
+    from mirrordimensions.agents.browser import BASE_TAG
+    from mirrordimensions.engine.docker_api import Docker
+
+    engine = get_engine()
+    status = engine.status()
+    if status.state != "running":
+        raise MirrorError(
+            "The engine is not running.",
+            f"Its state is {status.state}; its images are listed by a running engine.",
+            "Run: mirror engine start",
+        )
+    docker = Docker(engine.docker_endpoint())
+    wanted = [image for image, _platform in world_images()] + [BASE_TAG, *keep]
+    held = {docker.image_id(image) for image in dict.fromkeys(wanted)} | docker.images_in_use()
+    found: list[tuple[str, UnusedImage]] = []
+    for image_id, names, size in docker.images():
+        if image_id not in held:
+            name = ", ".join(sorted(names)) or image_id.removeprefix("sha256:")[:12]
+            found.append((image_id, UnusedImage(name=name, size_bytes=size)))
+    found.sort(key=lambda item: item[1].name)
+    nameless = docker.nameless_volumes()
+    if remove:
+        for image_id, _ in found:
+            docker.remove_image(image_id)
+        for volume in nameless:
+            docker.remove_volume(volume)
+    return Cleaned(
+        images=[image for _, image in found],
+        freed_bytes=sum(image.size_bytes for _, image in found),
+        volumes=len(nameless),
+        removed=remove,
+    )
+
+
 def check_engine() -> list[CheckResult]:
     engine = get_engine()
     if not isinstance(engine, (LimaEngine, WslEngine)):

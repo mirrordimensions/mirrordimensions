@@ -27,13 +27,31 @@ describe("the Runs screen", () => {
         <Runs />
       </MemoryRouter>,
     );
-    expect(await screen.findByText("r_done01")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "r_done01" })).toBeInTheDocument();
     const table = within(screen.getByRole("table"));
     expect(table.getAllByText("Running")).toHaveLength(2); // its result and its checks
     expect(table.getByText("Failed")).toBeInTheDocument();
     expect(table.getByText("Not usable")).toBeInTheDocument();
     expect(table.getByText("Yes: flagged")).toBeInTheDocument();
     expect(table.getByText("1 of 2 passed")).toBeInTheDocument();
+  });
+
+  it("removes a finished run once asked twice, and offers no removal of one in progress", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response(JSON.stringify(runs), { status: 200 })));
+    const asked = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    render(
+      <MemoryRouter>
+        <Runs />
+      </MemoryRouter>,
+    );
+    const remove = await screen.findByRole("button", { name: /Remove\s*r_done01/ });
+    expect(screen.queryByRole("button", { name: /Remove\s*r_live01/ })).toBeNull();
+    fireEvent.click(remove);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(fetched.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false); // declined: nothing sent
+    fireEvent.click(remove);
+    const sent = fetched.mock.calls.find(([, init]) => init?.method === "DELETE");
+    expect(String(sent?.[0])).toMatch(/\/runs\/r_done01$/);
   });
 
   it("says what went wrong when the portal refuses", async () => {

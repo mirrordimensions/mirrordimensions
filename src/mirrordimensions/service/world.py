@@ -177,6 +177,7 @@ class _Run:
 
     def network(self) -> None:
         if self.fresh:
+            _drop_removed(self.project, self.docker, self.plan)
             sandbox.down(self.docker, self.plan, purge=True)
             self.state = {}
             self.fresh = False  # a later stage re-run in this build must not purge again
@@ -254,13 +255,15 @@ class _Run:
         sdir = self.project.state_dir / "snapshots"
         before = _dumps(self.docker, self.plan, self.secrets)
         containers, vols = _containers_and_volumes(self.plan, self.secrets)
-        info = snap.save(self.docker, "base", vols, containers, sdir / "index.json")
+        info = snap.save(
+            self.docker, "base", vols, containers, sdir / "index.json", self.plan.world
+        )
         write_text(
             sdir / "base.dump.json", json.dumps(before, sort_keys=True) + "\n", owner_only=True
         )
         _step(self.on_step, f'Snapshot saved as "base" ({info.seconds}s)')
         started = time.time()
-        snap.restore(self.docker, "base", sdir / "index.json", containers)
+        snap.restore(self.docker, "base", sdir / "index.json", containers, self.plan.world)
         _start_twins(self.docker, self.plan, self.secrets)
         restore_seconds = round(time.time() - started, 1)
         after = _dumps(self.docker, self.plan, self.secrets)
@@ -309,7 +312,9 @@ def reset(project: Project, name: str = "base", on_step: StepFn = None) -> Reset
     ):
         containers, _ = _containers_and_volumes(plan, secrets)
         started = time.time()
-        snap.restore(docker, name, project.state_dir / "snapshots" / "index.json", containers)
+        snap.restore(
+            docker, name, project.state_dir / "snapshots" / "index.json", containers, plan.world
+        )
         _start_twins(docker, plan, secrets)
         seconds = round(time.time() - started, 1)
         _step(on_step, f'Restored "{name}" in {seconds}s')
@@ -340,7 +345,7 @@ def restore(project: Project, docker: Docker, plan: sandbox.Plan, name: str = "b
         )
     containers, _ = _containers_and_volumes(plan, secrets)
     started = time.time()
-    snap.restore(docker, name, index, containers)
+    snap.restore(docker, name, index, containers, plan.world)
     _start_twins(docker, plan, secrets)
     return round(time.time() - started, 1)
 
@@ -359,7 +364,12 @@ def save_snapshot(project: Project, name: str) -> snap.SnapshotInfo:
         before = _dumps(docker, plan, secrets)
         containers, vols = _containers_and_volumes(plan, secrets)
         info = snap.save(
-            docker, name, vols, containers, project.state_dir / "snapshots" / "index.json"
+            docker,
+            name,
+            vols,
+            containers,
+            project.state_dir / "snapshots" / "index.json",
+            plan.world,
         )
         write_text(
             project.state_dir / "snapshots" / f"{name}.dump.json",
@@ -368,6 +378,80 @@ def save_snapshot(project: Project, name: str) -> snap.SnapshotInfo:
         )
         _start_twins(docker, plan, secrets)
     return info
+
+
+def list_snapshots(project: Project) -> dict[str, dict[str, Any]]:
+    """The world's snapshots by name, as its index has them."""
+    return snap.read_index(project.state_dir / "snapshots" / "index.json")
+
+
+def remove_snapshot(project: Project, name: str) -> snap.Removed:
+    """Remove a named snapshot and its volumes in the engine. Never `base`: every run
+    starts from it, and only building the world makes it again."""
+    if name == snap.BASE:
+        raise MirrorError(
+            "The base snapshot is not removed on its own.",
+            "Every run starts from it, and only building the world makes it.",
+            "To remove everything the world has in the engine: mirror world destroy",
+        )
+    plan = project_plan(project, _manifest(project))
+    docker, *_ = _docker()
+    with ProjectLock(project.state_dir, "snapshot"), engine_in_use(project, "snapshot"):
+        return snap.remove(docker, name, project.state_dir / "snapshots" / "index.json", plan.world)
+
+
+def _drop_removed(project: Project, docker: Docker, plan: sandbox.Plan) -> None:
+    """Before a world is built again: take out of the engine what its last build made for
+    systems the definition no longer has. A rebuild clears what the plan names, and a
+    removed system is no longer in the plan, so its containers and volumes would stay."""
+    from mirrordimensions.service.changes import BUILT_FILE
+
+    try:
+        built = json.loads((project.state_dir / BUILT_FILE).read_text(encoding="utf-8"))
+        before = sandbox.plan_from(Manifest.model_validate(built), project.root)
+    except (OSError, ValueError, MirrorError):
+        return  # never built, or built from a definition that can no longer be read
+    kept = {a.id for a in plan.apps}
+    snapshots = list_snapshots(project)
+    blank = sandbox._blank_secrets(before)  # pyright: ignore[reportPrivateUsage]
+    for app in before.apps:
+        if app.id in kept:
+            continue
+        for container in sandbox.containers_of(before, app):
+            docker.remove(container)
+        twin = get_twin(app.product)
+        for volume in twin.volumes(sandbox.twin_context(before, app, blank)) if twin else []:
+            docker.remove_volume(volume)
+            for name in snapshots:
+                target = snap.snapshot_volume(name, volume)
+                labels = docker.volume_labels(target)
+                if labels is not None and labels.get(snap.WORLD_LABEL, "") in ("", plan.world):
+                    docker.remove_volume(target)
+
+
+def destroy(project: Project) -> list[str]:
+    """Remove what the world has in the engine (containers, volumes, every snapshot) and
+    the files a build generated. mirror.yaml, the agents, the runs and the root CA are
+    kept. Returns the snapshot volumes left because another world has saved over them."""
+    import shutil
+
+    from mirrordimensions.service import sandbox as sandbox_svc
+
+    plan = sandbox_svc.world_plan(project)
+    index = project.state_dir / "snapshots" / "index.json"
+    left: list[str] = []
+    sandbox_svc.down(project, purge=True)
+    docker, *_ = _docker()
+    with ProjectLock(project.state_dir, "snapshot"), engine_in_use(project, "snapshot"):
+        for name in list(snap.read_index(index)):
+            left += snap.remove(docker, name, index, plan.world).left
+    for name in ("world.json", "create.json", "build.json", "snapshots", "sandbox"):
+        target = project.state_dir / name
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink(missing_ok=True)
+    return left
 
 
 def run_stages(
