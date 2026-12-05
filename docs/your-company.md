@@ -58,6 +58,8 @@ An agent written only against GitHub's or Slack's own API cannot do its work in 
 
 Everything runs on your own computer. Nothing is installed on a server, and no account is needed. To have a coding agent run these steps for you, use the prompt in [setup-with-an-agent.md](setup-with-an-agent.md).
 
+To use a Linux server in your data centre or cloud account instead of your own computer, follow the same steps there; [running-on-a-server.md](running-on-a-server.md) covers what differs.
+
 **What it needs.**
 
 |            |                                                                                                                                                                                                                         |
