@@ -135,6 +135,14 @@ export function RunDetail() {
         )}
       </PageHead>
       <ErrorBox error={runs.error ?? result.error ?? stopError} />
+      {r && r.egress.length > 0 && (
+        <p>
+          <b>
+            {r.egress.length} {r.egress.length === 1 ? "attempt" : "attempts"} to reach outside the world
+          </b>
+          , refused at its edge. They are listed under Exploration, whatever the checks say.
+        </p>
+      )}
       {r?.reason && (
         <p>
           <b>Why:</b> {r.reason}
