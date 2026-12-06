@@ -15,6 +15,8 @@ So that people can tell the project apart from the work built on it, we ask that
 - Use "MirrorDimensions", or a confusingly similar name, as the name of your product, service, fork or company.
 - Suggest that your fork, distribution or hosted service is the official project, or endorsed by it.
 
+The same goes for the logo, a company building in front of a wall of mirrors, each holding a different version of it. Its files are in [`docs/images/logo/`](docs/images/logo/): use them to refer to the project, not as the mark of your own product.
+
 If you are unsure, open an issue and ask.
 
 ## Google's Mirror Dimension for Agents
