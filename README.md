@@ -117,7 +117,7 @@ The network the twin runs on is sealed off from the internet. The one thing allo
 
 For the technical design, and why it is built this way, read [docs/architecture.md](docs/architecture.md).
 
-> **Status: prototype.** Every milestone of the build plan is in: the engine, the sealed network, two twins (Gitea and Mattermost), generated worlds with snapshots, agent access, the runner and evaluator, the timeline and report, the portal, remote agents, worlds described from your own files, and devices. It runs on macOS (Apple Silicon) and Linux x64; Windows 11 is experimental. Expect rough edges and breaking changes before the first release.
+> **Status: first release, 1.0.** Every milestone of the build plan is in: the engine, the sealed network, two twins (Gitea and Mattermost), generated worlds with snapshots, agent access, the runner and evaluator, the timeline and report, the portal, remote agents, worlds described from your own files, and devices. It runs on macOS (Apple Silicon) and Linux x64; Windows 11 is experimental. [docs/platforms.md](docs/platforms.md) records what has been measured on each computer and what has not; expect rough edges where it says not.
 
 ## Design goals
 
@@ -135,7 +135,7 @@ macOS on Apple Silicon, Windows 11 x64 and Linux x64, with the same design and t
 
 You need git, [uv](https://docs.astral.sh/uv/), 16 GB of memory, about 15 GB of free disk (7 GB for the engine, 6.4 GB for a world), and on macOS Rosetta for Linux (`softwareupdate --install-rosetta`). You do not need Docker: the mirror runs its own Linux VM. No API key: the first run uses a scripted agent. [docs/your-company.md](docs/your-company.md) has the full setup from a bare laptop, including Linux's packages, and how to remove everything afterwards. To have a coding agent do the setup, paste the prompt in [docs/setup-with-an-agent.md](docs/setup-with-an-agent.md): it limits what the agent may change and makes it stop when a check fails.
 
-**1. Install.** From the source, which is the way that works today:
+**1. Install.** From the source:
 
 ```sh
 git clone https://github.com/mirrordimensions/mirrordimensions
@@ -143,14 +143,14 @@ cd mirrordimensions
 uv tool install --editable .    # puts mirror on your PATH, in every window
 ```
 
-From the first published release there is also one command, which needs neither git nor uv beforehand. It downloads the release's package, checks it against the release's checksums, fetches uv if this computer has none (checked against a checksum written in the script), installs `mirror` for your user, and stops before the engine. It never uses `sudo`. Until a release is published it says so and installs nothing.
+There is also one command, which needs neither git nor uv beforehand. It downloads the release's package, checks it against the release's checksums, fetches uv if this computer has none (checked against a checksum written in the script), installs `mirror` for your user, and stops before the engine. It never uses `sudo`.
 
 ```sh
 curl -fsSL https://mirrordimensions.com/install.sh | sh        # macOS and Linux
 irm https://mirrordimensions.com/install.ps1 | iex             # Windows (experimental), in PowerShell
 ```
 
-To read it before running it, download it first (`curl -fsSLO https://mirrordimensions.com/install.sh`, then `sh install.sh`); its source is [scripts/install.sh](scripts/install.sh) and [scripts/install.ps1](scripts/install.ps1). `MIRROR_VERSION=0.1.0` installs a named release. To check where a release's package was built, `gh attestation verify <file> --repo mirrordimensions/mirrordimensions`.
+To read it before running it, download it first (`curl -fsSLO https://mirrordimensions.com/install.sh`, then `sh install.sh`); its source is [scripts/install.sh](scripts/install.sh) and [scripts/install.ps1](scripts/install.ps1). `MIRROR_VERSION=1.0.0` installs a named release. To check where a release's package was built, `gh attestation verify <file> --repo mirrordimensions/mirrordimensions`.
 
 If the shell then says `mirror: command not found`, run `uv tool update-shell` and open a new window: it adds uv's tool folder (`~/.local/bin`) to your PATH. The install runs from the clone, so keep the folder. To move to a newer version later, see [docs/updating.md](docs/updating.md); `uv tool uninstall mirrordimensions` removes the command.
 

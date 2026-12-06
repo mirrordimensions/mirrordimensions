@@ -24,7 +24,7 @@
 # that is a download of several gigabytes and is yours to start, with `mirror engine setup`.
 #
 # Settings, as environment variables:
-#   MIRROR_VERSION       the release to install, such as 0.1.0 (default: the newest)
+#   MIRROR_VERSION       the release to install, such as 1.0.0 (default: the newest)
 #   MIRROR_NO_PREFLIGHT  set to 1 to skip step 5
 #   MIRROR_RELEASE_BASE  where to fetch the release's files from, for testing this script;
 #                        needs MIRROR_VERSION
