@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from docker.errors import DockerException
 
+from mirrordimensions import __version__
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.errors import MirrorError
@@ -59,6 +60,9 @@ INGRESS_NAME = "lb-01"
 INGRESS_PORT = 8080  # on the ingress's own loopback only; the relay reaches it from inside
 REMOTE_CLIENT = "remote"  # how the ingress names its one client, the remote agent
 LABEL = "com.mirrordimensions.world"  # labels are not visible inside containers
+# The version of the mirror that started a container, so an update can say which sealed
+# network still runs the code from before it (service/update.py).
+VERSION_LABEL = "com.mirrordimensions.version"
 
 
 @dataclass
@@ -618,7 +622,7 @@ def specs(
     models_py = files("mirrordimensions.network.payloads").joinpath("models.py").read_bytes()
     behavior_py = files("mirrordimensions.network.payloads").joinpath("behavior.py").read_bytes()
     mcpcap_py = files("mirrordimensions.network.payloads").joinpath("mcpcap.py").read_bytes()
-    label = {LABEL: plan.world}
+    label = {LABEL: plan.world, VERSION_LABEL: __version__}
     out = [
         ContainerSpec(
             name=RELAY_NAME,
