@@ -227,6 +227,56 @@ def up(ctx: typer.Context) -> None:
 
 
 @app.command()
+def update(
+    ctx: typer.Context,
+    check: Annotated[
+        bool, typer.Option("--check", help="Say what an update would do, and change nothing.")
+    ] = False,
+) -> None:
+    """Install the newest release in place of this one, with the install script's checks, then say what on this computer still runs the old code. Run it between runs, not during one."""
+    from mirrordimensions.errors import NotAProjectError
+    from mirrordimensions.service import update as svc
+
+    st = _state(ctx)
+    try:  # a world's folder is not needed, but its portal can only be found from one
+        project = service.load_project(st.start())
+    except NotAProjectError:
+        project = None
+    report = svc.update(
+        project, check_only=check, on_step=None if st.out.json_mode else st.out.line
+    )
+    if st.out.json_mode:
+        st.out.document(report)
+        return
+    here = report.installed
+    if report.updated:
+        st.out.ok(f"Updated from {here.version} to {report.newest}")
+    elif report.note:
+        st.out.note(f"Release {report.newest} is out; this is {here.version}. {report.note}")
+    elif svc.newer(report.newest, here.version):
+        st.out.note(f"Release {report.newest} is out; this is {here.version}. Run: mirror update")
+    else:
+        st.out.ok(f"This is the newest release, {here.version}")
+    if report.steps:
+        st.out.line("")
+        st.out.line("Still running the code from before:")
+        for step in report.steps:
+            st.out.line(f"  - {step.what}")
+            st.out.line(f"    Run: {step.run}" + (f"   (in {step.where})" if step.where else ""))
+    else:
+        st.out.line("Nothing found here that still runs older code.")
+    if project is None:
+        st.out.note(
+            "Run this in a world's folder to also find a portal left open for a world there."
+        )
+    if report.updated:
+        st.out.next_step(
+            "What changed, and whether a world needs rebuilding: CHANGELOG.md of the "
+            "release, and docs/updating.md"
+        )
+
+
+@app.command()
 def down(ctx: typer.Context) -> None:
     """Stop and remove the sealed network for this project."""
     from mirrordimensions.service import sandbox as svc

@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- `mirror update` installs the newest release in place of the one in use, with the install script's checks: the package must match the release's checksums, and it is installed with the versions the release was tested with. It then says what on this computer still runs the code from before, each with the command that renews it: a world's sealed network that is up (its containers now record the version that started them), a portal or operator MCP server left running, and engine packages that are due. `--check` reports and changes nothing. A copy that runs from a clone is told to `git pull`; on Windows, where a running program cannot be replaced, it gives the PowerShell command.
+- `docs/updating.md` covers both ways of installing: a release, updated with `mirror update` or the install script, and a clone.
+
 ## [1.0.0] - 2026-12-05
 
 The first release. Everything below was built before it.

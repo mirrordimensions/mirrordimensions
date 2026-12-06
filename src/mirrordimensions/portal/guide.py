@@ -361,6 +361,10 @@ JOBS: list[Job] = [
             ("mirror validate", "Every problem in the world's files, with file and line."),
             ("mirror doctor", "The isolation, coverage and naming checks."),
             ("mirror engine status", "The engine: state, versions, resources, clock."),
+            (
+                "mirror update --check",
+                "Whether a newer release is out, and what here still runs older code.",
+            ),
             ("mirror engine network", "Whether the network is in the way."),
         ],
         ("/health", "Health"),

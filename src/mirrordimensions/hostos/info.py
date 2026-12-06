@@ -24,6 +24,12 @@ def is_windows() -> bool:
     return sys.platform == "win32"
 
 
+def replaces_running_programs() -> bool:
+    """Whether a program's files can be replaced while it runs. Windows keeps a running
+    program's file locked, so the mirror cannot install a newer copy of itself there."""
+    return not is_windows()
+
+
 def host_os() -> HostOS:
     if sys.platform == "darwin":
         return "macos"
