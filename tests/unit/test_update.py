@@ -93,9 +93,15 @@ def test_a_package_that_does_not_match_its_checksum_is_not_installed(
 
 
 def _report(
-    monkeypatch: pytest.MonkeyPatch, how: str, version: str = "1.0.0", **kwargs: Any
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    version: str = "1.0.0",
+    replaceable: bool = True,
+    **kwargs: Any,
 ) -> tuple[svc.UpdateReport, list[str]]:
     replaced: list[str] = []
+    # Stated, not read from the computer the test runs on: Windows cannot replace itself.
+    monkeypatch.setattr(svc, "replaces_running_programs", lambda: replaceable)
     monkeypatch.setattr(svc, "find_uv", lambda: "/usr/bin/uv")
     monkeypatch.setattr(
         svc,
@@ -126,8 +132,7 @@ def test_only_a_copy_the_install_script_put_here_is_replaced(
     assert not report.updated and replaced == [] and "install.sh" in report.note
     report, replaced = _report(monkeypatch, "release", version="1.1.0")
     assert not report.updated and replaced == [] and not report.note  # already the newest
-    monkeypatch.setattr(svc, "replaces_running_programs", lambda: False)
-    report, replaced = _report(monkeypatch, "release")
+    report, replaced = _report(monkeypatch, "release", replaceable=False)
     assert not report.updated and replaced == [] and "install.ps1" in report.note
 
 
