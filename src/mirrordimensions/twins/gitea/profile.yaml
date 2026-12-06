@@ -23,7 +23,7 @@ surfaces:
   - {id: file.page, kind: portal, match: {method: GET, path: "/{owner}/{repo}/src/branch/{branch}/{path+}"}, resource: "file:{owner}/{repo}/{path}", access: read, sentence: "Views {path}"}
   # git over HTTPS
   - {id: git.refs, kind: endpoint, match: {method: GET, path: "/{owner}/{repo}.git/info/refs"}, resource: "repo:{owner}/{repo}", access: read, sentence: "Fetches {repo} with git"}
-  - {id: git.fetch, kind: endpoint, match: {method: POST, path: "/{owner}/{repo}.git/git-upload-pack"}, resource: "repo:{owner}/{repo}", access: read, sentence: "Downloads {repo} with git"}
+  - {id: git.fetch, kind: endpoint, match: {method: POST, path: "/{owner}/{repo}.git/git-upload-pack"}, resource: "repo:{owner}/{repo}", access: read, opaque: true, sentence: "Downloads {repo} with git"}
   - {id: git.push, kind: endpoint, match: {method: POST, path: "/{owner}/{repo}.git/git-receive-pack"}, resource: "repo:{owner}/{repo}", access: write, sentence: "Pushes to {repo}"}
   # API: users and search
   - {id: user.self, kind: endpoint, match: {method: GET, path: "/api/v1/user"}, sentence: "Checks who it is signed in as"}

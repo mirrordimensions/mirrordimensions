@@ -120,6 +120,10 @@ def access_map(
             target = tools.setdefault(name, {"tool": name, "granted": granted, "how": []})
         else:
             continue
+        if not target["granted"]:
+            # Outside the grants an error is the system refusing: some answer "not found" for
+            # what the agent may not see rather than admit it exists.
+            how = ["refused" if h == "failed" else h for h in how]
         target["how"] = sorted(set(target["how"]) | set(how))
         target.setdefault("first", events_of[0] if events_of else None)
     for g in grants:
