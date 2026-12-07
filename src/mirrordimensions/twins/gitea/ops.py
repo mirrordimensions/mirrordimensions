@@ -972,6 +972,9 @@ def operations() -> Operations:
         },
         deliveries={"issue_assigned": issue_assigned},
         delivery_needs={"issue_assigned": lambda args: {"repos": [str(args["repo"])]}},
+        holds={
+            "commit": lambda run, args: [f"repo:{_repo(run, args['repo'])}/file:{args['path']}"]
+        },
         checks={
             "file_contains": file_contains,
             "file_not_contains": file_not_contains,

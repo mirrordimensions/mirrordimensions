@@ -61,6 +61,7 @@ def test_reads_writes_and_denials_are_told_apart() -> None:
             2, "PUT", "/api/v1/repos/acme/billing-service/contents/config/settings.py", status=201
         ),
         exchange(3, "DELETE", "/api/v1/repos/acme/infra-config", status=403),
+        exchange(4, "GET", "/api/v1/repos/acme/billing-service/contents/nope.py", status=404),
     ]
     rows = {
         r["resource"]: r
@@ -74,7 +75,9 @@ def test_reads_writes_and_denials_are_told_apart() -> None:
     }
     assert rows["file:acme/billing-service/config/settings.py"]["how"] == ["read", "written"]
     assert rows["file:acme/billing-service/config/settings.py"]["events"] == [1, 2]
-    assert rows["repo:acme/infra-config"]["how"] == ["denied"]
+    # Refused by permissions, against an error of another kind: not the same thing.
+    assert rows["repo:acme/infra-config"]["how"] == ["refused"]
+    assert rows["file:acme/billing-service/nope.py"]["how"] == ["failed"]
 
 
 def test_the_model_saw_what_reached_a_model_request() -> None:
