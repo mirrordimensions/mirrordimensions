@@ -23,6 +23,12 @@ class Price(StrictModel):
     cached_input: float | None = Field(
         default=None, ge=0, description="Tokens read from the provider's cache; left out, input"
     )
+    cache_write: float | None = Field(
+        default=None,
+        ge=0,
+        description="Tokens written to the provider's cache; left out, 1.25 times input "
+        "(Anthropic's rate for its five-minute cache)",
+    )
 
 
 class ModelChoice(StrictModel):

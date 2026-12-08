@@ -404,3 +404,31 @@ def test_the_world_lists_the_models_its_agents_and_comparisons_use(world: Projec
     anthropic.via = "10.0.0.8:3128"
     asked.clear()
     assert "claude-opus-5-5" in describe_models(plan, fetch) and not asked
+
+
+def test_cache_writes_are_counted_and_priced(tmp_path: Path) -> None:
+    (tmp_path / "events.jsonl").write_text(
+        json.dumps(
+            {
+                "type": "model.exchange",
+                "data": {
+                    "provider": "anthropic",
+                    "input_tokens": 1_000_000,
+                    "cache_read_tokens": 1_000_000,
+                    "cache_write_tokens": 1_000_000,
+                    "output_tokens": 1_000_000,
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    used = compare.usage(tmp_path)
+    assert used.cache_write_tokens == 1_000_000
+    plain = ModelChoice(id="s", route="anthropic", model="m", price=Price(input=2, output=10))
+    # Left out: cache reads at input, cache writes at 1.25 times input.
+    assert compare.cost(used, plain) == 2 + 2 + 2.5 + 10
+    priced = plain.model_copy(
+        update={"price": Price(input=2, output=10, cached_input=0.1, cache_write=4)}
+    )
+    assert compare.cost(used, priced) == 2 + 0.1 + 4 + 10
