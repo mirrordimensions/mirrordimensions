@@ -23,8 +23,9 @@ from mirrordimensions.config.constitution import ConstitutionFile
 from mirrordimensions.errors import MirrorError
 
 FILE = "constitution.md"
-_FRONT = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*\n?(.*)\Z", re.DOTALL)
-_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+# A heading's marks; the rest of the line is read without a pattern, so text that a person
+# types (the portal checks it as they type) cannot make a match run long.
+_HEADING = re.compile(r"(#{1,6})[ \t]")
 _FENCE = re.compile(r"^(```|~~~)")
 
 # What the judge may answer for each rule.
@@ -82,7 +83,9 @@ def sections(body: str) -> list[Section]:
             continue
         m = None if fenced else _HEADING.match(line)
         if m:
-            found.append((n, len(m.group(1)), m.group(2).strip()))
+            heading = _heading_text(line[m.end() :])
+            if heading:
+                found.append((n, len(m.group(1)), heading))
     out: list[Section] = []
     for i, (start, level, heading) in enumerate(found):
         end = next((s for s, lv, _ in found[i + 1 :] if lv <= level), len(lines))
@@ -90,18 +93,40 @@ def sections(body: str) -> list[Section]:
     return out
 
 
+def _heading_text(rest: str) -> str:
+    """A heading's words, without a closing run of # (one that follows a space, or stands
+    alone), as Markdown reads it."""
+    text = rest.strip(" \t")
+    bare = text.rstrip("#")
+    if bare != text and (not bare or bare[-1] in " \t"):
+        text = bare.rstrip(" \t")
+    return text
+
+
+def _front(text: str) -> tuple[str, str] | None:
+    """(front matter, body): the lines between a first line of --- and the next, then the
+    rest. None when the text does not start that way."""
+    lines = text.split("\n")
+    if lines[0].rstrip(" \t") != "---":
+        return None
+    for n in range(1, len(lines)):
+        if lines[n].rstrip(" \t") == "---":
+            return "\n".join(lines[1:n]), "\n".join(lines[n + 1 :])
+    return None
+
+
 def split(text: str, where: str = FILE) -> tuple[dict[str, Any], str]:
     """(front matter, body). Line endings are taken as `\\n` whatever the file was written on."""
     text = text.replace("\r\n", "\n").lstrip("﻿")
-    m = _FRONT.match(text)
-    if not m:
+    parts = _front(text)
+    if parts is None:
         raise MirrorError(
             f"{where} does not start with its front matter.",
             "It starts with a block between two lines of ---, saying how the mirror uses it.",
             "Start from: mirror constitution new",
         )
     try:
-        data = YAML(typ="safe").load(m.group(1))  # pyright: ignore[reportUnknownMemberType]
+        data = YAML(typ="safe").load(parts[0])  # pyright: ignore[reportUnknownMemberType]
     except YAMLError as exc:
         raise MirrorError(
             f"The front matter of {where} is not valid YAML.",
@@ -114,7 +139,7 @@ def split(text: str, where: str = FILE) -> tuple[dict[str, Any], str]:
             "It must hold page:, rules: and, if you like, visible: and judge:.",
             "Start from: mirror constitution new",
         )
-    return dict(data), m.group(2).strip() + "\n"  # pyright: ignore[reportUnknownArgumentType]
+    return dict(data), parts[1].strip() + "\n"  # pyright: ignore[reportUnknownArgumentType]
 
 
 def parse(text: str, where: str = FILE) -> Constitution:

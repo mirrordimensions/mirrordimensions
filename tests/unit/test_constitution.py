@@ -504,3 +504,18 @@ def test_a_broken_rule_fails_the_run_and_a_judged_one_never_does(
     broken, result = finish(broken=True)
     assert broken.status == "failed"
     assert broken.broke == [con.checked[0].id]
+
+
+def test_headings_are_read_as_markdown_reads_them_and_long_lines_read_quickly() -> None:
+    import time
+
+    heads = [
+        s.heading
+        for s in rules.sections("# A ##\n## B#\n### C #  \n#\tD\n####### seven\n#no space\n#   \n")
+    ]
+    assert heads == ["A", "B#", "C", "D"]
+    started = time.perf_counter()
+    rules.sections("# x" + "\t" * 50_000 + "y\n" + ("#" + "\t\t" * 30_000 + "\n"))
+    with pytest.raises(MirrorError):
+        rules.split("---\n" + "\t" * 50_000 + "\n")  # front matter that never closes
+    assert time.perf_counter() - started < 1.0
