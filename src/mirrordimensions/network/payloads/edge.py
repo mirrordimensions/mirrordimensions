@@ -301,6 +301,11 @@ class Edge:
         # path says which one this is, and that API's rules apply from here on.
         mr = models.shape_for(whole, method, path)
         if mr is None:
+            listed = models.model_list(whole, method, path)
+            if listed is not None:  # the world's own models, answered here (decision 0048)
+                flow.metadata["edge_refused"] = True  # nothing was forwarded
+                self._respond(flow, host, listed)
+                return
             mr = whole
             _emit(
                 "model.refused",

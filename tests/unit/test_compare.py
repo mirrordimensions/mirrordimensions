@@ -374,3 +374,33 @@ def test_the_commands(world: Project) -> None:
     assert refused.exit_code == 1 and "Each calls your models with your keys" in refused.output
     assert not compare.load_progress(world, "pair").runs
     assert runs  # the module the runner stands in for
+
+
+def test_the_world_lists_the_models_its_agents_and_comparisons_use(world: Project) -> None:
+    """Decision 0048: each route's models, by the name the agents call them; their entries
+    are read on the host, with the provider's own header, and a miss is named."""
+    from mirrordimensions.service.sandbox import describe_models
+
+    plan = world_plan(world)
+    listed = {m.name: m.listed for m in plan.models}
+    assert "claude-opus-5-5" in listed["anthropic"]
+    assert "accounts/fireworks/models/kimi-k3p1" in listed["fireworks"]
+    anthropic = next(m for m in plan.models if m.name == "anthropic")
+    anthropic.credential = "sk-real"
+    asked: list[tuple[str, dict[str, str]]] = []
+
+    def fetch(url: str, headers: dict[str, str]) -> dict[str, object] | None:
+        asked.append((url, headers))
+        name = url.rsplit("/", 1)[-1]
+        return {"type": "model", "id": name} if name == "claude-opus-5-5" else None
+
+    missed = describe_models(plan, fetch)
+    assert anthropic.entries == [{"type": "model", "id": "claude-opus-5-5"}]
+    url, headers = next(a for a in asked if a[0].endswith("claude-opus-5-5"))
+    assert url == "https://api.anthropic.com/v1/models/claude-opus-5-5"
+    assert headers["x-api-key"] == "sk-real" and "anthropic-version" in headers
+    assert set(missed) == set(anthropic.listed) - {"claude-opus-5-5"}
+    # A route that leaves through a company's proxy is not asked from this computer.
+    anthropic.via = "10.0.0.8:3128"
+    asked.clear()
+    assert "claude-opus-5-5" in describe_models(plan, fetch) and not asked
