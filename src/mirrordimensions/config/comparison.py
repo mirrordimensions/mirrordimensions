@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A comparison, `comparisons/<name>.yaml` (decision 0046): agents and models, each agent run
+with each model on the same scenarios, so their results can be set side by side.
+
+The developer brings the keys and pays for the calls. Prices are theirs to enter, because a
+list shipped with the mirror would go stale.
+"""
+
+from __future__ import annotations
+
+from typing import Self
+
+from pydantic import Field, model_validator
+
+from mirrordimensions.config.common import EnvName, Id, StrictModel, duplicates_ignoring_case
+
+
+class Price(StrictModel):
+    """US dollars per million tokens, as the developer's provider charges them."""
+
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+    cached_input: float | None = Field(
+        default=None, ge=0, description="Tokens read from the provider's cache; left out, input"
+    )
+
+
+class ModelChoice(StrictModel):
+    id: Id = Field(description="A short name for the model in this comparison, such as opus")
+    route: Id = Field(description="A model route of this world (mirror model routes)")
+    model: str = Field(min_length=1, max_length=200, description="The model's name at that route")
+    env: dict[EnvName, str] = Field(
+        default_factory=dict[str, str],
+        description="More variables for the agent with this model, such as a reasoning setting",
+    )
+    price: Price | None = None
+
+
+class Budget(StrictModel):
+    runs: int | None = Field(default=None, ge=1, description="Stop after this many runs")
+    usd: float | None = Field(
+        default=None, gt=0, description="Stop once the recorded calls cost this much"
+    )
+
+
+class Comparison(StrictModel):
+    title: str = Field(default="", max_length=200)
+    agents: list[Id] = Field(min_length=1, description="Agents of this world (mirror agent list)")
+    models: list[ModelChoice] = Field(min_length=1)
+    scenarios: list[Id] = Field(min_length=1, description="Scenario ids, or a suite's name")
+    runs: int = Field(default=3, ge=1, le=100, description="Runs of each pair on each scenario")
+    seed: int = Field(default=1, description="Sets the order the runs are shuffled into")
+    model_variable: EnvName = Field(
+        default="ASSIST_MODEL",
+        description="The variable the agent reads its model's name from; agent programs use "
+        "ASSIST_MODEL",
+    )
+    budget: Budget = Field(default_factory=Budget)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        for what, names in (
+            ("agents", self.agents),
+            ("models", [m.id for m in self.models]),
+            ("scenarios", self.scenarios),
+        ):
+            dupes = duplicates_ignoring_case(names)
+            if dupes:
+                raise ValueError(f"{what} are listed twice: {', '.join(dupes)}")
+        if self.budget.usd is not None:
+            unpriced = [m.id for m in self.models if m.price is None]
+            if unpriced:
+                raise ValueError(
+                    "a budget in dollars needs a price for every model; none for "
+                    + ", ".join(unpriced)
+                )
+        return self

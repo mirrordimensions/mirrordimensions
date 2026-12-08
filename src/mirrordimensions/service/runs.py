@@ -119,8 +119,11 @@ def run(
     max_minutes: int | None = None,
     on_step: StepFn = None,
     on_start: Callable[[str], None] | None = None,
+    agent: Agent | None = None,
 ) -> list[RunOutcome]:
-    """Run a scenario or a suite. `on_start` is told each run's id as it begins."""
+    """Run a scenario or a suite. `on_start` is told each run's id as it begins. `agent`, when
+    given, is the agent as a comparison runs it (decision 0046): `agent_name`'s, with another
+    model; its file is not read again."""
     if max_minutes is not None and max_minutes < 1:
         raise MirrorError(
             f"--max-minutes {max_minutes} is not a time limit.",
@@ -138,7 +141,8 @@ def run(
                 "Add a check under checks.success (mirror scenario ops lists them), then "
                 f"try it with no agent: mirror scenario try {item.id}",
             )
-    agent, _ = agents_svc.load_agent(project, agent_name)
+    if agent is None:
+        agent, _ = agents_svc.load_agent(project, agent_name)
     if agent.status == "draft":
         raise MirrorError(
             f"{agent_name} is still a draft.",

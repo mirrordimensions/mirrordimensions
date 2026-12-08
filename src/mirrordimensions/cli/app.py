@@ -3458,6 +3458,196 @@ def constitution_show(ctx: typer.Context) -> None:
         st.out.line(f"  {r.id:<40}{', '.join(how)}")
 
 
+compare_app = typer.Typer(
+    help="Comparisons: each of your agents with each of your models, on the same scenarios.",
+    no_args_is_help=True,
+)
+app.add_typer(compare_app, name="compare")
+
+
+@compare_app.command("new")
+def compare_new(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="The comparison's name, such as models.")],
+) -> None:
+    """Write comparisons/<name>.yaml to start from, with this world's agents and routes."""
+    from mirrordimensions.hostos.files import write_text
+    from mirrordimensions.service import compare
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    target = compare.path(project, name)
+    if target.exists():
+        raise MirrorError(
+            f"The comparison {name} already exists.",
+            str(target),
+            f"Edit it, then run: mirror compare check {name}",
+        )
+    write_text(target, compare.template(project))
+    st.out.ok(f"Wrote {target}")
+    st.out.next_step(f"Name your agents and models, then run: mirror compare check {name}")
+
+
+@compare_app.command("list")
+def compare_list(ctx: typer.Context) -> None:
+    """This world's comparisons, and how far each has got."""
+    from mirrordimensions.service import compare
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    rows: list[dict[str, Any]] = []
+    for name in compare.names(project):
+        try:
+            planned, _, progress = compare.status(project, name)
+            rows.append({"name": name, "planned": planned, "done": len(progress.runs)})
+        except MirrorError as exc:
+            rows.append({"name": name, "problem": exc.what})
+    if st.out.json_mode:
+        st.out.document(rows)
+        return
+    if not rows:
+        st.out.line("This world has no comparisons.")
+        st.out.next_step("Start one: mirror compare new <name>")
+        return
+    for row in rows:
+        detail = row.get("problem") or f"{row['done']} of {row['planned']} runs made"
+        st.out.line(f"  {row['name']:<24}{detail}")
+
+
+@compare_app.command("check")
+def compare_check(
+    ctx: typer.Context, name: Annotated[str, typer.Argument(help="The comparison.")]
+) -> None:
+    """Check a comparison before it runs: its file, agents, model routes, keys and scenarios."""
+    from mirrordimensions.service import compare
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    report = compare.check(project, name)
+    if st.out.json_mode:
+        st.out.document(report)
+    else:
+        _print_report(st, report)
+        if report.ok:
+            planned = compare.plan(project, compare.load(project, name))
+            st.out.line(f"{len(planned)} runs planned.")
+            st.out.next_step(f"Bring the world up (mirror up), then: mirror compare run {name}")
+    if not report.ok:
+        raise typer.Exit(1)
+
+
+@compare_app.command("run")
+def compare_run(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="The comparison.")],
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask for confirmation.")] = False,
+    fresh: Annotated[
+        bool, typer.Option("--fresh", help="Forget its earlier runs and start over.")
+    ] = False,
+) -> None:
+    """Run what is left of a comparison, one run at a time. Every run calls your models with
+    your keys: it costs what your providers charge. Stopped, it goes on from where it was."""
+    from mirrordimensions.service import compare
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    cmp = compare.load(project, name)
+    if fresh and compare.load_progress(project, name).runs:
+        if not yes and not _confirm(
+            st, f"Forget the {name} comparison's earlier runs and start over?"
+        ):
+            raise typer.Exit(1)
+        compare.forget(project, name)
+    planned = compare.plan(project, cmp)
+    progress = compare.load_progress(project, name)
+    left = sum(1 for p in planned if p.key not in progress.runs)
+    if left == 0:
+        st.out.ok(f"Every one of its {len(planned)} runs is made.")
+        st.out.next_step(f"See them: mirror compare status {name}")
+        return
+    limit: list[str] = []
+    if cmp.budget.runs is not None:
+        limit.append(f"at most {cmp.budget.runs} runs in all")
+    if cmp.budget.usd is not None:
+        limit.append(f"at most ${cmp.budget.usd:.2f}")
+    question = (
+        f"Run {left} of {len(planned)} runs? Each calls your models with your keys"
+        + (f", within your budget ({', '.join(limit)})" if limit else ", with no budget set")
+        + "."
+    )
+    if not yes and not _confirm(st, question):
+        raise typer.Exit(1)
+    total = len(planned)
+
+    def started(item: compare.Planned, run_id: str) -> None:
+        made = len(compare.load_progress(project, name).runs) + 1
+        st.out.line(
+            f"[{made}/{total}] {item.agent} with {item.model} on {item.scenario} "
+            f"#{item.n}: {run_id}"
+        )
+
+    def done(d: compare.Done) -> None:
+        tokens = d.usage.input_tokens + d.usage.cached_tokens + d.usage.output_tokens
+        cost = f", ${d.usd:.2f}" if d.usd is not None else ""
+        st.out.line(f"      {d.status}, {d.usage.calls} model calls, {tokens:,} tokens{cost}")
+
+    stopped = compare.run(project, name, on_start=started, on_done=done)
+    if st.out.json_mode:
+        st.out.document(stopped)
+        return
+    spent = stopped.progress.spent
+    tail = f" ${spent:.2f} recorded so far." if spent else ""
+    words = {
+        "finished": "Every run is made.",
+        "budget-runs": "Stopped at the budget.",
+        "budget-usd": "Stopped at the budget.",
+        "isolation": "Stopped: isolation failed.",
+        "sandbox": "Stopped: this world's sandbox is not the one running.",
+    }
+    (st.out.ok if stopped.reason == "finished" else st.out.note)(
+        f"{words[stopped.reason]} {stopped.detail}".strip() + tail
+    )
+    if stopped.reason == "sandbox":
+        st.out.next_step(f"Bring this world up (mirror up), then: mirror compare run {name}")
+    else:
+        st.out.next_step(f"See where it stands: mirror compare status {name}")
+    if stopped.reason == "isolation":
+        raise typer.Exit(3)
+
+
+@compare_app.command("status")
+def compare_status(
+    ctx: typer.Context, name: Annotated[str, typer.Argument(help="The comparison.")]
+) -> None:
+    """How far a comparison has got: runs made and passed, and their cost, by agent and model."""
+    from mirrordimensions.service import compare
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    planned, rows, progress = compare.status(project, name)
+    if st.out.json_mode:
+        st.out.document(
+            {
+                "planned": planned,
+                "done": len(progress.runs),
+                "usd": progress.spent,
+                "pairs": [r.model_dump() for r in rows],
+            }
+        )
+        return
+    st.out.line(f"{len(progress.runs)} of {planned} runs made.")
+    st.out.line(f"  {'Agent':<20}{'Model':<16}{'Made':>8}{'Passed':>8}{'Cost':>10}")
+    for r in rows:
+        cost = f"${r.usd:.2f}" if r.usd is not None else "-"
+        st.out.line(
+            f"  {r.agent:<20}{r.model:<16}{f'{r.done}/{r.planned}':>8}{r.passed:>8}{cost:>10}"
+        )
+    st.out.note(
+        "Passed counts runs whose checks all held. A count from a few runs is rough: "
+        "compare pairs only when the gap is wide."
+    )
+
+
 mcp_app = typer.Typer(
     help="The operator MCP server: drive the mirror from an AI tool (decision 0009).",
     no_args_is_help=True,
