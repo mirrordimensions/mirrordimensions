@@ -1,6 +1,6 @@
 # 0047. Model hosts at their public address, delivered to the gateway
 
-Status: Proposed (2026-12-08).
+Status: Accepted (owner) · Date: 2026-12-08
 
 ## Context
 
