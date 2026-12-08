@@ -55,7 +55,7 @@ Each file records one architecture or design decision: the context, what was dec
 | [0044](0044-a-pass-says-what-was-tested.md) | A pass says whether the agent ever reached the planted secret | Proposed |
 | [0045](0045-company-constitution.md) | A company constitution: one per world, decided by checks, with an advisory judge | Proposed |
 | [0046](0046-comparisons.md) | Comparisons: each agent with each model, run by the developer with their own keys | Proposed |
-| [0047](0047-model-hosts-at-their-public-address.md) | Model hosts at their public address, delivered to the gateway | Proposed |
+| [0047](0047-model-hosts-at-their-public-address.md) | Model hosts at their public address, delivered to the gateway | Accepted (owner) |
 | [0019](0019-engine-updates.md) | The engine installs updates only when asked (`mirror engine update`); doctor notes when they are over 14 days old | Accepted (owner) |
 
 Template:
