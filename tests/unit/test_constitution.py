@@ -111,12 +111,12 @@ def test_the_digest_ignores_how_lines_end() -> None:
 @pytest.mark.parametrize(
     ("text", "said"),
     [
-        ("# How we work\n", "has no front matter"),
+        ("# How we work\n", "does not start with its front matter"),
         (
             DOC.replace(
                 "Ask before deleting anything\n    judged", "Ask before delete\n    judged"
             ),
-            "no section headed 'Ask before delete'",
+            "No section of constitution.md is headed 'Ask before delete'",
         ),
         (DOC.replace("judge: {route: claude}\n", ""), "is not valid"),
         (DOC.replace("    judged: true\n", ""), "is not valid"),

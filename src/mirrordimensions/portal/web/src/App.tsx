@@ -7,6 +7,7 @@ import { ScreenGuard } from "./ui";
 import { Agents } from "./screens/Agents";
 import { Commands } from "./screens/Commands";
 import { CompanyScreen } from "./screens/Company";
+import { ConstitutionScreen } from "./screens/Constitution";
 import { Environment } from "./screens/Environment";
 import { HealthScreen } from "./screens/Health";
 import { Live } from "./screens/Live";
@@ -30,6 +31,7 @@ export const SECTIONS: [string, string][] = [
   ["/permissions", "Permissions"],
   ["/company", "Company"],
   ["/scenarios", "Scenarios"],
+  ["/constitution", "Constitution"],
   ["/runs", "Runs"],
   ["/health", "Health"],
   ["/commands", "Commands"],
@@ -143,6 +145,7 @@ export function App() {
             <Route path="/scenarios" element={<Scenarios />} />
             <Route path="/scenarios/new" element={<ScenarioEditor />} />
             <Route path="/scenarios/:id/edit" element={<ScenarioEditor key="edit" />} />
+            <Route path="/constitution" element={<ConstitutionScreen />} />
             <Route path="/runs" element={<Runs />} />
             <Route path="/runs/:runId" element={<RunDetail />} />
             <Route path="/runs/:runId/live" element={<Live />} />

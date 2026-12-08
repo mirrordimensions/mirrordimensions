@@ -650,3 +650,35 @@ def test_a_described_system_is_served_from_the_inside(client: TestClient, root: 
         f"/api/v1/systems/support/used/{portal_fixture.FINISHED}", headers=AUTH
     ).json()
     assert used == {"run_id": portal_fixture.FINISHED, "requests": 0, "operations": {}}
+
+
+def test_the_constitution_page_starts_one_checks_what_is_typed_and_saves_it(
+    client: TestClient, root: Path
+) -> None:
+    """Decision 0045: the page offers one to start from, checks unsaved text, and saves only a
+    document that reads."""
+    path = root / "constitution.md"
+    path.unlink(missing_ok=True)
+    try:
+        start = client.get("/api/v1/constitution", headers=AUTH).json()
+        assert start["exists"] is False and start["text"].startswith("---")
+        assert start["title"] == "How we work" and len(start["rules"]) == 2
+        assert start["rules"][0]["checks"] == ["mattermost.message_contains"]
+
+        broken = start["text"].replace(
+            "Nothing leaves the company\n    forbidden", "Gone\n    forbidden"
+        )
+        checked = client.post("/api/v1/constitution/check", headers=WRITE, json={"text": broken})
+        assert checked.status_code == 200
+        assert checked.json()["report"]["ok"] is False and checked.json()["rules"] == []
+
+        refused = client.put("/api/v1/constitution", headers=WRITE, json={"text": broken})
+        assert refused.status_code == 400 and "is headed 'Gone'" in refused.json()["what"]
+        assert not path.exists()
+
+        saved = client.put("/api/v1/constitution", headers=WRITE, json={"text": start["text"]})
+        assert saved.status_code == 200 and saved.json()["exists"] is True
+        assert path.read_text(encoding="utf-8") == start["text"]
+        assert client.get("/api/v1/constitution", headers=AUTH).json()["digest"]
+    finally:
+        path.unlink(missing_ok=True)

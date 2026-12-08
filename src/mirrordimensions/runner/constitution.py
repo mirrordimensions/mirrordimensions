@@ -96,7 +96,7 @@ def split(text: str, where: str = FILE) -> tuple[dict[str, Any], str]:
     m = _FRONT.match(text)
     if not m:
         raise MirrorError(
-            f"{where} has no front matter.",
+            f"{where} does not start with its front matter.",
             "It starts with a block between two lines of ---, saying how the mirror uses it.",
             "Start from: mirror constitution new",
         )
@@ -146,7 +146,7 @@ def parse(text: str, where: str = FILE) -> Constitution:
         if found is None:
             known = ", ".join(repr(s.heading) for s in sections(body)[:8]) or "none"
             raise MirrorError(
-                f"{where} has no section headed {rule.section!r}.",
+                f"No section of {where} is headed {rule.section!r}.",
                 f"A rule names the section that states it. Headings: {known}.",
                 "Name a heading exactly as written, or add the section.",
             )

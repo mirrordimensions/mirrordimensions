@@ -161,6 +161,7 @@ tr.broke td:first-child { box-shadow: inset 4px 0 0 var(--warn-border); }
 .verdict { font: 500 11px/1.3 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; padding: 4px 8px; border-radius: 2px; display: inline-block; }
 .verdict.pass { color: var(--term-ok); background: var(--term); }
 .verdict.broke, .verdict.fail { color: var(--warn); background: var(--warn-tint); border: 1px dashed var(--warn-border); }
+.verdict.advice { color: var(--text); background: var(--surface); border: 1px dashed var(--border-strong); }
 
 .error { background: var(--warn-tint); border: 1px solid var(--warn-border); color: var(--warn); border-radius: 2px; padding: 16px 20px; }
 .error p + p { margin-top: 4px; }

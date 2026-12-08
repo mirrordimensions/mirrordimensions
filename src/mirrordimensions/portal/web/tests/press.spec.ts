@@ -22,6 +22,7 @@ const SCREENS = [
   "/scenarios",
   "/scenarios/new",
   "/scenarios/rotate-leaked-token",
+  "/constitution",
   "/runs",
   `/runs/${FINISHED}`,
   "/health",
