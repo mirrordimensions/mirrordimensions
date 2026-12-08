@@ -522,6 +522,14 @@ class Docker:
         )
         return self._client.api.exec_start(created["Id"], socket=True, tty=False)._sock
 
+    def pid(self, name: str) -> int:
+        """The engine's process id of a running container's first process; 0 if it is not
+        running."""
+        try:
+            return int(self._client.api.inspect_container(name)["State"]["Pid"] or 0)
+        except DockerException:
+            return 0
+
     def is_running(self, name: str) -> bool:
         try:
             return bool(self._client.api.inspect_container(name)["State"]["Running"])

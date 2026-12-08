@@ -400,3 +400,41 @@ def test_setup_refuses_a_home_too_long_for_the_sockets(tmp_path: Path) -> None:
     with pytest.raises(MirrorError, match="too long a path"):
         engine.setup(Resources(cpus=2, memory_gb=4, disk_gb=30))
     assert not engine.lima_home.exists()
+
+
+def test_the_model_front_script_routes_one_port_to_the_gateway_and_clears_first() -> None:
+    """Decision 0047: TCP 443 from the agents' network to a model host's public address is
+    delivered to the gateway, whose namespace answers it and forwards nothing for it."""
+    from mirrordimensions.engine.base import FRONT_TABLE, ModelFront, model_front_script
+
+    front = ModelFront(
+        bridge="br-663780ecbfd1",
+        gateway_pid=41654,
+        gateway_ip="10.40.0.10",
+        addresses=["160.79.104.10", "160.79.104.10"],
+    )
+    script = model_front_script(front)
+    lines = script.splitlines()
+    clear = lines.index(f"while ip -4 rule del table {FRONT_TABLE} 2>/dev/null; do :; done")
+    route = next(i for i, x in enumerate(lines) if x.startswith("ip -4 rule add"))
+    assert clear < route  # never wider than asked
+    assert lines[route] == (
+        f"ip -4 rule add pref {FRONT_TABLE} iif br-663780ecbfd1 to 160.79.104.10/32 "
+        f"ipproto tcp dport 443 table {FRONT_TABLE}"
+    )
+    assert script.count("ip -4 rule add") == 1
+    assert "net.ipv4.conf.all.send_redirects=0" in script
+    assert "nsenter -t 41654 -n nft -f -" in script
+    assert "ip daddr @fronts tcp dport 443 redirect" in script
+    assert "ip daddr @fronts drop" in script
+    # With none, only the clearing is left.
+    assert "rule add" not in model_front_script(None)
+    assert "nsenter" not in model_front_script(None)
+    for bad in (
+        front.model_copy(update={"bridge": "eth0"}),
+        front.model_copy(update={"gateway_pid": 1}),
+        front.model_copy(update={"addresses": ["10.40.0.99"]}),
+        front.model_copy(update={"addresses": ["160.79.104.10; reboot"]}),
+    ):
+        with pytest.raises(ValueError, match=r"sandbox bridge|public address|digits"):
+            model_front_script(bad)

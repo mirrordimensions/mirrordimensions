@@ -839,6 +839,7 @@ def test_the_network_stage_of_a_build_opens_routes_without_asking_for_keys(
         return ["anthropic"]
 
     monkeypatch.setattr(sandbox_svc, "apply_model_routes", routes)
+    monkeypatch.setattr(sandbox_svc, "apply_model_fronts", lambda *a, **k: [])  # pyright: ignore[reportUnknownLambdaType]
     monkeypatch.setattr(world_svc, "ensure_leaves", lambda *a, **k: {})  # pyright: ignore[reportUnknownLambdaType]
     monkeypatch.setattr(world_svc.sandbox, "up", lambda *a, **k: [])  # pyright: ignore[reportUnknownLambdaType]
     build = SimpleNamespace(

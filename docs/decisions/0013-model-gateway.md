@@ -22,7 +22,7 @@ On a computer set up for a company network, decision 0032 changes "One upstream 
 
 A route may also go to a company's own gateway in front of the models (owner, 2026-11-30): `host` is then the gateway's, `credential.scheme` says how it wants the key (`bearer` or `x-api-key`), and the agent is deployed with the provider's address variable (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) as a company's deployment behind a gateway is. `base_path` says where the API lives on the host when it is not `/v1`; a request is forwarded only when its path, read from under that prefix, is one of the provider's inference paths. The facts for the common services are kept in a catalog (`catalog/model_services.yaml`), each read from the service's own documentation with its date and source. One upstream per route, the key added outside the sandbox and inference paths only all hold as below.
 
-- **Names.** Model hosts resolve to the gateway, as every world hostname does. They get leaf certificates from the company's root, the way a corporate TLS-inspecting proxy presents them.
+- **Names.** Model hosts resolved to the gateway, as every world hostname does; since decision 0047 an agent sees each at its public address, delivered to the gateway. They get leaf certificates from the company's root, the way a corporate TLS-inspecting proxy presents them.
 - **One upstream per route.**
   - At `mirror up`, the control plane resolves each route's upstream on the host. It never resolves from inside the sandbox.
   - The gateway forwards to that pinned address and presents the provider's own name as SNI, so the upstream certificate is still verified against that name.

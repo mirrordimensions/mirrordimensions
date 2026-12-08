@@ -33,9 +33,11 @@ from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
     EngineStatus,
+    ModelFront,
     Resources,
     UpdateOutcome,
     egress_allow_commands,
+    model_front_script,
 )
 from mirrordimensions.engine.lima import (
     UPDATE_SCRIPT,
@@ -340,6 +342,15 @@ class WslEngine:
                     (done.stderr or done.stdout).strip()[-300:],
                     "Run: mirror engine setup --experimental (it reinstalls the firewall).",
                 )
+
+    def set_model_fronts(self, front: ModelFront | None) -> None:
+        done = self.shell("sh", "-c", model_front_script(front), timeout=60)
+        if done.returncode != 0:
+            raise MirrorError(
+                "The engine refused the model hosts' routes.",
+                (done.stderr or done.stdout).strip()[-300:],
+                "Run: mirror engine setup --experimental, then mirror up again.",
+            )
 
     def clock_offset(self) -> float:
         """Guest clock minus host clock, in seconds, corrected for half the round trip."""

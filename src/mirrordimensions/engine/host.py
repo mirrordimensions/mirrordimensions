@@ -14,9 +14,11 @@ from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
     EngineStatus,
+    ModelFront,
     Resources,
     UpdateOutcome,
     egress_allow_commands,
+    model_front_script,
 )
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.info import host_arch
@@ -74,6 +76,22 @@ class HostEngine:
                     (done.stderr or done.stdout).strip()[-300:],
                     "Allow passwordless sudo for nft, or use the engine VM (mirror engine setup).",
                 )
+
+    def set_model_fronts(self, front: ModelFront | None) -> None:
+        # Host mode changes this machine's routes and the gateway's namespace: root again.
+        done = subprocess.run(
+            ["sudo", "-n", "sh", "-c", model_front_script(front)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise MirrorError(
+                "This machine refused the model hosts' routes.",
+                (done.stderr or done.stdout).strip()[-300:],
+                "Allow passwordless sudo for ip, nft and nsenter, or use the engine VM "
+                "(mirror engine setup).",
+            )
 
     def clock_offset(self) -> float:
         return 0.0
