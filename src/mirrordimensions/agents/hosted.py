@@ -11,6 +11,7 @@ variables that name the mirror (decision 0010).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 from collections.abc import Callable
@@ -30,6 +31,7 @@ CA_BUNDLES = (
     "/etc/ssl/cert.pem",  # Alpine's LibreSSL path, macOS-like images
 )
 CA_FILE = "/usr/local/share/ca-certificates/corp-root.crt"
+CA_DIR = "/etc/ssl/certs"  # OpenSSL's certificate folder on Debian and Ubuntu
 REFERENCE = re.compile(r"\$\{([a-z0-9-]+)\.(url|token|username|password)\}")
 
 
@@ -204,6 +206,45 @@ def spec(
     )
 
 
+def _der(tag: int, body: bytes) -> bytes:
+    n = len(body)
+    if n < 0x80:
+        return bytes([tag, n]) + body
+    size = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([tag, 0x80 | len(size)]) + size + body
+
+
+def _oid(dotted: str) -> bytes:
+    first, second, *rest = (int(x) for x in dotted.split("."))
+    out = bytearray([40 * first + second])
+    for arc in rest:
+        chunk = [arc & 0x7F]
+        while arc := arc >> 7:
+            chunk.append(0x80 | (arc & 0x7F))
+        out += bytes(reversed(chunk))
+    return _der(0x06, bytes(out))
+
+
+def subject_hash(pem: bytes) -> str:
+    """OpenSSL's subject hash of a certificate (`openssl x509 -subject_hash`), the file name
+    it looks a root up by in a certificate folder: SHA-1 of the subject's canonical form,
+    each value as lower-case UTF-8 with its white space collapsed."""
+    from cryptography import x509
+
+    out = b""
+    for rdn in x509.load_pem_x509_certificate(pem).subject.rdns:
+        pairs = sorted(
+            _der(
+                0x30,
+                _oid(a.oid.dotted_string)
+                + _der(0x0C, " ".join(str(a.value).split()).encode().lower()),
+            )
+            for a in rdn
+        )
+        out += _der(0x31, b"".join(pairs))
+    return f"{int.from_bytes(hashlib.sha1(out).digest()[:4], 'little'):08x}"  # noqa: S324
+
+
 def trust_root(docker: Docker, name: str, ca_pem: bytes) -> str:
     """Add the corporate root to the image's own trust store, as the company's image build
     would; return the bundle extended. Done before start: nothing runs in the container."""
@@ -211,7 +252,15 @@ def trust_root(docker: Docker, name: str, ca_pem: bytes) -> str:
         current = docker.read_file(name, bundle)
         if current is not None:
             joined = current if current.endswith(b"\n") else current + b"\n"
-            docker.put_files(name, {bundle: (joined + ca_pem, 0o644), CA_FILE: (ca_pem, 0o644)})
+            files = {bundle: (joined + ca_pem, 0o644), CA_FILE: (ca_pem, 0o644)}
+            if bundle.startswith(CA_DIR + "/"):
+                # What update-ca-certificates leaves too: the root in the folder, under its
+                # name and its subject hash. A program that reads the folder rather than the
+                # bundle (a Python of its own, for instance) trusts it as well.
+                files[f"{CA_DIR}/corp-root.pem"] = (ca_pem, 0o644)
+                with contextlib.suppress(ValueError):  # not a certificate: nothing to look up by
+                    files[f"{CA_DIR}/{subject_hash(ca_pem)}.0"] = (ca_pem, 0o644)
+            docker.put_files(name, files)
             return bundle
     raise MirrorError(
         "The agent's image has no system certificate bundle to add the company's root to.",
