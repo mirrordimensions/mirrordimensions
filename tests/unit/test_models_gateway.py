@@ -491,3 +491,19 @@ def test_the_openai_shape_and_a_route_under_another_prefix() -> None:
     assert found is not None and json.loads(found[2]) == {"object": "list", "data": [entry]}
     assert m.model_list(route, "GET", "/v1/models") is None
     assert m.route_from({"provider": "openai", "listed": [entry]}).listed == [entry]
+
+
+def test_tokens_written_to_the_cache_are_counted() -> None:
+    """Anthropic counts cache writes apart from input; a stream reports them at its start."""
+    stream = (
+        b'event: message_start\ndata: {"type":"message_start","message":{"model":"claude-haiku-5-5",'
+        b'"usage":{"input_tokens":12,"cache_creation_input_tokens":17780,'
+        b'"cache_read_input_tokens":62083,"cache_creation":{"ephemeral_5m_input_tokens":17780},'
+        b'"output_tokens":1}}}\n\n'
+        b'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":1671}}\n\n'
+    )
+    found = m.usage("anthropic", stream, True)
+    assert found["input_tokens"] == 12
+    assert found["cache_write_tokens"] == 17780
+    assert found["cache_read_tokens"] == 62083
+    assert found["output_tokens"] == 1671

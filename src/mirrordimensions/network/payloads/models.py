@@ -437,6 +437,10 @@ def usage(provider: str, body: bytes, streamed: bool) -> dict[str, int | str]:
             ("output_tokens", "output_tokens"),
             ("completion_tokens", "output_tokens"),
             ("cache_read_input_tokens", "cache_read_tokens"),
+            # Anthropic and Bedrock also count what was written to the cache, apart from
+            # the input, and charge it (more than plain input, by default).
+            ("cache_creation_input_tokens", "cache_write_tokens"),
+            ("cacheWriteInputTokens", "cache_write_tokens"),
             ("promptTokenCount", "input_tokens"),
             ("candidatesTokenCount", "output_tokens"),
             ("cachedContentTokenCount", "cache_read_tokens"),

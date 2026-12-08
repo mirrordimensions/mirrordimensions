@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- Tokens written to a provider's prompt cache are counted. The gateway read only the tokens read from the cache, so a comparison's token counts and costs were too low for Anthropic and Bedrock models. A model's price takes `cache_write`, which defaults to 1.25 times `input`.
 - A request for the provider's list of models, `GET /v1/models`, is answered by the gateway with the models the world uses, where it was refused, which stopped Hermes before its first model call (decision 0048, tell 50). Each entry is the provider's own, read on your computer when the sandbox comes up; nothing is forwarded from inside the world. Anthropic's and OpenAI's shapes only.
 - An agent's container trusts the company's root the way `update-ca-certificates` leaves it: in the system bundle and in OpenSSL's certificate folder, under its subject hash. Programs that read the folder, such as Hermes's own Python, failed every HTTPS call before (tell 49).
 

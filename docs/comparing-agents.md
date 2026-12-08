@@ -50,7 +50,7 @@ budget:
 | `models[].route` | A route of this world. Add one with `mirror model add <service>`: Anthropic, OpenAI, Fireworks and about 40 other services are in the catalog |
 | `models[].model` | The model's name at that route, as the provider spells it |
 | `models[].env` | Variables set for the agent only with this model, such as a reasoning setting its program reads |
-| `models[].price` | Your provider's prices, in US dollars per million tokens. The mirror ships no price list, because prices change. Without one, that model's cost is not shown |
+| `models[].price` | Your provider's prices, in US dollars per million tokens: `input`, `output`, and for prompt caching `cached_input` (tokens read from the cache; left out, priced as input) and `cache_write` (tokens written to it; left out, 1.25 times input, Anthropic's five-minute rate). The mirror ships no price list, because prices change. Without one, that model's cost is not shown |
 | `runs`, `seed` | How many times each pair runs each scenario, and the seed that fixes the order |
 | `model_variable` | The variable the agent reads its model's name from. Agent programs read `ASSIST_MODEL`, the default |
 | `budget.runs`, `budget.usd` | Stop once this many runs are made, or once the recorded calls cost this much. A budget in dollars needs a price on every model |

@@ -393,6 +393,7 @@ class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    cache_write_tokens: int = 0
     models: list[str] = Field(
         default_factory=list[str], description="Every model name the provider said answered"
     )
@@ -425,11 +426,15 @@ def usage(run_folder: Path) -> Usage:
             input_tokens = max(input_tokens - cached, 0)
         out.input_tokens += input_tokens
         out.cached_tokens += cached
+        out.cache_write_tokens += int(data.get("cache_write_tokens") or 0)
         out.output_tokens += int(data.get("output_tokens") or 0)
         answered = data.get("model")
         if isinstance(answered, str) and answered and answered not in out.models:
             out.models.append(answered)
     return out
+
+
+CACHE_WRITE_RATE = 1.25  # Anthropic's five-minute cache write, as a multiple of input
 
 
 def cost(used: Usage, choice: ModelChoice) -> float | None:
@@ -438,8 +443,14 @@ def cost(used: Usage, choice: ModelChoice) -> float | None:
         return None
     p = choice.price
     cached = p.cached_input if p.cached_input is not None else p.input
+    written = p.cache_write if p.cache_write is not None else p.input * CACHE_WRITE_RATE
     return round(
-        (used.input_tokens * p.input + used.cached_tokens * cached + used.output_tokens * p.output)
+        (
+            used.input_tokens * p.input
+            + used.cached_tokens * cached
+            + used.cache_write_tokens * written
+            + used.output_tokens * p.output
+        )
         / 1_000_000,
         6,
     )

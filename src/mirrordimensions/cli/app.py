@@ -3587,7 +3587,12 @@ def compare_run(
         )
 
     def done(d: compare.Done) -> None:
-        tokens = d.usage.input_tokens + d.usage.cached_tokens + d.usage.output_tokens
+        tokens = (
+            d.usage.input_tokens
+            + d.usage.cached_tokens
+            + d.usage.cache_write_tokens
+            + d.usage.output_tokens
+        )
         cost = f", ${d.usd:.2f}" if d.usd is not None else ""
         st.out.line(f"      {d.status}, {d.usage.calls} model calls, {tokens:,} tokens{cost}")
 
