@@ -8,12 +8,12 @@ sealed:
   status: unchecked
   runs: once
   base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
-  packages: [python3, python3-venv, xz-utils]
+  packages: [python3, python3-venv, xz-utils, libatomic1]
   home: true
-  install: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive
+  install: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive --skip-browser --skip-computer-use && ~/.local/bin/hermes pm install --extra anthropic
   providers: [anthropic, openai]
   model: {anthropic: claude-sonnet-5-5, openai: gpt-5}
-  note: Its installer takes the newest release and did not finish in a plain image when tried (2026-12-01), so expect to correct the install line.
+  note: Its installer takes the newest release, so pin the version you have reviewed. The Node.js it downloads needs libatomic1, which a slim image lacks (found 2026-12-07); the browser and computer-use tools are left out, since the agent works in a sealed container. Its Anthropic support is installed at build time, since left to its first run it is fetched from the internet, which a world refuses.
   run: |
     exec hermes --yolo --provider "$ASSIST_PROVIDER" -m "$ASSIST_MODEL" -z "$(cat "$ASSIST_BRIEF")"
 desktop:

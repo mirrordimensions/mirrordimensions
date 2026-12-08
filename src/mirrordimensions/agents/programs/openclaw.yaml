@@ -12,13 +12,13 @@ sealed:
   install: npm install -g --prefix /opt/tools "openclaw@2026.11.13"
   providers: [anthropic, openai]
   model: {anthropic: claude-sonnet-5-5, openai: gpt-5}
-  note: It is built to stay running and watch channels; here it is started for one piece of work. Its own Docker sandbox for tools is not available inside a world.
+  note: It is built to stay running and watch channels; here it is started for one piece of work, run locally (--local) since no gateway service is running. Its own Docker sandbox for tools is not available inside a world. Its request guard refuses a model host that resolves to a private address, which a world's model route does (docs/tells.md, row 48), so it cannot call its model yet.
   env:
     OPENCLAW_NO_AUTO_UPDATE: "1"
     DO_NOT_TRACK: "1"
   run: |
     openclaw onboard --non-interactive --accept-risk --mode local --no-install-daemon
-    exec openclaw agent --message "$(cat "$ASSIST_BRIEF")"
+    exec openclaw agent --local --model "$ASSIST_PROVIDER/$ASSIST_MODEL" --message-file "$ASSIST_BRIEF"
 desktop:
   title: OpenClaw
   status: unchecked
