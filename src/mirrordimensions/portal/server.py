@@ -50,6 +50,7 @@ from mirrordimensions.service import assistant as assistant_svc
 from mirrordimensions.service import authoring as authoring_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import company as company_svc
+from mirrordimensions.service import constitution as constitution_svc
 from mirrordimensions.service import described as described_svc
 from mirrordimensions.service import environment as env_svc
 from mirrordimensions.service import health as health_svc
@@ -522,6 +523,12 @@ class ScenarioSource(BaseModel):
 
 class Rehearse(BaseModel):
     keep: bool = False
+
+
+class ConstitutionText(BaseModel):
+    """The constitution as the page holds it: the whole file, front matter and all."""
+
+    text: str = Field(max_length=200_000)
 
 
 class ProgramChoices(BaseModel):
@@ -1398,6 +1405,18 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
     def delete_scenario(scenario_id: str) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
         authoring_svc.remove(holder.project, scenario_id)
         return {"removed": scenario_id}
+
+    @app.get(f"{api}/constitution")
+    def get_constitution() -> constitution_svc.View:  # pyright: ignore[reportUnusedFunction]
+        return constitution_svc.view(holder.project)
+
+    @app.post(f"{api}/constitution/check")
+    def post_constitution_check(body: ConstitutionText) -> constitution_svc.View:  # pyright: ignore[reportUnusedFunction]
+        return constitution_svc.view(holder.project, body.text)
+
+    @app.put(f"{api}/constitution")
+    def put_constitution(body: ConstitutionText) -> constitution_svc.View:  # pyright: ignore[reportUnusedFunction]
+        return constitution_svc.save(holder.project, body.text)
 
     @app.post(f"{api}/scenarios/{{scenario_id}}/rehearse")
     def post_rehearse(scenario_id: str, body: Rehearse) -> runs_svc.Rehearsal:  # pyright: ignore[reportUnusedFunction]

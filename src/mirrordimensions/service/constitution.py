@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import BaseModel, Field
+
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.discriminator import model as models
 from mirrordimensions.errors import MirrorError
@@ -131,8 +133,9 @@ def _templates(value: Any) -> list[str]:
     return _TEMPLATE.findall(json.dumps(value))
 
 
-def check(project: Project) -> Report:
-    """Shape, vocabulary, this world and wording, as `mirror scenario check` reports them."""
+def check(project: Project, text: str | None = None) -> Report:
+    """Shape, vocabulary, this world and wording, as `mirror scenario check` reports them.
+    With `text`, that document as it would be saved; without, the file as it is."""
     from mirrordimensions.service import authoring
 
     levels: dict[str, Literal["passed", "failed", "skipped"]] = {
@@ -142,7 +145,7 @@ def check(project: Project) -> Report:
     }
     findings: list[Finding] = []
     try:
-        con = load(project)
+        con = load(project) if text is None else _from_text(project, text)
     except MirrorError as exc:
         levels["shape"] = "failed"
         findings.append(
@@ -340,3 +343,74 @@ def judge(
         owner_only=True,
     )
     return record | {"cached": False, "scores": rules_.read_reply(reply, rules)}
+
+
+# -- the portal's page --------------------------------------------------------------------------
+
+
+def _from_text(project: Project, text: str) -> Constitution:
+    others = _others(project)
+    if others:
+        load(project)  # says which, and what to do
+    return rules_.parse(text, FILE)
+
+
+class RuleView(BaseModel):
+    rule: str
+    section: str
+    checks: list[str] = Field(description="The operations of its forbidden checks")
+    judged: bool
+
+
+class View(BaseModel):
+    """The constitution as the portal shows it, or the file to start from when there is none."""
+
+    exists: bool
+    text: str
+    title: str = ""
+    path: str = ""
+    visible: bool = True
+    judge: str = Field(default="", description="route, and model when named")
+    digest: str = ""
+    rules: list[RuleView] = Field(default_factory=list[RuleView])
+    report: Report
+
+
+def view(project: Project, text: str | None = None) -> View:
+    """The saved document, or `text` as it would be saved, with its check."""
+    exists = path(project).is_file()
+    if text is None:
+        text = path(project).read_text(encoding="utf-8") if exists else template()
+    report = check(project, text)
+    out = View(exists=exists, text=text, report=report)
+    try:
+        con = _from_text(project, text)
+    except MirrorError:
+        return out
+    judge = con.settings.judge
+    return out.model_copy(
+        update={
+            "title": con.settings.page.title,
+            "path": con.settings.page.path,
+            "visible": con.settings.visible,
+            "judge": f"{judge.route}{f' ({judge.model})' if judge.model else ''}" if judge else "",
+            "digest": con.digest,
+            "rules": [
+                RuleView(
+                    rule=r.id,
+                    section=r.section,
+                    checks=[next(iter(c)) for c in r.forbidden],
+                    judged=r.judged,
+                )
+                for r in con.rules
+            ],
+        }
+    )
+
+
+def save(project: Project, text: str) -> View:
+    """Write the document, if it reads. A check that finds this world's names wrong still
+    saves, as a scenario does: the page says what to put right."""
+    _from_text(project, text)
+    write_text(path(project), text.replace("\r\n", "\n"))
+    return view(project)
