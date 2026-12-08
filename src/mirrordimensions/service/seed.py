@@ -8,6 +8,7 @@ Nothing here is reachable from the sandbox.
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -81,11 +82,24 @@ def forget(project: Project) -> bool:
 
 
 def load_content(project: Project) -> SeedContent | None:
-    """What the world uses from its seed folder, or None for a world without one."""
+    """What the world uses from its seed folder, or None for a world without one. A visible
+    company constitution is one more document of the handbook, the oldest (decision 0045)."""
+    from mirrordimensions.service import constitution
+
     path = _dir(project) / "content.json"
-    if not path.is_file():
-        return None
-    return SeedContent.model_validate_json(path.read_text(encoding="utf-8"))
+    content = (
+        SeedContent.model_validate_json(path.read_text(encoding="utf-8"))
+        if path.is_file()
+        else None
+    )
+    doc = constitution.page(project)
+    if doc is None:
+        return content
+    base = content or SeedContent(digest="")
+    page = hashlib.sha256(f"{doc.path}\n{doc.title}\n{doc.text}".encode()).hexdigest()[:16]
+    return base.model_copy(
+        update={"documents": [doc, *base.documents], "digest": f"{base.digest}+{page}"}
+    )
 
 
 def load_review(project: Project) -> SeedReview | None:
