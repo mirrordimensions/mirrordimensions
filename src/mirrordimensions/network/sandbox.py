@@ -160,6 +160,10 @@ class ModelPlan:
     # The company proxy this route leaves through (address:port), if the computer is set
     # to use one (decision 0032). The gateway then asks the proxy for the model's host.
     via: str = ""
+    # The models this world uses at this route, by the name the agents call them, and
+    # each one's entry as the provider's own model API gave it (decision 0048).
+    listed: list[str] = field(default_factory=list[str])
+    entries: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
 
     @property
     def scheme(self) -> str:
@@ -372,6 +376,7 @@ def routes_json(plan: Plan, secrets: list[str]) -> bytes:
                     else {}
                 ),
                 "sni": model.host,
+                **({"listed": model.entries} if model.entries else {}),
             },
         }
     redact = [*secrets, *(m.credential for m in plan.models if m.credential)]

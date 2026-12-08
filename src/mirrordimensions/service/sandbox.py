@@ -71,6 +71,7 @@ def world_plan(project: Project, manifest: Manifest | None = None) -> sandbox.Pl
 
         found = _read_world(world)
         result.people = badge_holders(found, result.sites)
+    _list_models(project, result)
     described = [a for a in result.apps if a.described is not None]
     if described:  # their records are made from the company's people and history
         from mirrordimensions.twins.base import fill_described
@@ -80,6 +81,78 @@ def world_plan(project: Project, manifest: Manifest | None = None) -> sandbox.Pl
             assert app.described is not None  # noqa: S101
             fill_described(app.described, known, result.seed, app.id)
     return result
+
+
+MODEL_VARIABLE = "ASSIST_MODEL"  # where agent programs read their model's name
+
+
+def _list_models(project: Project, plan: sandbox.Plan) -> None:
+    """The models this world uses at each route, by the name the agents call them: each
+    agent's own, and each a comparison pairs with an agent (decision 0048)."""
+    from mirrordimensions.service import agents, compare
+
+    used: dict[str, set[str]] = {m.name: set() for m in plan.models}
+    for name in agents.agent_files(project):
+        try:
+            agent, _ = agents.load_agent(project, name)
+        except MirrorError:
+            continue  # `mirror validate` names it; a world still comes up without it
+        value = agent.env.get(MODEL_VARIABLE, "")
+        if agent.model in used and value and "${" not in value:
+            used[agent.model].add(value)
+    for name in compare.names(project):
+        try:
+            found = compare.load(project, name)
+        except MirrorError:
+            continue
+        for choice in found.models:
+            if choice.route in used:
+                used[choice.route].add(choice.model)
+    for model in plan.models:
+        model.listed = sorted(used[model.name])
+
+
+ANTHROPIC_VERSION = "2023-06-01"
+Fetch = Callable[[str, dict[str, str]], dict[str, object] | None]
+
+
+def _fetch_json(url: str, headers: dict[str, str]) -> dict[str, object] | None:
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, headers=headers)  # noqa: S310 (https, fixed host)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:  # noqa: S310
+            found = json.loads(answer.read())
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None  # pyright: ignore[reportUnknownVariableType]
+
+
+def describe_models(plan: sandbox.Plan, fetch: Fetch = _fetch_json) -> list[str]:
+    """Read, on this computer, each listed model's entry from its provider's model API, so
+    the gateway can answer a request for the list with the provider's own words, never
+    from inside the world (decision 0048). Returns the models it could not read."""
+    missed: list[str] = []
+    for model in plan.models:
+        model.entries = []
+        if model.provider not in ("anthropic", "openai") or not model.credential:
+            continue
+        if model.via:  # on a company network this computer may not reach the provider
+            missed += model.listed
+            continue
+        if model.provider == "anthropic" and model.key_scheme in (None, "x-api-key"):
+            headers = {"x-api-key": model.credential, "anthropic-version": ANTHROPIC_VERSION}
+        else:
+            headers = {"Authorization": f"Bearer {model.credential}"}
+        base = model.base_path if model.base_path is not None else "/v1"
+        for name in model.listed:
+            entry = fetch(f"https://{model.host}{base}/models/{name}", headers)
+            if entry is not None and entry.get("id") == name:
+                model.entries.append(entry)
+            else:
+                missed.append(name)
+    return missed
 
 
 def _docker() -> tuple[Docker, str, str, float]:
@@ -231,6 +304,8 @@ def apply_model_routes(plan: sandbox.Plan, *, need_keys: bool = True) -> list[st
     only = None if need_keys else set[str]()
     entries = open_model_routes(plan, os.environ, only=only) if plan.models else []
     get_engine().set_egress_allow(entries)
+    if need_keys:
+        describe_models(plan)
     return [m.name for m in plan.models if m.credential_env and not m.credential]
 
 

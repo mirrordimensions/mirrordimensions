@@ -109,6 +109,9 @@ class Route:
     # Other APIs the same host serves (a gateway that takes several shapes): each is a
     # Route of its own shape, sharing this one's credential and hosted-tools setting.
     also: list[Route] = field(default_factory=list["Route"])
+    # The world's models at this route, as the provider's model API describes them: the
+    # gateway answers a request for the list from these (decision 0048).
+    listed: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
 
 def route_from(spec: dict[str, Any]) -> Route:
@@ -132,6 +135,7 @@ def route_from(spec: dict[str, Any]) -> Route:
             )
             for other in spec.get("also") or []
         ],
+        listed=list(spec.get("listed") or []),
         **shared,
     )
 
@@ -265,6 +269,44 @@ def refuse_hosted(provider: str, tools: list[str]) -> tuple[int, list[list[str]]
 def undecodable(provider: str) -> tuple[int, list[list[str]], bytes]:
     """A request body whose Content-Encoding the gateway cannot read, so cannot check."""
     return error(provider, 400, "Unsupported Content-Encoding for this request body.")
+
+
+# APIs whose list of models the gateway answers from the world's own (decision 0048).
+LISTS = ("anthropic", "openai")
+
+
+def model_list(route: Route, method: str, path: str) -> tuple[int, list[list[str]], bytes] | None:
+    """The answer to a request for the provider's list of models, or for one of them, from
+    the world's models at this route; None when the request is not one, or none are known.
+    Nothing is forwarded: the provider is never asked from inside the world."""
+    if route.provider not in LISTS or not route.listed or method.upper() != "GET":
+        return None
+    bare = path.split("?", 1)[0].rstrip("/")
+    base = route.base_path if route.base_path is not None else "/v1"
+    if not bare.startswith(base + "/models"):
+        return None
+    rest = bare[len(base) + len("/models") :]
+    headers = [["Content-Type", "application/json"]]
+    if rest == "":
+        if route.provider == "anthropic":
+            body: dict[str, Any] = {
+                "data": route.listed,
+                "first_id": route.listed[0].get("id"),
+                "has_more": False,
+                "last_id": route.listed[-1].get("id"),
+            }
+        else:
+            body = {"object": "list", "data": route.listed}
+        return 200, headers, json.dumps(body, separators=(",", ":")).encode()
+    if not rest.startswith("/") or "/" in rest[1:]:
+        return None
+    name = rest[1:]
+    for entry in route.listed:
+        if entry.get("id") == name:
+            return 200, headers, json.dumps(entry, separators=(",", ":")).encode()
+    if route.provider == "anthropic":
+        return error(route.provider, 404, f"model: {name}")
+    return error(route.provider, 404, f"The model '{name}' does not exist")
 
 
 def not_inference(provider: str, method: str, path: str) -> tuple[int, list[list[str]], bytes]:

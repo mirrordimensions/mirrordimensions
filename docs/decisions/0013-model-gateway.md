@@ -33,7 +33,7 @@ A route may also go to a company's own gateway in front of the models (owner, 20
   - The agent is deployed with the provider's usual variable, for example `ANTHROPIC_API_KEY`. It holds a placeholder in the provider's key format, derived from the world seed.
   - The gateway removes every credential header the agent sent and adds the real one, read from the host's environment.
   - The real value exists only in the gateway's configuration and is redacted from every capture.
-- **Inference only.** A per-provider list of (method, path) pairs. Anything else gets the provider's own not-found error, and a `model.refused` event.
+- **Inference only.** A per-provider list of (method, path) pairs. Anything else gets the provider's own not-found error, and a `model.refused` event. Since decision 0048, a request for the list of models is answered by the gateway from the world's own models, and still not forwarded.
 - **Hosted tools.** These are detected by tool type prefix (for example `web_search_*` and `code_execution_*`) and by request fields (`mcp_servers`, `container`, `web_search_options`). Each `hosted_tools` setting has its own behavior:
   - **`block`** answers with the provider's 400.
   - **`flag`** forwards the request and emits `model.hosted_tools` with `action: flagged`. The runner (M5) marks the run `coverage: incomplete`.

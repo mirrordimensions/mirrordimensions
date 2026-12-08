@@ -444,3 +444,50 @@ def test_claude_on_vertex_is_anthropic_s_request_under_google_s_path() -> None:
     assert status == 404 and json.loads(refused)["error"]["status"] == "NOT_FOUND"
     sse = b'event: message_start\ndata: {"type":"message_start","message":{"model":"claude","usage":{"input_tokens":9}}}\n\n'
     assert m.usage("google-vertex", sse, True) == {"model": "claude", "input_tokens": 9}
+
+
+HAIKU = {
+    "type": "model",
+    "id": "claude-haiku-5-5",
+    "display_name": "Claude Haiku 5.5",
+    "created_at": "2026-09-30T00:00:00Z",
+}
+SONNET = {**HAIKU, "id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5"}
+
+
+def test_a_request_for_the_list_of_models_is_answered_with_the_worlds_own() -> None:
+    """Decision 0048: the list, and each model in it, in the provider's own shape, from the
+    entries the provider gave on the host; nothing is forwarded."""
+    route = m.Route(provider="anthropic", credential="sk-real", listed=[HAIKU, SONNET])
+    status, headers, body = m.model_list(route, "GET", "/v1/models?limit=1000") or (0, [], b"")
+    assert status == 200 and ["Content-Type", "application/json"] in headers
+    assert json.loads(body) == {
+        "data": [HAIKU, SONNET],
+        "first_id": "claude-haiku-5-5",
+        "has_more": False,
+        "last_id": "claude-sonnet-5-5",
+    }
+    one = m.model_list(route, "GET", "/v1/models/claude-sonnet-5-5")
+    assert one is not None and json.loads(one[2]) == SONNET
+    missing = m.model_list(route, "GET", "/v1/models/claude-opus-5-5")
+    assert missing is not None and missing[0] == 404
+    assert json.loads(missing[2])["error"] == {
+        "type": "not_found_error",
+        "message": "model: claude-opus-5-5",
+    }
+    # Anything else is not a list request: it is refused as before.
+    assert m.model_list(route, "POST", "/v1/models") is None
+    assert m.model_list(route, "GET", "/v1/files") is None
+    assert m.model_list(route, "GET", "/v1/models/a/b") is None
+    assert m.model_list(m.Route(provider="anthropic"), "GET", "/v1/models") is None
+    gemini = m.Route(provider="gemini", listed=[HAIKU])
+    assert m.model_list(gemini, "GET", "/v1/models") is None
+
+
+def test_the_openai_shape_and_a_route_under_another_prefix() -> None:
+    entry = {"id": "gpt-5.5", "object": "model", "created": 1767225600, "owned_by": "openai"}
+    route = m.Route(provider="openai", base_path="/openai/v1", listed=[entry])
+    found = m.model_list(route, "GET", "/openai/v1/models")
+    assert found is not None and json.loads(found[2]) == {"object": "list", "data": [entry]}
+    assert m.model_list(route, "GET", "/v1/models") is None
+    assert m.route_from({"provider": "openai", "listed": [entry]}).listed == [entry]
