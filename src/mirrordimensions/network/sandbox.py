@@ -20,6 +20,7 @@ visible to the agent (reverse DNS answers name.network), so none may contain a t
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import shlex
 from dataclasses import dataclass, field
@@ -198,6 +199,23 @@ class Plan:
     def resolvable(self) -> list[str]:
         # `absent` apps are not in DNS at all.
         return [a.hostname for a in self.apps if a.visibility != "absent"] + self.model_hosts
+
+    @property
+    def model_fronts(self) -> dict[str, str]:
+        """Model hosts the agents' resolver answers with their public address, which the
+        engine delivers to the gateway (decision 0047): a cloud route reached directly over
+        TLS, with an address looked up on the host. The rest resolve to the gateway."""
+        out: dict[str, str] = {}
+        for m in self.models:
+            if m.via or m.scheme != "https" or m.port != 443 or not m.ip:
+                continue
+            try:
+                address = ipaddress.IPv4Address(m.ip)
+            except ValueError:
+                continue
+            if address.is_global:
+                out[m.host] = str(address)
+        return out
 
     @property
     def tls_names(self) -> list[str]:
@@ -642,7 +660,10 @@ def specs(
             cap_add=["NET_BIND_SERVICE"],
             files={
                 "/etc/coredns/Corefile": (render_corefile().encode(), 0o644),
-                "/etc/coredns/hosts": (render_hosts(plan.resolvable, a.gw_lan).encode(), 0o644),
+                "/etc/coredns/hosts": (
+                    render_hosts(plan.resolvable, a.gw_lan, plan.model_fronts).encode(),
+                    0o644,
+                ),
                 "/etc/coredns/root.zone": (ROOT_ZONE.encode(), 0o644),
             },
             labels=label,

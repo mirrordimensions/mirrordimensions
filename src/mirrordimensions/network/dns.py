@@ -15,8 +15,11 @@ from __future__ import annotations
 LOG_FORMAT = "q {rcode} {type} {name} {remote}"
 
 
-def render_hosts(names: list[str], gateway_ip: str) -> str:
-    lines = [f"{gateway_ip} {name}" for name in sorted(set(names))]
+def render_hosts(names: list[str], gateway_ip: str, fronts: dict[str, str] | None = None) -> str:
+    """Every name at the gateway, except model hosts given their public address in `fronts`
+    (decision 0047)."""
+    fronts = fronts or {}
+    lines = [f"{fronts.get(name, gateway_ip)} {name}" for name in sorted(set(names))]
     return "\n".join(lines) + "\n"
 
 

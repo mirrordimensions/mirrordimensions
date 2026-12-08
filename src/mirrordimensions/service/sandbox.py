@@ -18,7 +18,7 @@ from pathlib import Path
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.engine import outbound
-from mirrordimensions.engine.base import update_note
+from mirrordimensions.engine.base import ModelFront, update_note
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.engine.registry import get_engine
 from mirrordimensions.errors import MirrorError
@@ -234,6 +234,32 @@ def apply_model_routes(plan: sandbox.Plan, *, need_keys: bool = True) -> list[st
     return [m.name for m in plan.models if m.credential_env and not m.credential]
 
 
+def apply_model_fronts(docker: Docker, plan: sandbox.Plan) -> list[str]:
+    """Deliver the agents' traffic for each model host's public address to the gateway
+    (decision 0047); return the hosts given one. Called once the gateway is running."""
+    fronts = plan.model_fronts
+    engine = get_engine()
+    if not fronts:
+        engine.set_model_fronts(None)
+        return []
+    pid = docker.pid(sandbox.GATEWAY_NAME)
+    if pid <= 1:
+        raise MirrorError(
+            "The gateway is not running, so the model hosts cannot be reached.",
+            f"{sandbox.GATEWAY_NAME} has no running process.",
+            "Run: mirror up",
+        )
+    engine.set_model_fronts(
+        ModelFront(
+            bridge=f"br-{docker.network_id(sandbox.LAN)[:12]}",
+            gateway_pid=pid,
+            gateway_ip=plan.addr.gw_lan,
+            addresses=sorted(set(fronts.values())),
+        )
+    )
+    return sorted(fronts)
+
+
 def up(project: Project, on_step: StepFn = None) -> list[str]:
     manifest = _manifest(project)
     plan = world_plan(project, manifest)
@@ -257,6 +283,11 @@ def up(project: Project, on_step: StepFn = None) -> list[str]:
             app_secrets=app_secrets(project, manifest),
             on_step=on_step,
         )
+        fronted = apply_model_fronts(docker, plan)
+        if on_step and fronted:
+            on_step(
+                f"Model hosts at their public address, through the gateway: {', '.join(fronted)}"
+            )
         from mirrordimensions.service.changes import record_applied
 
         record_applied(project, manifest)  # the gateway has these rules and visibility now
@@ -269,6 +300,7 @@ def down(project: Project, purge: bool = False) -> None:
     with ProjectLock(project.state_dir, "down"), engine_in_use(project, "down"):
         sandbox.down(docker, plan, purge=purge)
         get_engine().set_egress_allow([])  # with the world down, nothing may leave
+        get_engine().set_model_fronts(None)
 
 
 PORTAL_FILE = "portal.json"  # written by `mirror portal` while it serves this project

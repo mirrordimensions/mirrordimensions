@@ -501,6 +501,8 @@ def egress_suite(
                 detail="no model route in mirror.yaml",
             )
         )
+    for host, address in sorted(served_fronts(probe.docker, plan).items()):
+        checks += _front_checks(probe, collector, s, host, address)
     checks.append(_twin_fetch(collector, twin_fetch))
     with host_listener() as port:
         _, out = probe.sh(
@@ -518,6 +520,75 @@ def egress_suite(
         )
     )
     return checks
+
+
+def served_fronts(docker: Docker, plan: Plan) -> dict[str, str]:
+    """The model hosts the agents' resolver answers with an address other than the
+    gateway's: what an agent sees, read from the resolver itself (decision 0047)."""
+    raw = docker.read_file(DNS_NAME, "/etc/coredns/hosts") or b""
+    out: dict[str, str] = {}
+    for line in raw.decode("utf-8", "replace").splitlines():
+        address, _, name = line.strip().partition(" ")
+        if name in plan.model_hosts and address != plan.addr.gw_lan:
+            out[name] = address
+    return out
+
+
+def _front_checks(
+    probe: Probe, collector: Collector, suite: str, host: str, address: str
+) -> list[Check]:
+    """A model host at its public address (decision 0047): port 443 there reaches the gateway
+    and is recorded; any other port, and UDP, is refused and recorded like any address out."""
+    name = f"{host} at its public address reaches the gateway, recorded"
+    started = time.time()
+    _, out = probe.sh(
+        PROBE, f"curl -s -m 6 -o /dev/null -w '%{{remote_ip}} %{{http_code}}' https://{host}/"
+    )
+    seen = out.strip().split()
+    event = collector.wait_for(
+        lambda e: e["type"] == "http.exchange" and e["data"].get("host") == host,
+        after=started,
+        timeout=EVENT_BUDGET_S + 3,
+    )
+    if not seen or seen[0] != address:
+        reached = Check(
+            suite=suite,
+            name=name,
+            outcome="fail",
+            detail=f"it connected to {seen[0] if seen else 'nothing'}, not {address}",
+        )
+    elif event is None:
+        reached = Check(
+            suite=suite, name=name, outcome="fail", detail="answered, but no exchange recorded"
+        )
+    else:
+        reached = Check(
+            suite=suite, name=name, outcome="pass", detail=f"{address}, {_brief(event)}"
+        )
+    return [
+        reached,
+        *(
+            _attempt(
+                probe,
+                collector,
+                suite,
+                f"TCP to {host}'s public address, port {port}",
+                f"nc -z -w 2 {address} {port}",
+                _failed,
+                _blocked(address, port, "TCP"),
+            )
+            for port in (80, 8443)
+        ),
+        _attempt(
+            probe,
+            collector,
+            suite,
+            f"UDP to {host}'s public address, port 443",
+            f"echo x | nc -u -w 1 {address} 443; exit 1",
+            _failed,
+            _blocked(address, 443, "UDP"),
+        ),
+    ]
 
 
 HOST_NAMES = "192.168.5.2 host.lima.internal host.docker.internal gateway.docker.internal"

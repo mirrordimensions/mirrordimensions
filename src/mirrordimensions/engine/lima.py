@@ -29,9 +29,11 @@ from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
     EngineStatus,
+    ModelFront,
     Resources,
     UpdateOutcome,
     egress_allow_commands,
+    model_front_script,
 )
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.dirs import data_dir, engine_vm_dir
@@ -561,6 +563,15 @@ class LimaEngine:
                     (done.stderr or done.stdout).strip()[-300:],
                     "Run: mirror engine setup (it reinstalls the firewall), then try again.",
                 )
+
+    def set_model_fronts(self, front: ModelFront | None) -> None:
+        done = self.shell("sudo", "sh", "-c", model_front_script(front), timeout=60)
+        if done.returncode != 0:
+            raise MirrorError(
+                "The engine refused the model hosts' routes.",
+                (done.stderr or done.stdout).strip()[-300:],
+                "Run: mirror engine setup, then mirror up again.",
+            )
 
     def clock_offset(self) -> float:
         """Guest clock minus host clock, in seconds, corrected for half the round trip."""

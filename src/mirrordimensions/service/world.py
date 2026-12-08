@@ -189,11 +189,12 @@ class _Run:
             self.plan.tls_names,
             self.plan.seed,
         )
-        from mirrordimensions.service.sandbox import apply_model_routes
+        from mirrordimensions.service.sandbox import apply_model_fronts, apply_model_routes
 
         # Nothing in a build calls a model, so a route's key is not asked for here.
         keyless = apply_model_routes(self.plan, need_keys=False)
         sandbox.up(self.docker, self.plan, leaves, secrets=[], app_secrets=self.secrets)
+        apply_model_fronts(self.docker, self.plan)
         _step(self.on_step, "Network ready: DNS, gateway, certificates")
         if keyless:
             _step(
