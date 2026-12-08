@@ -29,6 +29,7 @@ from mirrordimensions.config.agent import Agent
 from mirrordimensions.config.comparison import Comparison, ModelChoice
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest, ModelRoute
+from mirrordimensions.config.scenario import Scenario
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.project import Project
@@ -221,6 +222,37 @@ def _route_key(route: ModelRoute) -> str | None:
     return route.credential.from_env if route.credential else None
 
 
+def _reach(
+    project: Project, agents: dict[str, Agent], chosen: list[Scenario], where: str
+) -> list[Finding]:
+    """Each agent must be granted the place each scenario's work arrives: grants are exact
+    (decision 0020), so a run of it would only end in an error."""
+    from mirrordimensions.service.runs import check_reach
+    from mirrordimensions.service.sandbox import world_plan
+
+    if not agents or not chosen:
+        return []
+    try:
+        plan = world_plan(project)
+    except MirrorError:
+        return []  # the world itself is reported elsewhere
+    out: list[Finding] = []
+    for agent in agents.values():
+        for scen in chosen:
+            try:
+                check_reach(plan, agent, scen)
+            except MirrorError as exc:
+                out.append(
+                    Finding(
+                        level="world",
+                        where=f"{where}: agents",
+                        what=exc.what + " " + exc.why,
+                        fix=exc.fix,
+                    )
+                )
+    return out
+
+
 def check(project: Project, name: str, *, keys: bool = False) -> Report:
     """What can be found before any run: the file's shape, and that each agent, model route,
     scenario and pair is there and fits. With `keys`, a route whose key is not set in this
@@ -347,6 +379,7 @@ def check(project: Project, name: str, *, keys: bool = False) -> Report:
                     fix=f"Add one under checks.success, then: mirror scenario try {s}",
                 )
             )
+    findings += _reach(project, agents, [known_scenarios[s] for s in chosen], where)
     failed = any(f.severity == "error" for f in findings)
     return Report(
         ok=not failed,

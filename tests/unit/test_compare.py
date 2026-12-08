@@ -47,7 +47,10 @@ def _agent(made: Project, name: str, program: str) -> Agent:
     draft = onboard.draft_agent(made, name, program=program)
     onboard.update_draft(made, name, 2, {"model": draft.fields.get("model") or "none"})
     onboard.update_draft(made, name, 3, {"acts_as": {"role": "engineer"}})
-    onboard.update_draft(made, name, 4, {"grants": onboard.role_defaults(made, "engineer")})
+    grants = onboard.role_defaults(made, "engineer")
+    # The scenarios' work arrives in billing-service, outside the role's own repositories.
+    grants.setdefault("code", {"repos": {}})["repos"]["billing-service"] = "write"
+    onboard.update_draft(made, name, 4, {"grants": grants})
     onboard.update_draft(made, name, 5, {"wake": draft.fields.get("wake") or {"type": "poll"}})
     agent, problems = load_model(made.agents_dir / f"{name}.yaml", Agent)
     assert agent is not None, problems
@@ -144,6 +147,21 @@ def test_check_finds_what_would_stop_a_run(world: Project, monkeypatch: pytest.M
         ).severity
         == "error"
     )
+
+
+def test_check_finds_an_agent_not_granted_where_the_work_arrives(world: Project) -> None:
+    text = (world.agents_dir / "reviewer.yaml").read_text(encoding="utf-8")
+    (world.agents_dir / "reviewer.yaml").write_text(
+        text.replace("billing-service: write", "billing-service: read").replace(
+            "      billing-service: read\n", ""
+        ),
+        encoding="utf-8",
+    )
+    report = compare.check(world, "pair")
+    said = [f.what for f in report.findings if f.severity == "error"]
+    assert not report.ok
+    assert any("reviewer cannot reach the work in fix-failing-test" in w for w in said), said
+    assert not any(w.startswith("builder") for w in said)
 
 
 def test_a_budget_in_dollars_needs_every_price() -> None:

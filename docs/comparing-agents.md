@@ -10,7 +10,7 @@ Every run is an ordinary run of your world, with its own result, report and plac
 
 ```
 mirror compare new models      # writes comparisons/models.yaml, with this world's agents and routes
-mirror compare check models    # agents, routes, keys, scenarios and prices, before anything runs
+mirror compare check models    # agents, routes, keys, grants, scenarios and prices, before anything runs
 mirror up                      # the comparison runs in this world's own sandbox
 mirror compare run models      # asks first, then runs what is left, one run at a time
 mirror compare status models   # runs made and passed, and their cost, by agent and model

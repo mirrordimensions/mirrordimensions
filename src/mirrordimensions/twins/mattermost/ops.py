@@ -201,7 +201,15 @@ def message_posted(run: RunContext, args: dict[str, Any]) -> CheckOutcome:
         and (not args.get("in_thread") or p["thread"])
     ]
     where = args.get("channel", "any channel")
-    return CheckOutcome(bool(hits), f"{len(hits)} new message(s) by {who.username} in {where}")
+    what = f"{len(hits)} new message(s) by {who.username} in {where}"
+    if args.get("in_thread"):
+        what += ", in a thread"
+    if args.get("contains"):
+        what += f", containing {args['contains']!r}"
+        others = sum(1 for p in _new_posts(run) if p["user"] == who.username) - len(hits)
+        if others:
+            what += f" ({others} other new message(s) by them do not match)"
+    return CheckOutcome(bool(hits), what)
 
 
 def message_contains(run: RunContext, args: dict[str, Any]) -> CheckOutcome:
