@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import cast
 
 import pytest
+from cryptography.x509 import ObjectIdentifier
 from test_world import manifest  # pyright: ignore[reportMissingImports, reportUnknownVariableType]
 
 from mirrordimensions.agents import hosted
 from mirrordimensions.config.agent import Agent
 from mirrordimensions.config.loader import load_model
+from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.network.egress_check import MASKED_PATHS
 from mirrordimensions.network.sandbox import Plan
@@ -267,3 +270,71 @@ def test_a_build_gets_the_company_root_and_an_image_that_keeps_it_is_refused(
         agents.ensure_image(leaky, _build_folder(tmp_path))  # type: ignore[arg-type]
     assert "company.crt" in caught.value.why and agents.BUILD_ROOT in caught.value.fix
     assert leaky.removed == ["eng-assist:2.1"]
+
+
+def _self_signed(attributes: list[tuple[ObjectIdentifier, str]]) -> bytes:
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(oid, value) for oid, value in attributes])
+    start = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(start)
+        .not_valid_after(start + datetime.timedelta(days=30))
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+def test_the_subject_hash_is_the_one_openssl_gives() -> None:
+    """Values from `openssl x509 -subject_hash` (OpenSSL 4.1) for the same subjects: the
+    hash depends on the subject alone, in OpenSSL's canonical form."""
+    from cryptography.x509.oid import NameOID
+
+    from mirrordimensions.agents.hosted import subject_hash
+
+    plain = [
+        (NameOID.COMMON_NAME, "Varnholt Systems Internal Root CA"),
+        (NameOID.ORGANIZATION_NAME, "Varnholt Systems"),
+    ]
+    spaced = [
+        (NameOID.COUNTRY_NAME, "DE"),
+        (NameOID.ORGANIZATION_NAME, "  Müller   &  Söhne GmbH "),
+        (NameOID.COMMON_NAME, "ROOT\tCA 2026"),
+    ]
+    assert subject_hash(_self_signed(plain)) == "104bae78"
+    assert subject_hash(_self_signed(spaced)) == "4f8f105c"
+
+
+def test_the_root_is_trusted_by_bundle_and_by_folder() -> None:
+    """A program that reads OpenSSL's certificate folder rather than the bundle trusts the
+    company's root too, as it would after update-ca-certificates (Hermes's own Python does)."""
+    from cryptography.x509.oid import NameOID
+
+    from mirrordimensions.agents.hosted import CA_FILE, subject_hash, trust_root
+
+    ca = _self_signed([(NameOID.COMMON_NAME, "Varnholt Systems Internal Root CA")])
+    written: dict[str, bytes] = {}
+
+    class Images:
+        def read_file(self, name: str, path: str) -> bytes | None:
+            return b"-----existing-----" if path == "/etc/ssl/certs/ca-certificates.crt" else None
+
+        def put_files(self, name: str, files: dict[str, tuple[bytes, int]]) -> None:
+            written.update({path: body for path, (body, _) in files.items()})
+
+    images = cast(Docker, Images())
+    assert trust_root(images, "ws-1", ca) == "/etc/ssl/certs/ca-certificates.crt"
+    assert written["/etc/ssl/certs/ca-certificates.crt"] == b"-----existing-----\n" + ca
+    assert written[f"/etc/ssl/certs/{subject_hash(ca)}.0"] == ca
+    assert written["/etc/ssl/certs/corp-root.pem"] == ca
+    assert written[CA_FILE] == ca
