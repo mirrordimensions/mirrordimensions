@@ -285,7 +285,7 @@ def test_the_run_in_progress_is_never_removed(root: Path) -> None:
         with pytest.raises(MirrorError, match="is in progress"):
             runlog.remove_runs(project, [portal_fixture.LIVE])
         done = runlog.remove_runs(project, everything=True)
-        assert done.removed == [portal_fixture.FINISHED]
+        assert sorted(done.removed) == [portal_fixture.FINISHED, portal_fixture.TEAM]
         assert done.in_progress == portal_fixture.LIVE
         assert (project.state_dir / "runs" / portal_fixture.LIVE).is_dir()
     finally:

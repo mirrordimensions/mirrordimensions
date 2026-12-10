@@ -16,7 +16,7 @@ from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.lock import ProjectLock
 from mirrordimensions.project import Project
 from mirrordimensions.service.runs import load_result, run_dir
-from mirrordimensions.trace import access, summary, timeline
+from mirrordimensions.trace import access, summary, team_view, timeline
 from mirrordimensions.trace import steps as steps_mod
 
 PAGE = 500
@@ -247,6 +247,21 @@ def follow_events(
             yield shown(event, start or timeline.parse_ts(event))
 
 
+def read_team(project: Project, run_id: str) -> dict[str, Any]:
+    """A team's run for the portal (decision 0049): the members, who told whom, and each
+    member's lane marks, in seconds from the run's start. Empty for a run of one agent."""
+    folder = run_dir(project, run_id)
+    result = get_result(project, run_id)
+    found = timeline.load(folder / "events.jsonl")
+    return team_view.lanes(result, found) | {
+        "team": [
+            {k: m.get(k) for k in ("member", "agent", "acts_as", "status")}
+            for m in cast(list[dict[str, Any]], result.get("team") or [])
+        ],
+        "told": result.get("team_messages") or [],
+    }
+
+
 def read_body(project: Project, run_id: str, ref: str) -> tuple[bytes, str]:
     """A stored request, response or model exchange, by the ref an event names
     (`bodies/<name>` or `model/<name>`), with a content type for display."""
@@ -263,8 +278,8 @@ def read_body(project: Project, run_id: str, ref: str) -> tuple[bytes, str]:
         raise MirrorError(
             f"{ref!r} is not a stored body.", "Bodies are named bodies/<name> or model/<name>.", ""
         )
-    path = folder / parts[0] / parts[1]
-    if not path.resolve().is_relative_to((folder / parts[0]).resolve()) or not path.is_file():
+    path = team_view.stored(folder, parts[0], parts[1])  # a team's member keeps its own
+    if path is None:
         raise MirrorError(
             f"Run {run_id} has no {ref}.",
             "The run kept no body by that name (empty bodies are not stored).",

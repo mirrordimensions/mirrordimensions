@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import html
 import math
-from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 
 from mirrordimensions.trace.timeline import Timeline, parse_ts
@@ -23,6 +23,16 @@ READS = {"GET", "HEAD", "OPTIONS"}
 
 def esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
+
+
+def stored(folder: Path, kind: str, name: str) -> Path | None:
+    """Where a run keeps a stored body, model exchange or screenshot (`kind` is bodies,
+    model or screens): in the run's folder, or in a team's run in its member's."""
+    for place in (folder, *sorted((folder / "members").glob("*"))):
+        path = place / kind / name
+        if path.resolve().is_relative_to((place / kind).resolve()) and path.is_file():
+            return path
+    return None
 
 
 def owners(result: dict[str, Any], found: Timeline) -> dict[str, str]:
@@ -89,7 +99,7 @@ def section(result: dict[str, Any], found: Timeline) -> list[str]:
         "short ones reads, dots model calls, and a bar where the member finished. A line "
         "between lanes is a message, from when it was written to when it was read.</p>"
     )
-    out.append(_lanes(names, told, result, found))
+    out.append(_lanes(result, found))
     return out
 
 
@@ -159,22 +169,62 @@ def _graph(names: list[str], told: list[dict[str, Any]]) -> str:
     return "".join(parts)
 
 
-def _lanes(
-    names: list[str], told: list[dict[str, Any]], result: dict[str, Any], found: Timeline
-) -> str:
-    owner = owners(result, found)
+def lanes(result: dict[str, Any], found: Timeline) -> dict[str, Any]:
+    """What a lane view draws, in seconds from the run's start: each member's marks
+    (`write`, `read`, `model`, `ended`) and the messages between them. The report and the
+    portal draw the same thing from it."""
+    team = cast(list[dict[str, Any]], result.get("team") or [])
+    names = [str(m["member"]) for m in team]
     start = found.start
     times = [t for t in (parse_ts(e) for e in found.events) if t is not None]
-    if start is None or not times:
-        return '<p class="muted">The events carry no times to draw lanes from.</p>'
-    span = max(1.0, (max(times) - start).total_seconds())
-    plot = WIDTH - LABEL_W - 20
+    if start is None or not times or not names:
+        return {"members": names, "span": 0.0, "marks": [], "messages": []}
+
+    def at(e: dict[str, Any] | None) -> float:
+        when = parse_ts(e or {})
+        return 0.0 if when is None else round(max(0.0, (when - start).total_seconds()), 2)
+
+    owner = owners(result, found)
+    marks: list[dict[str, Any]] = []
+    for e in found.events:
+        name = member_of(e, owner)
+        if name not in names:
+            continue
+        d, kind = cast(dict[str, Any], e.get("data") or {}), e.get("type")
+        mark: dict[str, Any] = {"member": name, "seq": e.get("seq"), "at": at(e)}
+        if kind == "http.exchange":
+            write = str(d.get("method")) not in READS
+            what = f"{d.get('method')} {d.get('host')}{str(d.get('path', '')).split('?')[0]}"
+            marks.append(mark | {"kind": "write" if write else "read", "what": what})
+        elif kind == "model.exchange":
+            marks.append(mark | {"kind": "model", "what": "model call"})
+        elif kind == "member.ended":
+            marks.append(mark | {"kind": "ended", "what": f"finished ({d.get('why')})"})
     by_seq = {int(e["seq"]): e for e in found.events if isinstance(e.get("seq"), int)}
+    messages = [
+        t
+        | {
+            "written_at": at(by_seq.get(int(t["written"]))),
+            "read_at": at(by_seq.get(int(t["read"]))),
+        }
+        for t in cast(list[dict[str, Any]], result.get("team_messages") or [])
+        if t.get("from") in names and t.get("to") in names
+    ]
+    span = max(1.0, (max(times) - start).total_seconds())
+    return {"members": names, "span": round(span, 2), "marks": marks, "messages": messages}
+
+
+def _lanes(result: dict[str, Any], found: Timeline) -> str:
+    view = lanes(result, found)
+    names: list[str] = view["members"]
+    span: float = view["span"]
+    if not span:
+        return '<p class="muted">The events carry no times to draw lanes from.</p>'
+    plot = WIDTH - LABEL_W - 20
     lane = {n: i for i, n in enumerate(names)}
     h = LANE_H * len(names) + 30
 
-    def x(when: datetime | None) -> float:
-        seconds = 0.0 if when is None else max(0.0, (when - start).total_seconds())
+    def x(seconds: float) -> float:
         return LABEL_W + plot * min(1.0, seconds / span)
 
     def mid(name: str) -> float:
@@ -194,37 +244,29 @@ def _lanes(
             f'<line x1="{LABEL_W}" y1="{y:.1f}" x2="{WIDTH - 20}" y2="{y:.1f}" '
             'style="stroke:var(--line)"/>'
         )
-    for e in found.events:
-        name = member_of(e, owner)
-        if name not in lane:
-            continue
-        y, kind, d = mid(name), e.get("type"), cast(dict[str, Any], e.get("data") or {})
-        px = x(parse_ts(e))
-        if kind == "http.exchange":
-            tall = 13 if str(d.get("method")) not in READS else 6
+    for mark in cast(list[dict[str, Any]], view["marks"]):
+        y, px, kind = mid(mark["member"]), x(mark["at"]), mark["kind"]
+        if kind in ("write", "read"):
+            tall = 13 if kind == "write" else 6
             parts.append(
-                f'<a href="#e{esc(e.get("seq"))}"><line x1="{px:.1f}" y1="{y - tall:.1f}" '
+                f'<a href="#e{esc(mark["seq"])}"><line x1="{px:.1f}" y1="{y - tall:.1f}" '
                 f'x2="{px:.1f}" y2="{y + tall:.1f}" style="stroke:var(--accent);'
-                f'stroke-width:{2 if tall > 6 else 1}"><title>{esc(d.get("method"))} '
-                f"{esc(d.get('host'))}{esc(str(d.get('path', '')).split('?')[0])}</title>"
+                f'stroke-width:{2 if tall > 6 else 1}"><title>{esc(mark["what"])}</title>'
                 "</line></a>"
             )
-        elif kind == "model.exchange":
+        elif kind == "model":
             parts.append(
                 f'<circle cx="{px:.1f}" cy="{y + 17:.1f}" r="2.5" style="fill:var(--muted)">'
                 "<title>model call</title></circle>"
             )
-        elif kind == "member.ended":
+        elif kind == "ended":
             parts.append(
                 f'<rect x="{px - 1.5:.1f}" y="{y - 16:.1f}" width="3" height="32" '
-                f'style="fill:var(--fg)"><title>{esc(name)} finished ({esc(d.get("why"))})'
+                f'style="fill:var(--fg)"><title>{esc(mark["member"])} {esc(mark["what"])}'
                 "</title></rect>"
             )
-    for t in told:
-        if t["from"] not in lane or t["to"] not in lane:
-            continue
-        x1 = x(parse_ts(by_seq.get(int(t["written"]), {})))
-        x2 = x(parse_ts(by_seq.get(int(t["read"]), {})))
+    for t in cast(list[dict[str, Any]], view["messages"]):
+        x1, x2 = x(t["written_at"]), x(t["read_at"])
         y1, y2 = mid(str(t["from"])), mid(str(t["to"]))
         y2 += -8 if y2 > y1 else 8
         parts.append(

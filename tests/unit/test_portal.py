@@ -129,10 +129,11 @@ def test_the_screens_read_live_project_data(client: TestClient, root: Path) -> N
     runs = client.get("/api/v1/runs", headers=AUTH).json()
     assert [r["run_id"] for r in runs] == [
         portal_fixture.LIVE,
+        portal_fixture.TEAM,
         portal_fixture.FINISHED,
     ]  # newest first
     assert runs[0]["live"] and runs[0]["status"] == "running"
-    assert runs[1]["checks"] == 2 and runs[1]["checks_passed"] == 1
+    assert runs[2]["checks"] == 2 and runs[2]["checks_passed"] == 1
     health = client.get("/api/v1/health", headers=AUTH).json()
     assert health["state"] == "built" and health["doctor"] is None
 
@@ -167,6 +168,23 @@ def test_stored_bodies_are_served_as_text_never_as_a_page(client: TestClient) ->
         answer = client.get(f"/api/v1/runs/{run}/bodies/bodies/{name}", headers=AUTH)
         assert answer.status_code in (400, 404) and '"isolation"' not in answer.text
     assert client.get(f"/api/v1/runs/{run}/bodies/etc/passwd", headers=AUTH).status_code == 400
+
+
+def test_a_teams_run_has_its_lanes_and_each_members_bodies(client: TestClient) -> None:
+    run = portal_fixture.TEAM
+    view = client.get(f"/api/v1/runs/{run}/team", headers=AUTH).json()
+    assert view["members"] == ["ada", "ben"] and view["span"] == 96.0
+    assert [(m["member"], m["kind"]) for m in view["marks"]] == [
+        ("ada", "read"), ("ada", "model"), ("ada", "write"), ("ada", "ended"),
+        ("ben", "read"), ("ben", "read"), ("ben", "ended"),
+    ]  # fmt: skip
+    (told,) = view["messages"]
+    assert (told["from"], told["to"], told["written_at"], told["read_at"]) == ("ada", "ben", 40, 75)
+    # A member's stored body is found in its own folder.
+    body = client.get(f"/api/v1/runs/{run}/bodies/bodies/8-1.resp", headers=AUTH)
+    assert body.status_code == 200 and "Opened one PR per fix" in body.text
+    one = client.get(f"/api/v1/runs/{portal_fixture.FINISHED}/team", headers=AUTH).json()
+    assert one["members"] == [] and one["told"] == []
 
 
 def test_the_live_timeline_streams_until_the_run_ends(client: TestClient, root: Path) -> None:

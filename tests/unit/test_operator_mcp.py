@@ -139,7 +139,11 @@ def test_reading_a_world_and_its_runs(root: Path) -> None:
 
     got = _with_client(root, body)
     assert got["status"]["world"] == "northfield-ops" and got["status"]["state"] == "built"
-    assert [r["run_id"] for r in got["runs"]][:2] == [portal_fixture.LIVE, portal_fixture.FINISHED]
+    assert [r["run_id"] for r in got["runs"]][:3] == [
+        portal_fixture.LIVE,
+        portal_fixture.TEAM,
+        portal_fixture.FINISHED,
+    ]
     facts = got["result"]
     assert facts["status"] == "failed" and "run_content" not in facts
     assert {

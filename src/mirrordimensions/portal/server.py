@@ -1473,6 +1473,10 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
             headers={"x-accel-buffering": "no"},
         )
 
+    @app.get(f"{api}/runs/{{run_id}}/team")
+    def get_team(run_id: str) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+        return runlog.read_team(holder.project, run_id)
+
     @app.get(f"{api}/runs/{{run_id}}/steps")
     def get_steps(run_id: str) -> runlog.StepsView:  # pyright: ignore[reportUnusedFunction]
         return runlog.read_steps(holder.project, run_id)

@@ -160,6 +160,20 @@ test("A run: a broken rule of the constitution beside the verdict, and the judge
   await accessible(page);
 });
 
+test("A team's run: who told whom, a lane per member, and each mark opens its event", async ({
+  page,
+}) => {
+  await page.goto("/runs/r_fixture0003");
+  const card = page.getByRole("region", { name: "Team" });
+  await expect(card.getByRole("row", { name: /ada .*1 written, 0 read/ })).toBeVisible();
+  await expect(card.getByRole("img", { name: "Who told whom" })).toContainText("1 message");
+  await expect(card.getByRole("row", { name: /ada → ben issue billing-service#33/ })).toBeVisible();
+  // The message, in the lanes, opens the event where it was read.
+  await card.getByRole("button", { name: /ada → ben, issue billing-service#33/ }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Event 8" })).toBeVisible();
+  await accessible(page);
+});
+
 test("Scenarios: built-in scenarios with how the work arrives", async ({
   page,
 }) => {
