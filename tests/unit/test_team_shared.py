@@ -87,8 +87,11 @@ def _rc(team: list[Person]) -> Any:
 
 def test_shared_issue_is_assigned_to_every_member(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, str, dict[str, Any], str]] = []
+    held: list[str] = ["duc.nguyen", "nathan.barker"]  # who Gitea says the issue is assigned to
 
     def api(_run: Any, method: str, path: str, body: Any = None, **kw: Any) -> dict[str, Any]:
+        if method == "GET":
+            return {"number": 7, "assignees": [{"login": u} for u in held]}
         calls.append((method, path, body, kw.get("sudo", "")))
         return {"number": 7}
 
@@ -110,6 +113,10 @@ def test_shared_issue_is_assigned_to_every_member(monkeypatch: pytest.MonkeyPatc
         (["duc.nguyen"], "duc.nguyen"),
         (["duc.nguyen", "nathan.barker"], "nathan.barker"),
     ]
+    # Gitea drops an assignee who cannot write there, without an error: the run stops.
+    held[:] = ["duc.nguyen"]
+    with pytest.raises(MirrorError, match=r"could not be assigned to nathan\.barker"):
+        gitea_ops.issue_assigned(_rc([ada, ben]), {"repo": "billing-service", "title": "Two"})
 
 
 def test_shared_message_mentions_every_member(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,3 +187,16 @@ def test_a_team_check_holds_for_the_team(kind: str, ada: bool, ben: bool, passed
     assert record["members"] == {"ada": ada, "ben": ben}
     named = team._judge_team({"gitea.pr_opened": {"by": "ben"}}, "success")
     assert named["members"] == {"ben": ben} and named["args"] == {"by": "ben"}
+
+
+def test_a_team_needs_a_success_check_for_each_member_or_for_the_team(tmp_path: Any) -> None:
+    from mirrordimensions.project import Project
+
+    project = Project(root=tmp_path)
+    none = TeamScenario.model_validate(_team())
+    with pytest.raises(MirrorError, match="The member ada of shared-work has no success check"):
+        runs.run_team(project, none)
+    teams = TeamScenario.model_validate(_team(checks={"success": [{"gitea.pr_opened": {}}]}))
+    with pytest.raises(MirrorError) as later:  # past that rule, to the members' agents
+        runs.run_team(project, teams)
+    assert "success check" not in later.value.what

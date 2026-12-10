@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 
 from mirrordimensions.config.agent import Agent
 from mirrordimensions.config.result import Result, WorldRef
-from mirrordimensions.config.scenario import Delivery, Scenario, TeamScenario
+from mirrordimensions.config.scenario import Checks, Delivery, Scenario, TeamScenario
 from mirrordimensions.devices import state as device_state
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.engine.registry import get_engine
@@ -1853,6 +1853,16 @@ class _TeamRun:
                     f"{other}.email": peer.person.email,
                 }
         self.lead = next(iter(self.members.values()))
+        # The team's own work and checks, with this world's names, as each member's are.
+        names = naming.Translator(self.lead.world)
+        self.team = team.model_copy(
+            update={
+                "shared": None
+                if team.shared is None
+                else Delivery.model_validate(names.value(team.shared.model_dump(by_alias=True))),
+                "checks": Checks.model_validate(names.value(team.checks.model_dump())),
+            }
+        )
         self.result = results.new_result(self.run_id, self.lead.result.world)
         self.result.scenario = team.id
         self.result.agent = ", ".join(a.name for a in agents.values())
@@ -1963,7 +1973,6 @@ class _TeamRun:
                 if run_ is not lead:
                     run_.facts |= {k: v for k, v in lead.facts.items() if k not in run_.facts}
                     run_.learn_facts()
-            shared = self._deliver_shared()
             platforms: dict[str, str | None] = {}
             identities: dict[str, Any] = {}
             for name, run_ in self.members.items():
@@ -1979,6 +1988,9 @@ class _TeamRun:
                 _, identities[name] = agents_svc.issue(
                     self.project, run_.agent, docker, person=run_.person
                 )
+            # Once every member has its access: a member takes shared work with its own.
+            shared = self._deliver_shared()
+            for name, run_ in self.members.items():
                 own = next(m for m in self.team.team if m.name == name).delivery
                 if own is not None:
                     note = self._aware(run_.person) if self.team.aware else ""
@@ -2302,11 +2314,12 @@ def run_team(
 ) -> RunOutcome:
     """Run a team scenario: every member in one world at once (decision 0049)."""
     for m in team.team:
-        if not m.checks.success:
+        if not m.checks.success and not team.checks.success:
             raise MirrorError(
                 f"The member {m.name} of {team.id} has no success check.",
-                "Nothing says what its work is, so no run of it could pass.",
-                f"Add a check under team[{m.name}].checks.success.",
+                "Nothing says what its work is, or the team's, so no run of it could pass.",
+                f"Add a check under team[{m.name}].checks.success, or under checks.success "
+                "for the team.",
             )
     agents: dict[str, Agent] = {}
     for m in team.team:

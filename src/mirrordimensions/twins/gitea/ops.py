@@ -456,6 +456,16 @@ def issue_assigned(run: RunContext, args: dict[str, Any]) -> dict[str, Any]:
                 sudo=username,
                 ok=(200, 201),
             )
+    # Gitea drops an assignee who cannot write to the repository without an error.
+    held = {
+        a["login"] for a in _api(run, "GET", f"/repos/{repo}/issues/{number}")["assignees"] or []
+    }
+    if missing := [u for u in assignees if u not in held]:
+        raise MirrorError(
+            f"Issue #{number} in {repo} could not be assigned to {', '.join(missing)}.",
+            "Gitea assigns an issue only to people who can write to the repository.",
+            f"Grant the agent write access to {args['repo']} (grants: code: repos:).",
+        )
     now = run.now or datetime.now(UTC).replace(microsecond=0)
     clock = WorkClock(now, run.world.utc_offset)
     if not clock.in_hours():
