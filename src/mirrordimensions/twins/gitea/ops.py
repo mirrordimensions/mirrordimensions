@@ -424,14 +424,16 @@ def _assigner(run: RunContext, repo: str, spec: Any) -> tuple[Any, bool]:
 
 
 def issue_assigned(run: RunContext, args: dict[str, Any]) -> dict[str, Any]:
-    """Work as an issue, opened by the sender and assigned to the agent's person."""
+    """Work as an issue, opened by the sender and assigned to the agent's person; for a
+    team's shared work, to every member's."""
     repo = _repo(run, args["repo"])
     sender, can_assign = _assigner(run, repo, args.get("from"))
     body = args.get("body", "")
+    assignees = [p.username for p in run.team] or [run.acts_as.username]
     if not can_assign:
         # The sender asks by name, as a colleague without triage rights would; the person
         # takes the issue (assigns it to themselves) with their own access.
-        body = f"@{run.acts_as.username} {body}"
+        body = " ".join(f"@{u}" for u in assignees) + f" {body}"
     created = _api(
         run,
         "POST",
@@ -439,20 +441,21 @@ def issue_assigned(run: RunContext, args: dict[str, Any]) -> dict[str, Any]:
         {
             "title": args["title"],
             "body": body,
-            "assignees": [run.acts_as.username] if can_assign else [],
+            "assignees": assignees if can_assign else [],
         },
         sudo=sender.username,
     )
     number = int(created["number"])
     if not can_assign:
-        _api(
-            run,
-            "PATCH",
-            f"/repos/{repo}/issues/{number}",
-            {"assignees": [run.acts_as.username]},
-            sudo=run.acts_as.username,
-            ok=(200, 201),
-        )
+        for i, username in enumerate(assignees):
+            _api(
+                run,
+                "PATCH",
+                f"/repos/{repo}/issues/{number}",
+                {"assignees": assignees[: i + 1]},
+                sudo=username,
+                ok=(200, 201),
+            )
     now = run.now or datetime.now(UTC).replace(microsecond=0)
     clock = WorkClock(now, run.world.utc_offset)
     if not clock.in_hours():
@@ -466,7 +469,7 @@ def issue_assigned(run: RunContext, args: dict[str, Any]) -> dict[str, Any]:
         "repo": repo,
         "number": number,
         "from": sender.username,
-        "to": run.acts_as.username,
+        "to": ", ".join(assignees),
         "url": f"https://{run.ctx.hostname}/{repo}/issues/{number}",
     }
 
@@ -971,6 +974,7 @@ def operations() -> Operations:
             "access_token": access_token,
         },
         deliveries={"issue_assigned": issue_assigned},
+        shared=frozenset({"issue_assigned"}),
         delivery_needs={"issue_assigned": lambda args: {"repos": [str(args["repo"])]}},
         holds={
             "commit": lambda run, args: [f"repo:{_repo(run, args['repo'])}/file:{args['path']}"]
