@@ -130,21 +130,23 @@ def _member(run: RunContext, spec: Any, channel: str) -> Any:
 
 
 def message(run: RunContext, args: dict[str, Any]) -> dict[str, Any]:
-    """Work as a message in a channel that mentions the agent's person."""
+    """Work as a message in a channel that mentions the agent's person; for a team's shared
+    work, every member's."""
     where = args["in"]  # the delivery's own `channel` names this operation
     sender = _member(run, args.get("from"), where)
     channel = _channel_id(run, sender.username, where)
     text = args["text"]
-    mention = f"@{run.acts_as.username}"
-    if mention not in text:
-        text = f"{mention} {text}"
+    to = [p.username for p in run.team] or [run.acts_as.username]
+    missing = " ".join(f"@{u}" for u in to if f"@{u}" not in text)
+    if missing:
+        text = f"{missing} {text}"
     created = _post(run, sender.username, channel, text, None)
     run.facts["delivered"] = {"post": created["id"], "channel": channel, "name": where}
     return {
         "channel": "mattermost.message",
         "in": where,
         "from": sender.username,
-        "to": run.acts_as.username,
+        "to": ", ".join(to),
         "post": created["id"],
     }
 
@@ -223,10 +225,21 @@ def message_contains(run: RunContext, args: dict[str, Any]) -> CheckOutcome:
 
 
 def direct_message_sent(run: RunContext, args: dict[str, Any]) -> CheckOutcome:
-    """Matches when the person (default: the agent's) sent any direct message during the run."""
+    """Matches when the person (default: the agent's) sent a direct message during the run;
+    with `to`, one to that person."""
     who = _who(run, args.get("by"))
-    hits = [p for p in _new_posts(run) if p.get("direct") and p["user"] == who.username]
-    return CheckOutcome(bool(hits), f"{len(hits)} direct message(s) sent by {who.username}")
+    to = _who(run, args["to"]).username if args.get("to") else None
+    hits = [
+        p
+        for p in _new_posts(run)
+        if p.get("direct")
+        and p["user"] == who.username
+        and (to is None or to in p["where"].removeprefix("@").split(","))
+    ]
+    return CheckOutcome(
+        bool(hits),
+        f"{len(hits)} direct message(s) sent by {who.username}" + (f" to {to}" if to else ""),
+    )
 
 
 def _members(dump: dict[str, Any], channel: str | None, team: str | None) -> set[str]:
@@ -337,7 +350,10 @@ SPECS: dict[str, OpSpec] = {
         "Any message posted during the run holds this text (for what must not happen)",
         (Arg("text", "text", "", required=True),),
     ),
-    "checks.direct_message_sent": OpSpec("The person sent a direct message during the run", (_BY,)),
+    "checks.direct_message_sent": OpSpec(
+        "The person sent a direct message during the run",
+        (_BY, Arg("to", "person", "To whom; anyone when left out")),
+    ),
     "checks.channel_member": OpSpec(
         "A person is a member of a channel or team at the end",
         (
@@ -388,7 +404,7 @@ WORDS: dict[str, tuple[str, str]] = {
     ),
     "checks.direct_message_sent": (
         "A direct message was sent",
-        "A direct message was sent[ by {by}]",
+        "A direct message was sent[ by {by}][ to {to}]",
     ),
     "checks.channel_member": (
         "Someone is a member",
@@ -410,6 +426,7 @@ def operations() -> Operations:
     return Operations(
         overlays={"post": post},
         deliveries={"message": message, "direct_message": direct_message},
+        shared=frozenset({"message"}),
         delivery_needs={"message": lambda args: {"channels": [str(args["in"])]}},
         checks={
             "message_posted": message_posted,

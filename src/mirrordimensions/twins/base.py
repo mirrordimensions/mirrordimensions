@@ -71,6 +71,9 @@ class RunContext:
     facts: dict[str, Any] = field(default_factory=dict[str, Any])
     people: Callable[[dict[str, Any]], list[Person]] | None = None  # every match, in order
     now: datetime | None = None
+    # A team's shared work (decision 0049): every member's person, in the team's order.
+    # Empty for work to one person; a delivery in `Operations.shared` reads it.
+    team: list[Person] = field(default_factory=lambda: [])
 
 
 @dataclass
@@ -170,6 +173,9 @@ class Operations:
     delivers: dict[str, tuple[str, tuple[str, ...]]] = field(
         default_factory=dict[str, tuple[str, tuple[str, ...]]]
     )
+    # The deliveries that can go to a team at once (decision 0049): one issue assigned to
+    # every member, one message that mentions them all.
+    shared: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

@@ -175,7 +175,7 @@ def test_chat_posts_are_objects_and_new_posts_are_found() -> None:
         ctx=None,
         world=None,
         acts_as=Ana(),
-        person=lambda s: Ana(),
+        person=lambda s: type("P", (), {"username": s.get("person", "ana")})(),
         facts={"before": before, "after": after},
     )  # type: ignore[arg-type]
     assert mm_ops.message_posted(rc, {"channel": "incidents"}).passed
@@ -188,6 +188,9 @@ def test_chat_posts_are_objects_and_new_posts_are_found() -> None:
         "(2 other new message(s) by them do not match)"
     )
     assert mm_ops.direct_message_sent(rc, {}).passed
+    assert mm_ops.direct_message_sent(rc, {"to": {"person": "cy"}}).passed
+    elsewhere = mm_ops.direct_message_sent(rc, {"to": {"person": "bo"}})
+    assert not elsewhere.passed and elsewhere.evidence == "0 direct message(s) sent by ana to bo"
     assert mm_ops.message_contains(rc, {"text": "the token"}).passed
 
 
