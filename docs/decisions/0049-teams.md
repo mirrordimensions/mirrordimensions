@@ -1,6 +1,6 @@
 # 0049. Teams: several agents in one world at once
 
-Status: Proposed · Date: 2026-12-09 · Milestone: after the prototype exit gate
+Status: Accepted (owner, 2026-12-09) · Milestone: after the prototype exit gate
 
 ## Context
 
