@@ -33,10 +33,12 @@ from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
     EngineStatus,
+    LanSeal,
     ModelFront,
     Resources,
     UpdateOutcome,
     egress_allow_commands,
+    lan_seal_script,
     model_front_script,
 )
 from mirrordimensions.engine.lima import (
@@ -348,6 +350,15 @@ class WslEngine:
         if done.returncode != 0:
             raise MirrorError(
                 "The engine refused the model hosts' routes.",
+                (done.stderr or done.stdout).strip()[-300:],
+                "Run: mirror engine setup --experimental, then mirror up again.",
+            )
+
+    def set_lan_seal(self, seal: LanSeal | None) -> None:
+        done = self.shell("sh", "-c", lan_seal_script(seal), timeout=60)
+        if done.returncode != 0:
+            raise MirrorError(
+                "The engine refused the rule that keeps workstations apart.",
                 (done.stderr or done.stdout).strip()[-300:],
                 "Run: mirror engine setup --experimental, then mirror up again.",
             )

@@ -215,6 +215,16 @@ class Docker:
         net: Any = self._client.networks.get(name)
         return str(net.id)
 
+    def network_macs(self, name: str) -> dict[str, str]:
+        """Each attached container's hardware address on the network, by its IPv4 address."""
+        net: Any = self._client.networks.get(name)
+        containers: dict[str, Any] = net.attrs.get("Containers") or {}
+        return {
+            str(c["IPv4Address"]).split("/")[0]: str(c["MacAddress"]).lower()
+            for c in containers.values()
+            if c.get("IPv4Address") and c.get("MacAddress")
+        }
+
     def network_subnet(self, name: str) -> str:
         net: Any = self._client.networks.get(name)
         return str(net.attrs["IPAM"]["Config"][0]["Subnet"])
