@@ -131,7 +131,19 @@ def test_mattermost_keeps_granted_channels_and_the_default_one(
         mm, "ensure_channel", lambda _r, _c, _t, name, **_k: {"incidents": "c-inc"}[name]
     )
     monkeypatch.setattr(mm, "admin_token", lambda *_a: "admin")
+    from mirrordimensions.twins.mattermost import adapter as mm_adapter
+
+    removing: list[tuple[list[str], list[str]]] = []
+
+    def quiet(posts: list[str], channels: list[str]) -> str:
+        removing.append((sorted(posts), sorted(channels)))
+        return "SQL"
+
+    ran: list[str] = []
+    monkeypatch.setattr(mm_adapter, "quiet_membership_sql", quiet)
+    monkeypatch.setattr(mm_adapter, "_sql", lambda _d, _c, sql, _w: ran.append(sql))  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
     relay = FakeRelay({("GET", "/api/v4/users/username/astrid"): (200, {"id": "u1"})})
+    relay.docker = None  # type: ignore[attr-defined]
     mm.issue_identity(
         relay,
         ctx(),
@@ -142,8 +154,11 @@ def test_mattermost_keeps_granted_channels_and_the_default_one(
     )  # pyright: ignore[reportArgumentType]
     removed = [p for m, p in calls if m == "DELETE" and p.startswith("/channels/")]
     assert removed == ["/channels/c-eng/members/u1"]  # not town-square, not the DM
-    deleted_posts = sorted(p for m, p in calls if m == "DELETE" and p.startswith("/posts/"))
-    assert deleted_posts == ["/posts/p1", "/posts/p4"]  # only the announcements about this person
+    # Only the announcements about this person, deleted outright in the database (tell 51),
+    # and the server's caches cleared after.
+    assert removing == [(["p1", "p4"], ["c-eng", "c-inc"])] and ran == ["SQL"]
+    assert not [p for m, p in calls if m == "DELETE" and p.startswith("/posts/")]
+    assert ("POST", "/caches/invalidate") in calls
 
 
 def test_a_run_needs_the_agent_granted_where_its_work_arrives(tmp_path: Path) -> None:
