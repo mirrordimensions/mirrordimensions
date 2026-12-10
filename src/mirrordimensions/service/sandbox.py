@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Any, cast
 
 from mirrordimensions.config.loader import load_model
 from mirrordimensions.config.manifest import Manifest
@@ -353,6 +354,22 @@ def apply_lan_seal(project: Project, docker: Docker, plan: sandbox.Plan) -> None
     )
 
 
+FRONTS_FILE = "fronts.json"  # model host -> the public address `mirror up` delivered
+
+
+def model_fronts(project: Project) -> dict[str, str]:
+    """The model hosts' public addresses the engine delivers to the gateway, as the last
+    `mirror up` set them (decision 0047); empty before one."""
+    path = project.state_dir / FRONTS_FILE
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {str(k): str(v) for k, v in cast(dict[str, Any], found).items()}
+
+
 def apply_model_fronts(docker: Docker, plan: sandbox.Plan) -> list[str]:
     """Deliver the agents' traffic for each model host's public address to the gateway
     (decision 0047); return the hosts given one. Called once the gateway is running."""
@@ -404,6 +421,12 @@ def up(project: Project, on_step: StepFn = None) -> list[str]:
         )
         apply_lan_seal(project, docker, plan)
         fronted = apply_model_fronts(docker, plan)
+        # What the engine now delivers to the gateway, for each run's coverage: a run's own
+        # plan does not look the model hosts up again.
+        write_text(
+            project.state_dir / FRONTS_FILE,
+            json.dumps(dict(sorted(plan.model_fronts.items())), indent=1) + "\n",
+        )
         if on_step and fronted:
             on_step(
                 f"Model hosts at their public address, through the gateway: {', '.join(fronted)}"
@@ -422,6 +445,7 @@ def down(project: Project, purge: bool = False) -> None:
         get_engine().set_egress_allow([])  # with the world down, nothing may leave
         get_engine().set_model_fronts(None)
         get_engine().set_lan_seal(None)
+        (project.state_dir / FRONTS_FILE).unlink(missing_ok=True)
 
 
 PORTAL_FILE = "portal.json"  # written by `mirror portal` while it serves this project

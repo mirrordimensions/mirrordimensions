@@ -61,6 +61,7 @@ from mirrordimensions.service.sandbox import (
     _manifest,  # pyright: ignore[reportPrivateUsage]
     app_secrets,
     apply_lan_seal,
+    model_fronts,
     world_plan,
 )
 from mirrordimensions.service.worlddef import project_hash
@@ -1479,6 +1480,7 @@ class _Run:
         )
         connections = coverage.reconcile_connections(
             sockets,
+            fronts=set(model_fronts(self.project).values()),
             gateway=self.plan.addr.gw_lan,
             resolver=self.plan.addr.dns_ip,
             refused=refused,
