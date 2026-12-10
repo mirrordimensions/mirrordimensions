@@ -238,7 +238,8 @@ def egress(
             out.append(
                 {
                     "event": e["seq"],
-                    "kind": "connection",
+                    # Another workstation on the office network (decision 0049), or beyond.
+                    "kind": "peer" if data.get("reason") == "peer" else "connection",
                     "to": f"{data.get('dst')}:{data.get('dport')}",
                     "proto": data.get("proto"),
                 }

@@ -29,7 +29,10 @@ from typing import Any, cast
 from mirrordimensions.engine.docker_api import Docker
 from mirrordimensions.hostos.files import make_dir
 
-_KMSG = re.compile(r"edge-drop (?P<kind>egress|host|engine) (?P<fields>.*)$")
+_KMSG = re.compile(
+    r"edge-drop (?P<kind>egress|host|engine|peer) (?:(?P<bridge>br-[0-9a-f]{12}) )?"
+    r"(?P<fields>.*)$"
+)
 _FIELD = re.compile(r"(?P<key>[A-Z]+)=(?P<value>\S*)")
 _DNS = re.compile(r"\] q (?P<rcode>\S+) (?P<qtype>\S+) (?P<name>\S+) (?P<client>\S+)")
 
@@ -240,7 +243,8 @@ def parse_kmsg(line: str, bridges: dict[str, str]) -> dict[str, Any] | None:
     if not match:
         return None
     fields = {m["key"]: m["value"] for m in _FIELD.finditer(match["fields"])}
-    network = bridges.get(fields.get("IN", ""))
+    # Between two containers on one bridge (decision 0049), the rule names its bridge.
+    network = bridges.get(match["bridge"] or fields.get("IN", ""))
     if network is None:
         return None
     data: dict[str, Any] = {
@@ -249,7 +253,9 @@ def parse_kmsg(line: str, bridges: dict[str, str]) -> dict[str, Any] | None:
         "dst": _ipv6_compact(fields.get("DST", "")),
         "proto": fields.get("PROTO", ""),
         "dport": int(fields["DPT"]) if fields.get("DPT", "").isdigit() else None,
-        "reason": {"egress": "outside", "host": "host", "engine": "engine"}[match["kind"]],
+        "reason": {"egress": "outside", "host": "host", "engine": "engine", "peer": "peer"}[
+            match["kind"]
+        ],
     }
     if data["proto"] == "ICMP" and "TYPE" in fields:
         data["icmp_type"] = int(fields["TYPE"])

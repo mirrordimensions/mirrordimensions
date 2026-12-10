@@ -60,6 +60,7 @@ from mirrordimensions.service.sandbox import (
     _docker,  # pyright: ignore[reportPrivateUsage]
     _manifest,  # pyright: ignore[reportPrivateUsage]
     app_secrets,
+    apply_lan_seal,
     world_plan,
 )
 from mirrordimensions.service.worlddef import project_hash
@@ -531,6 +532,8 @@ class _Run:
                     if m.credential_env and os.environ.get(m.credential_env)
                 },
             )
+            # No workstation reaches another (decision 0049), with this run's agents' browsers.
+            apply_lan_seal(self.project, docker, self.plan)
             changes_svc.record_applied(
                 self.project, self.manifest, self.agent.name, self.agent.grants, restarted=False
             )

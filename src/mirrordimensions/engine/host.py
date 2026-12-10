@@ -14,10 +14,12 @@ from mirrordimensions.engine.base import (
     DockerEndpoint,
     EgressEntry,
     EngineStatus,
+    LanSeal,
     ModelFront,
     Resources,
     UpdateOutcome,
     egress_allow_commands,
+    lan_seal_script,
     model_front_script,
 )
 from mirrordimensions.errors import MirrorError
@@ -88,6 +90,22 @@ class HostEngine:
         if done.returncode != 0:
             raise MirrorError(
                 "This machine refused the model hosts' routes.",
+                (done.stderr or done.stdout).strip()[-300:],
+                "Allow passwordless sudo for ip, nft and nsenter, or use the engine VM "
+                "(mirror engine setup).",
+            )
+
+    def set_lan_seal(self, seal: LanSeal | None) -> None:
+        # Host mode changes this machine's firewall: root again.
+        done = subprocess.run(
+            ["sudo", "-n", "sh", "-c", lan_seal_script(seal)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise MirrorError(
+                "This machine refused the rule that keeps workstations apart.",
                 (done.stderr or done.stdout).strip()[-300:],
                 "Allow passwordless sudo for ip, nft and nsenter, or use the engine VM "
                 "(mirror engine setup).",
