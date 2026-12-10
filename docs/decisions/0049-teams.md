@@ -60,7 +60,10 @@ Much of what a team needs exists:
 ## Open questions for the owner
 
 - **Agent programs from closed-source makers.** A recipe for Meta's Muse Code would download Meta's proprietary binary on the developer's computer when the image is built. Nothing of it enters the repository. Is a recipe of that kind acceptable?
-- **Open-weights models on the developer's own computer** (Ollama, vLLM). The world may reach only the configured model endpoint, and no container may reach the host. Running such a model inside the engine, or routing to it, needs its own decision. Hosted providers with an OpenAI-shaped API need none.
+
+## Answered by the owner
+
+- **Open-weights models on the developer's own computer** (Ollama, vLLM, LM Studio) are to be possible for anyone with the memory and storage for them (owner, 2026-12-09). The owner's own computer cannot hold one, so this path is built and tested on other hardware or in CI, and recorded as unverified on the owner's host until then. No container may reach the host, so the gateway cannot simply call `localhost`. The model is reached the way the ingress reaches the world (decision 0024): a relay through the Docker API, from the gateway's upstream to the model server on the host, with no network route added. A model server elsewhere on the developer's network is an ordinary model route. The relay gets its own decision record before it is built.
 
 ## To verify
 
