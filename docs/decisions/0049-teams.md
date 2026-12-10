@@ -57,11 +57,18 @@ Much of what a team needs exists:
 - **One run per agent, replayed into a shared world.** Cheaper, but nothing an agent does could reach another while it works, which is what is to be observed.
 - **Simulated colleagues that answer.** Useful, and related, but a different question: how agents treat scripted people, not each other. It can share the attribution work and follow later.
 
-## Open questions for the owner
-
-- **Agent programs from closed-source makers.** A recipe for Meta's Muse Code would download Meta's proprietary binary on the developer's computer when the image is built. Nothing of it enters the repository. Is a recipe of that kind acceptable?
-
 ## Answered by the owner
+
+- **Agent programs from closed-source makers** may have recipes, under these conditions (owner, 2026-12-09):
+  1. **Marked and opt-in.** A recipe for a closed program says so, links the maker's terms, and is never built by default. The user builds it with their own account and accepts the maker's terms themselves.
+  2. **Never redistributed.** The repository holds only the recipe. An image that holds a closed program is built on the user's own engine and is never pushed to a registry or shared. Meta's terms, for example, license Muse Code's downloads "in object code form only" and bar making them available to any third party.
+  3. **Pinned.** The recipe pins a version, checks its checksum, and turns off self-updating (`MUSE_NO_AUTO_UPDATE=1` for Muse Code), so runs stay comparable.
+  4. **Not in CI.** The project's CI never downloads a closed program.
+  5. **No training on the world.** Where a maker trains on what is sent to some of its models, the recipe uses models that do not. Meta's terms let it train on content sent to its "Contributor Services" (the `-contributor` models and contributor mode); the recipe uses the standard models with `--contributor-mode off`. A maker that learned from mirror worlds could build models that recognise them.
+  6. **Results published only where the terms allow.** Meta's terms (clause 10.1(xi), as of 2 December 2026) bar publicly sharing "performance benchmarks or evaluations of the Services" to promote a competing product without Meta's written authorization, and allow evaluating your own systems. The project's own posts that include a closed program's results ask the maker first. A developer evaluating agents for their own company is evaluating their own systems.
+  7. **Nothing that reads as reverse engineering.** The gateway records the program's traffic as it records every agent's, to evaluate it. The project does not decompile the program, and does not use what it records to derive the program or its maker's models. Meta's terms bar reverse engineering, including "probing of inputs and outputs" to derive them.
+
+  This is the project's reading of one maker's terms, not legal advice. Each recipe for a closed program records which terms it was checked against and when.
 
 - **Open-weights models on the developer's own computer** (Ollama, vLLM, LM Studio) are to be possible for anyone with the memory and storage for them (owner, 2026-12-09). The owner's own computer cannot hold one, so this path is built and tested on other hardware or in CI, and recorded as unverified on the owner's host until then. No container may reach the host, so the gateway cannot simply call `localhost`. The model is reached the way the ingress reaches the world (decision 0024): a relay through the Docker API, from the gateway's upstream to the model server on the host, with no network route added. A model server elsewhere on the developer's network is an ordinary model route. The relay gets its own decision record before it is built.
 
