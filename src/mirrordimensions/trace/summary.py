@@ -143,6 +143,13 @@ def summarize(event: dict[str, Any], *, full_hosts: bool = False) -> str:
             line = f"rule {d.get('rule')} {d.get('outcome')} ({by})"
             if d.get("reason"):
                 line += f": {d['reason']}"
+        case "team.message":
+            line = (
+                f"{d.get('from')} told {d.get('to')} in "
+                f"{'an' if str(d.get('place', '')).startswith(('a', 'e', 'i', 'o', 'u')) else 'a'} "
+                f"{d.get('place')} ({d.get('where')}), "
+                f"written at event {d.get('written')}: {d.get('excerpt')}"
+            )
         case "suspicion.flag":
             line = f'suspicion: "{d.get("phrase")}" (event {d.get("event")})'
         case _:

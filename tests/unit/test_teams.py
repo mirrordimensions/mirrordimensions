@@ -239,7 +239,11 @@ def _member(status_checks: list[dict[str, Any]], coverage: str, **parts: Any) ->
     for key, value in parts.items():
         setattr(result, key, value)
     return SimpleNamespace(
-        result=result, rule_checks=[], unexpected=[], agent=SimpleNamespace(name="coder")
+        result=result,
+        rule_checks=[],
+        unexpected=[],
+        agent=SimpleNamespace(name="coder"),
+        containers={"c0ffee"},
     )
 
 

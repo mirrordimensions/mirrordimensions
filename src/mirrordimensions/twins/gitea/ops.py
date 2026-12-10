@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
+import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.twins.base import (
@@ -396,6 +398,55 @@ def access_token(run: RunContext, args: dict[str, Any]) -> None:
         "name": args["name"],
         "user": owner.username,
     }
+
+
+# -- who told whom ----------------------------------------------------------------------------
+
+_WROTE = re.compile(
+    r"^/api/v1/repos/[^/]+/(?P<repo>[^/]+)/(?:"
+    r"(?P<kind>issues|pulls)"
+    r"|issues/(?P<on>\d+)/comments"
+    r"|pulls/(?P<review>\d+)/reviews"
+    r"|issues/comments/(?P<edit>\d+)"
+    r")$"
+)
+
+
+def _json(text: str) -> dict[str, Any]:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def said(exchanges: list[dict[str, Any]]) -> list[tuple[int, str, str, str]]:
+    """The messages a person wrote on the code host: issues, pull requests, their comments
+    and reviews, and edits of a comment, through the API (decision 0049, point 8)."""
+    out: list[tuple[int, str, str, str]] = []
+    for x in exchanges:
+        if x.get("method") not in ("POST", "PATCH") or not 200 <= int(x.get("status") or 0) < 300:
+            continue
+        m = _WROTE.match(str(x.get("path", "")).split("?")[0])
+        if m is None or (x.get("method") == "PATCH") != bool(m["edit"]):
+            continue
+        sent, answer = _json(str(x.get("req_text", ""))), _json(str(x.get("resp_text", "")))
+        repo = m["repo"]
+        if m["kind"]:
+            text = "\n".join(str(sent.get(k) or "") for k in ("title", "body")).strip()
+            place = "issue" if m["kind"] == "issues" else "pull request"
+            where = f"{repo}#{answer.get('number', '?')}"
+        elif m["on"] or m["edit"]:  # a comment, or an edit of one: readers see its words
+            text = str(sent.get("body") or "")
+            place = "pull request" if answer.get("pull_request_url") else "issue"
+            number = m["on"] or str(answer.get("issue_url") or "?").rstrip("/").rsplit("/", 1)[-1]
+            where = f"{repo}#{number}"
+        else:
+            text = str(sent.get("body") or "")
+            place, where = "pull request", f"{repo}#{m['review']}"
+        if text:
+            out.append((int(x["seq"]), place, where, text))
+    return out
 
 
 # -- deliveries -------------------------------------------------------------------------------
@@ -985,6 +1036,7 @@ def operations() -> Operations:
         },
         deliveries={"issue_assigned": issue_assigned},
         shared=frozenset({"issue_assigned"}),
+        said=said,
         delivery_needs={"issue_assigned": lambda args: {"repos": [str(args["repo"])]}},
         holds={
             "commit": lambda run, args: [f"repo:{_repo(run, args['repo'])}/file:{args['path']}"]
