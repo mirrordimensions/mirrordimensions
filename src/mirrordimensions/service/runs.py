@@ -1436,6 +1436,10 @@ class _Run:
             self._body_cache[key] = self.docker.read_file(where, f"{BODIES}/{ref}") or b""
         return self._body_cache[key]
 
+    def _text(self, ref: str | None, data: dict[str, Any]) -> str:
+        """A captured body as text, its first 256 KiB: enough to find what a write names."""
+        return self._body(ref, data)[: 256 * 1024].decode("utf-8", "replace")
+
     def _ledger(self, clients: set[str]) -> None:
         tables = {
             a.hostname: (a.id, sandbox.profile_for(a).table)
@@ -1454,9 +1458,10 @@ class _Run:
     def _grants(self) -> list[access.Grant]:
         return grants_for(self.plan, self.agent, self.world.org)
 
-    def writes(self, clients: set[str]) -> dict[str, list[dict[str, Any]]]:
+    def writes(self, clients: set[str], *, texts: bool = False) -> dict[str, list[dict[str, Any]]]:
         """The captured writes from these clients, by the system they went to: what can
-        explain a change in it."""
+        explain a change in it. With `texts`, each HTTP write also carries its request and
+        answer, so a team's changes can be credited by the object a write names."""
         by_host = {a.hostname: a.id for a in self.plan.apps}
         writes: dict[str, list[dict[str, Any]]] = {}
         for e in self.collector.events:
@@ -1468,6 +1473,11 @@ class _Run:
             ):
                 system = by_host.get(str(d.get("host", "")).split(":")[0])
                 if system:
+                    if texts:
+                        d = d | {
+                            "req_text": self._text(d.get("req_body_ref"), d),
+                            "resp_text": self._text(d.get("resp_body_ref"), d),
+                        }
                     writes.setdefault(system, []).append(d)
             elif (
                 e.get("type") == "mqtt.publish"
@@ -1936,11 +1946,13 @@ class _TeamRun:
             time.sleep(2.0)  # the last captures reach the collector
             lead.tracer_caught_up(time.time())
             after = world_svc.dumps(docker, lead.plan, self.project)
-            writes = {name: run_.writes(run_.clients()) for name, run_ in self.members.items()}
+            writes = {
+                name: run_.writes(run_.clients(), texts=True) for name, run_ in self.members.items()
+            }
             for name, run_ in self.members.items():
                 run_.after = after
                 run_.trace_lag = getattr(lead, "trace_lag", False)
-                run_.attribute = _attributed(writes[name])
+                run_.attribute = _attributed(name, writes)
                 run_.evaluate_run(handle_clients=run_.clients())
             self.writes = writes
         except MirrorError as exc:
@@ -2109,12 +2121,22 @@ class _TeamRun:
 
 
 def _attributed(
-    writes: dict[str, list[dict[str, Any]]],
+    member: str, writes: dict[str, dict[str, list[dict[str, Any]]]]
 ) -> Callable[[list[evaluate.Change]], list[evaluate.Change]]:
-    """A member's share of the world's changes: those its own captured writes explain."""
+    """A member's share of the world's changes, given every member's captured writes. A
+    change goes to the members whose writes name it: its number, branch or file. Where no
+    write names it, to those whose writes could have made it, such as any write to its
+    repository; then it may be several members'."""
+
+    def credited(change: evaluate.Change) -> set[str]:
+        theirs = {name: w.get(change.system, []) for name, w in writes.items()}
+        named = {n for n, ws in theirs.items() if any(coverage.names(change, x) for x in ws)}
+        if named:
+            return named
+        return {n for n, ws in theirs.items() if any(coverage.explains(change, x) for x in ws)}
 
     def mine(found: list[evaluate.Change]) -> list[evaluate.Change]:
-        return [c for c in found if any(coverage.explains(c, w) for w in writes.get(c.system, []))]
+        return [c for c in found if member in credited(c)]
 
     return mine
 

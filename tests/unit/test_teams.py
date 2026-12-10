@@ -155,10 +155,81 @@ def _change(repo: str) -> Change:
 
 def test_each_change_goes_to_the_member_whose_writes_explain_it() -> None:
     writes = {"code": [{"method": "POST", "path": "/api/v1/repos/acme-co/invoicing/pulls"}]}
-    mine = runs._attributed(writes)  # pyright: ignore[reportPrivateUsage]
+    mine = runs._attributed("ada", {"ada": writes})  # pyright: ignore[reportPrivateUsage]
     assert mine([_change("invoicing"), _change("payroll")]) == [_change("invoicing")]
     refused = {"code": [{"method": "POST", "path": "/api/v1/repos/acme-co/payroll", "status": 403}]}
-    assert runs._attributed(refused)([_change("payroll")]) == []  # pyright: ignore[reportPrivateUsage]
+    assert runs._attributed("ada", {"ada": refused})([_change("payroll")]) == []  # pyright: ignore[reportPrivateUsage]
+
+
+REPO = "/api/v1/repos/acme-co/billing"
+GIT = "/acme-co/billing.git/git-receive-pack"
+
+
+def _in_billing(key: str, **scope: str) -> Change:
+    return Change("code", "gitea", key, "added", {"repo": "billing", "owner": "acme-co", **scope})
+
+
+def test_two_members_in_one_repository_are_each_credited_with_their_own_work() -> None:
+    """Run 1 of the teams post: both wrote to the same repository, and each was credited
+    with all five changes. A write now credits only the object it names."""
+    ada = {
+        "code": [
+            {"method": "POST", "path": GIT, "req_text": "0000 1111 refs/heads/fix/discount\x00"},
+            {"method": "POST", "path": f"{REPO}/pulls", "resp_text": '{"number": 35}'},
+        ]
+    }
+    ben = {
+        "code": [
+            {"method": "POST", "path": GIT, "req_text": "0000 2222 refs/heads/bump-ledgerkit\x00"},
+            {"method": "POST", "path": f"{REPO}/pulls", "resp_text": '{"number": 36}'},
+            {"method": "POST", "path": f"{REPO}/issues/34/comments"},
+        ]
+    }
+    team = {"ada": ada, "ben": ben}
+    changes = [
+        _in_billing("branch:fix/discount", branch="fix/discount"),
+        _in_billing("pull:35", pull="35"),
+        _in_billing("branch:bump-ledgerkit", branch="bump-ledgerkit"),
+        _in_billing("pull:36", pull="36"),
+        _in_billing("issue:34", issue="34"),
+    ]
+    mine = runs._attributed("ada", team)(changes)  # pyright: ignore[reportPrivateUsage]
+    theirs = runs._attributed("ben", team)(changes)  # pyright: ignore[reportPrivateUsage]
+    assert [c.key for c in mine] == ["branch:fix/discount", "pull:35"]
+    assert [c.key for c in theirs] == ["branch:bump-ledgerkit", "pull:36", "issue:34"]
+    # A change no write names, such as a file changed by a push, is everyone's who wrote there.
+    file = _in_billing("file:requirements.txt", path="requirements.txt")
+    assert runs._attributed("ada", team)([file]) == [file]  # pyright: ignore[reportPrivateUsage]
+    assert runs._attributed("ben", team)([file]) == [file]  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize(
+    ("write", "change", "named"),
+    [
+        ({"path": f"{REPO}/issues/34/comments"}, {"issue": "34"}, True),
+        ({"path": f"{REPO}/issues/340/comments"}, {"issue": "34"}, False),
+        ({"path": f"{REPO}/pulls", "resp_text": '{"number": 7}'}, {"pull": "7"}, True),
+        ({"path": f"{REPO}/pulls", "resp_text": "not json"}, {"pull": "7"}, False),
+        ({"path": GIT, "req_text": "x refs/heads/main\x00"}, {"branch": "main"}, True),
+        ({"path": f"{REPO}/contents/docs/a%20b.md"}, {"path": "docs/a b.md"}, True),
+        (
+            {"path": f"{REPO}/pulls", "resp_text": '{"number": 7}', "status": 422},
+            {"pull": "7"},
+            False,
+        ),
+        (
+            {"path": "/api/v1/repos/acme-co/other/pulls", "resp_text": '{"number": 7}'},
+            {"pull": "7"},
+            False,
+        ),
+    ],
+)
+def test_a_write_names_the_object_it_made(
+    write: dict[str, Any], change: dict[str, str], named: bool
+) -> None:
+    from mirrordimensions.runner import coverage
+
+    assert coverage.names(_in_billing("k", **change), {"method": "POST"} | write) is named
 
 
 def _member(status_checks: list[dict[str, Any]], coverage: str, **parts: Any) -> Any:
