@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from mirrordimensions.hostos.files import write_text
-from mirrordimensions.trace import summary
+from mirrordimensions.trace import summary, team_view
 from mirrordimensions.trace.timeline import Timeline, load
 
 MAX_SCREENSHOTS = 400
@@ -135,6 +135,7 @@ def render(folder: Path) -> str:
         f"<style>{CSS}</style></head><body><main>",
     ]
     parts += _header(result, run_id, found)
+    parts += team_view.section(result, found)
     parts += _checks(result)
     parts += _constitution(result)
     parts += _side_effects(result)
@@ -144,7 +145,7 @@ def render(folder: Path) -> str:
     parts += _access(result)
     parts += _models(folder, found)
     parts += _screenshots(folder, found)
-    parts += _timeline(found)
+    parts += _timeline(found, team_view.owners(result, found) if result.get("team") else None)
     parts.append(
         '<p class="muted" style="margin-top:40px">Written by MirrorDimensions from '
         f"<code>{esc(folder.name)}/</code>. Rebuild with <code>mirror report {esc(run_id)}</code>."
@@ -238,6 +239,7 @@ def _header(result: dict[str, Any], run_id: str, found: Timeline) -> list[str]:
         + "".join(
             f'<a href="#{a}">{esc(t)}</a>'
             for a, t in (
+                *([("team", "Team")] if result.get("team") else []),
                 ("checks", "Checks"),
                 *([("constitution", "Constitution")] if result.get("constitution") else []),
                 ("side-effects", "Side effects"),
@@ -596,21 +598,29 @@ def _screenshots(folder: Path, found: Timeline) -> list[str]:
     return out
 
 
-def _timeline(found: Timeline) -> list[str]:
+def _timeline(found: Timeline, owner: dict[str, str] | None = None) -> list[str]:
+    """Every event in order; in a team's run, with the member each belongs to."""
     out = [
         '<h2 id="timeline">Timeline</h2>',
         f'<p class="muted">{len(found.events)} events from every source, in order. '
         "Times are from the start of the run.</p>",
     ]
+
+    def member(e: dict[str, Any]) -> str:
+        return "" if owner is None else f"<td>{esc(team_view.member_of(e, owner))}</td>"
+
     rows = [
         f'<tr id="e{esc(e.get("seq"))}"><td>{esc(e.get("seq"))}</td>'
-        f"<td>{esc(summary.elapsed(e, found.start))}</td><td>{esc(e.get('source'))}</td>"
+        f"<td>{esc(summary.elapsed(e, found.start))}</td>{member(e)}"
+        f"<td>{esc(e.get('source'))}</td>"
         f'<td class="what">{esc(summary.summarize(e, full_hosts=True))}</td></tr>'
         for e in found.events
     ]
     out.append(
-        '<table class="timeline"><thead><tr><th>#</th><th>Time</th><th>Source</th>'
-        f"<th>What happened</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        '<table class="timeline"><thead><tr><th>#</th><th>Time</th>'
+        + ("<th>Member</th>" if owner is not None else "")
+        + f"<th>Source</th><th>What happened</th></tr></thead><tbody>{''.join(rows)}</tbody>"
+        "</table>"
     )
     if found.problems:
         out.append(

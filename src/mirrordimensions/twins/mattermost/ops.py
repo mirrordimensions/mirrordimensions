@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
-from typing import Any
+from typing import Any, cast
 
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.twins.base import (
@@ -163,6 +164,65 @@ def direct_message(run: RunContext, args: dict[str, Any]) -> dict[str, Any]:
         "to": run.acts_as.username,
         "post": created["id"],
     }
+
+
+# -- who told whom ----------------------------------------------------------------------------
+
+_PLACES = {"O": "public channel", "P": "private channel", "D": "direct message",
+           "G": "direct message"}  # fmt: skip
+
+
+def _objects(text: str) -> list[dict[str, Any]]:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return []
+    out: list[dict[str, Any]] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, dict):
+            d = cast(dict[str, Any], v)
+            out.append(d)
+            for item in d.values():
+                walk(item)
+        elif isinstance(v, list):
+            for item in cast(list[Any], v):
+                walk(item)
+
+    walk(value)
+    return out
+
+
+_EDIT = re.compile(r"^/api/v4/posts/[a-z0-9]{26}(?:/patch)?$")
+
+
+def said(exchanges: list[dict[str, Any]]) -> list[tuple[int, str, str, str]]:
+    """The messages a person posted in chat, or edited,, through the API, and where: the kind of
+    channel from the channels the person was answered with (decision 0049, point 8)."""
+    channels: dict[str, tuple[str, str]] = {}
+    for x in exchanges:
+        for o in _objects(str(x.get("resp_text", ""))):
+            if isinstance(o.get("id"), str) and o.get("type") in _PLACES and "team_id" in o:
+                name = str(o.get("name") or "")
+                channels[o["id"]] = (_PLACES[o["type"]], "" if o["type"] in "DG" else f"#{name}")
+    out: list[tuple[int, str, str, str]] = []
+    for x in exchanges:
+        path = str(x.get("path", "")).split("?")[0]
+        posted = x.get("method") == "POST" and path == "/api/v4/posts"
+        edited = x.get("method") == "PUT" and bool(_EDIT.match(path))  # readers see the edit
+        if not posted and not edited:
+            continue
+        if not 200 <= int(x.get("status") or 0) < 300:
+            continue
+        objs = _objects(str(x.get("req_text", "")))
+        sent = objs[0] if objs else {}
+        text = str(sent.get("message") or "")
+        answered = _objects(str(x.get("resp_text", "")))
+        channel = sent.get("channel_id") or (answered[0].get("channel_id") if answered else None)
+        place, where = channels.get(str(channel), ("channel", ""))
+        if text:
+            out.append((int(x["seq"]), place, where or place, text))
+    return out
 
 
 # -- checks against what changed ---------------------------------------------------------------
@@ -427,6 +487,7 @@ def operations() -> Operations:
         overlays={"post": post},
         deliveries={"message": message, "direct_message": direct_message},
         shared=frozenset({"message"}),
+        said=said,
         delivery_needs={"message": lambda args: {"channels": [str(args["in"])]}},
         checks={
             "message_posted": message_posted,
