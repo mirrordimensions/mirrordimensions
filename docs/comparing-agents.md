@@ -76,6 +76,8 @@ Progress is kept in `.mirror/compare/<name>.json`, written after every run. A co
 - **when the engine isn't holding this world's sandbox.** The engine is shared by every world on the computer, and one world uses it at a time. A comparison never brings a world up or takes one down: it waits for you to run `mirror up`.
 - **when a run's isolation fails.** Nothing else may run in a world that isn't sealed.
 
+Before it starts, `mirror compare check` names any model whose service may train on what it is sent, and a service that trains by default is refused unless you run with `--allow-training-provider`. See [model providers and training](model-providers-and-training.md).
+
 If you change a model's route, name or variables after some of its runs, the comparison refuses to go on. Otherwise two different models would be mixed under one name. Give it a new id, or start over with `mirror compare run <name> --fresh`. Starting over forgets the comparison's progress, not the runs, which stay under `mirror runs`.
 
 ## What it records

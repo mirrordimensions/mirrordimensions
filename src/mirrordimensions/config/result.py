@@ -71,6 +71,11 @@ class Result(StrictModel):
     scenario: str | None = None
     agent: str | None = None
     acts_as: str | None = None
+    training: dict[str, Any] | None = Field(
+        default=None,
+        description="Whether the agent's model service trains on what it is sent, by the "
+        "catalog, and whether the developer allowed one that does (decision 0050)",
+    )
     reason: str | None = Field(default=None, description="Why a run stopped or errored")
     isolation_reason: str | None = None
     delivery: dict[str, Any] = Field(default_factory=dict[str, Any])

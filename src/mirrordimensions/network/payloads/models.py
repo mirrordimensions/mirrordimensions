@@ -14,7 +14,9 @@ import base64
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from fnmatch import fnmatchcase
+from typing import Any, cast
+from urllib.parse import unquote
 
 # Paths that run inference, per provider (method, path). Verified against each provider's
 # API reference; anything else on the host (files, fine-tuning, accounts) is not forwarded.
@@ -112,6 +114,10 @@ class Route:
     # The world's models at this route, as the provider's model API describes them: the
     # gateway answers a request for the list from these (decision 0048).
     listed: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    # Models the service trains on, by name pattern, which the gateway refuses, and the
+    # service's request setting that keeps a call out of training (decision 0050).
+    trained: list[str] = field(default_factory=list[str])
+    opt_out: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 def route_from(spec: dict[str, Any]) -> Route:
@@ -136,8 +142,71 @@ def route_from(spec: dict[str, Any]) -> Route:
             for other in spec.get("also") or []
         ],
         listed=list(spec.get("listed") or []),
+        trained=list(spec.get("trained") or []),
+        opt_out=dict(spec.get("opt_out") or {}),
         **shared,
     )
+
+
+def requested_model(provider: str, body: bytes, path: str) -> str:
+    """The model a call asks for: named in the body, or for Gemini, Vertex AI and Bedrock
+    in the path. Empty when the call names none."""
+    bare = path.split("?", 1)[0]
+    if provider in ("gemini", "google-vertex") and "/models/" in bare:
+        return bare.split("/models/", 1)[1].split(":", 1)[0].split("/", 1)[0]
+    if provider == "aws-bedrock" and "/model/" in bare:
+        return unquote(bare.split("/model/", 1)[1].split("/", 1)[0])
+    try:
+        request = json.loads(body or b"{}")
+    except ValueError:
+        return ""
+    model = request.get("model") if isinstance(request, dict) else None
+    return model if isinstance(model, str) else ""
+
+
+def is_trained(route: Route, model: str) -> bool:
+    """Whether the service trains on this model, by the route's name patterns."""
+    name = model.strip().lower()
+    return bool(name) and any(fnmatchcase(name, p.lower()) for p in route.trained)
+
+
+def no_such_model(provider: str, model: str) -> tuple[int, list[list[str]], bytes]:
+    """The provider's own answer for a model it does not offer."""
+    if provider == "anthropic":
+        return error(provider, 404, f"model: {model}")
+    if provider in ("gemini", "google-vertex"):
+        return error(provider, 404, f"models/{model} is not found for API version v1beta.")
+    if provider == "aws-bedrock":
+        return error(provider, 400, "The provided model identifier is invalid.")
+    return error(provider, 404, f"The model '{model}' does not exist")
+
+
+def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, value in over.items():
+        inner = out.get(key)
+        if isinstance(value, dict) and isinstance(inner, dict):
+            out[key] = _merged(cast(dict[str, Any], inner), cast(dict[str, Any], value))
+        else:
+            out[key] = value
+    return out
+
+
+def with_opt_out(body: bytes, opt_out: dict[str, Any]) -> bytes | None:
+    """The request with the service's training opt-out merged over what the agent sent;
+    None when there is nothing to add or the body is not a JSON object."""
+    if not opt_out:
+        return None
+    try:
+        request = json.loads(body or b"{}")
+    except ValueError:
+        return None
+    if not isinstance(request, dict):
+        return None
+    merged = _merged(cast(dict[str, Any], request), opt_out)
+    if merged == request:
+        return None
+    return json.dumps(merged, separators=(",", ":")).encode()
 
 
 def shape_for(route: Route, method: str, path: str) -> Route | None:

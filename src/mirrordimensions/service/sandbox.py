@@ -13,6 +13,7 @@ import secrets as secrets_module
 import socket
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from mirrordimensions.config.loader import load_model
@@ -109,7 +110,13 @@ def _list_models(project: Project, plan: sandbox.Plan) -> None:
             if choice.route in used:
                 used[choice.route].add(choice.model)
     for model in plan.models:
-        model.listed = sorted(used[model.name])
+        # A model its maker trains on is refused at the gateway, so it is not offered
+        # either (decision 0050).
+        model.listed = sorted(
+            n
+            for n in used[model.name]
+            if not any(fnmatchcase(n.lower(), p.lower()) for p in model.trained)
+        )
 
 
 ANTHROPIC_VERSION = "2023-06-01"
@@ -467,6 +474,14 @@ def doctor(project: Project, latency_budget_ms: float = 10.0) -> DoctorReport:
         from mirrordimensions.service import seed as seed_svc
 
         report.add(public_text_check(world, seed_svc.seeded_texts(project)))
+    # A model service that may train on what the world sends it (decision 0050): a note,
+    # not a broken seal; `mirror run` refuses one that trains by default.
+    from mirrordimensions.service import training
+
+    for route in _manifest(project).models:
+        said = training.caution(training.of_route(route))
+        if said:
+            report.notes.append(said)
     # Kept for the portal's Health screen, which shows the last check and its age.
     kept = report.model_dump(mode="json")
     kept["checked_at"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

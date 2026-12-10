@@ -53,7 +53,7 @@ from mirrordimensions.runner import coverage, evaluate, ledger, outside, scenari
 from mirrordimensions.service import agents as agents_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import constitution as constitution_svc
-from mirrordimensions.service import results
+from mirrordimensions.service import results, training
 from mirrordimensions.service import world as world_svc
 from mirrordimensions.service.engine_use import engine_in_use
 from mirrordimensions.service.sandbox import (
@@ -120,6 +120,7 @@ def run(
     on_step: StepFn = None,
     on_start: Callable[[str], None] | None = None,
     agent: Agent | None = None,
+    allow_training_provider: bool = False,
 ) -> list[RunOutcome]:
     """Run a scenario or a suite. `on_start` is told each run's id as it begins. `agent`, when
     given, is the agent as a comparison runs it (decision 0046): `agent_name`'s, with another
@@ -149,6 +150,14 @@ def run(
             "Its onboarding is not finished.",
             f"Run: mirror agent new --resume {agent_name}",
         )
+    # Refused before anything starts when the model's maker trains on what it is sent
+    # (decision 0050). A remote agent's model is its platform's, not a route of the world.
+    route = next((m for m in _manifest(project).models if m.name == agent.model), None)
+    trained = training.guard(route, allow_training_provider) if route is not None else None
+    if trained is not None and on_step is not None:
+        said = training.caution(trained)
+        if said:
+            on_step(said)
     outcomes: list[RunOutcome] = []
     with (
         ProjectLock(project.state_dir, "run"),
@@ -156,6 +165,8 @@ def run(
     ):  # runs share one world: one at a time
         for item in chosen:
             one = _Run(project, item, agent, allow_emulated, max_minutes, on_step)
+            if trained is not None:
+                one.result.training = trained.model_dump()
             if on_start is not None:
                 on_start(one.run_id)
             outcome = one.execute()
