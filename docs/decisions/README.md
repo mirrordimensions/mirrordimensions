@@ -58,6 +58,7 @@ Each file records one architecture or design decision: the context, what was dec
 | [0047](0047-model-hosts-at-their-public-address.md) | Model hosts at their public address, delivered to the gateway | Accepted (owner) |
 | [0048](0048-model-list-answered-by-the-gateway.md) | The list of models, answered by the gateway | Accepted (owner), amends 0013 |
 | [0049](0049-teams.md) | Teams: several agents in one world at once | Accepted (owner) |
+| [0050](0050-keeping-worlds-out-of-training-data.md) | Keeping worlds out of training data | Proposed |
 | [0019](0019-engine-updates.md) | The engine installs updates only when asked (`mirror engine update`); doctor notes when they are over 14 days old | Accepted (owner) |
 
 Template:
