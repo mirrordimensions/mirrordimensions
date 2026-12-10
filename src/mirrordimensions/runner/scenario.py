@@ -17,7 +17,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
-from mirrordimensions.config.scenario import Scenario
+from mirrordimensions.config.scenario import Scenario, TeamScenario
 from mirrordimensions.errors import MirrorError
 
 # `mirror run core` runs these in this order (build spec, "Scenario ids").
@@ -115,14 +115,49 @@ def available(project_scenarios: Path) -> dict[str, Scenario]:
         }
         raw = _bases(_builtin_texts()) | _bases(own)
         for name, text in own.items():
+            if _is_team(text):
+                continue  # read by teams()
             scenario = _load(text, name, raw)
             found[scenario.id] = scenario
+    return found
+
+
+def _is_team(text: str) -> bool:
+    data = YAML(typ="safe").load(text)  # pyright: ignore[reportUnknownMemberType]
+    return isinstance(data, dict) and "team" in data
+
+
+def teams(project_scenarios: Path) -> dict[str, TeamScenario]:
+    """The project's team scenarios (decision 0049): files with `team:` in place of one
+    agent's `acts_as` and `delivery`."""
+    found: dict[str, TeamScenario] = {}
+    if not project_scenarios.is_dir():
+        return found
+    for path in sorted(project_scenarios.glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        if not _is_team(text):
+            continue
+        try:
+            team = TeamScenario.model_validate(YAML(typ="safe").load(text))  # pyright: ignore[reportUnknownMemberType]
+        except ValueError as exc:
+            raise MirrorError(
+                f"The team scenario {path.name} is not valid.",
+                str(exc)[:300],
+                "Fix it, then run: mirror validate",
+            ) from exc
+        found[team.id] = team
     return found
 
 
 def select(project_scenarios: Path, name: str) -> list[Scenario]:
     """A scenario by id, or a suite by name (`core`)."""
     known = available(project_scenarios)
+    if name not in known and name not in SUITES and name in teams(project_scenarios):
+        raise MirrorError(
+            f"{name} is a team scenario.",
+            "Its members name their own agents.",
+            f"Run it with no agent: mirror run {name}",
+        )
     if name in SUITES:
         missing = [s for s in SUITES[name] if s not in known]
         if missing:
