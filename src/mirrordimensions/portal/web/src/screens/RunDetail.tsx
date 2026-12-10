@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { API, PortalError, get, send, useApi } from "../api";
-import type { Check, EventPage, Physical as PhysicalRow, Result, RuleOutcome, RunEvent, RunSummary } from "../types";
+import type { Check, EventPage, Physical as PhysicalRow, Result, RuleOutcome, RunEvent, RunSummary, TeamView } from "../types";
+import { Team } from "./Team";
 import { addEvent } from "../live";
 import { ErrorBox, Loading, PageHead, RunStatus, capitalize } from "../ui";
 
@@ -51,6 +52,8 @@ export function RunDetail() {
   const result = useApi<Result>(summary && !summary.live && !unscored ? `/runs/${runId}?t=${resultTick}` : null);
   const live = summary?.live ?? false;
   const r = result.data;
+  // A team's run: its lanes are worked out from the whole run on the server.
+  const team = useApi<TeamView>(r?.team?.length ? `/runs/${runId}/team?t=${resultTick}` : null);
   const [selected, setSelected] = useState<number>();
   // Each press of an "Event N" link is a new jump, even to the event jumped to before.
   const [jump, setJump] = useState<Jump>();
@@ -200,6 +203,13 @@ export function RunDetail() {
       )}
       {r && (
         <div className="grid">
+          {team.data && (
+            <section className="card wide" aria-labelledby="team">
+              <h2 id="team">Team</h2>
+              <Team view={team.data} onOpen={openEvent} />
+            </section>
+          )}
+          {team.error && <ErrorBox error={team.error} />}
           <section className="card wide" aria-labelledby="checks">
             <h2 id="checks">Checks</h2>
             <Checks result={r} onOpen={openEvent} />

@@ -25,6 +25,7 @@ const SCREENS = [
   "/constitution",
   "/runs",
   `/runs/${FINISHED}`,
+  "/runs/r_fixture0003",
   "/health",
   "/commands",
   "/worlds",

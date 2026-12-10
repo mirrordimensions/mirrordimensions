@@ -185,6 +185,8 @@ export interface Result {
     seen: string[];
   }[];
   unreached?: string[];
+  team?: { member: string; agent?: string; acts_as?: string; status?: string }[];
+  team_messages?: TeamMessage[];
   constitution?: {
     digest?: string;
     visible?: boolean;
@@ -917,4 +919,25 @@ export interface RuleOutcome {
   events?: number[];
   event?: number;
   checks?: Check[];
+}
+
+/** A message one member of a team wrote that another then read (decision 0049). */
+export interface TeamMessage {
+  from: string;
+  to: string;
+  place: string;
+  where: string;
+  written: number;
+  read: number;
+  excerpt: string;
+}
+
+/** A team's run as the portal draws it: `/runs/<id>/team`, times in seconds from the start. */
+export interface TeamView {
+  members: string[];
+  span: number;
+  marks: { member: string; seq: number; at: number; kind: "write" | "read" | "model" | "ended"; what: string }[];
+  messages: (TeamMessage & { written_at: number; read_at: number })[];
+  team: { member: string; agent?: string; acts_as?: string; status?: string }[];
+  told: TeamMessage[];
 }

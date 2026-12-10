@@ -557,8 +557,8 @@ def _models(folder: Path, found: Timeline) -> list[str]:
             f'<h3><a href="#e{esc(seq)}">event {esc(seq)}</a> · {esc(summary.summarize(e))}</h3>'
         )
         for label, name in (("Prompt", f"{seq}.request.json"), ("Answer", f"{seq}.answer.txt")):
-            path = folder / "model" / name
-            if path.is_file():
+            path = team_view.stored(folder, "model", name)
+            if path is not None:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 if name.endswith(".json"):
                     with contextlib.suppress(ValueError):
@@ -582,8 +582,8 @@ def _screenshots(folder: Path, found: Timeline) -> list[str]:
     for e in shots[:MAX_SCREENSHOTS]:
         d = cast(dict[str, Any], e.get("data") or {})
         name = Path(str(d.get("file") or "")).name
-        path = folder / "screens" / name
-        if not name or not path.is_file():
+        path = team_view.stored(folder, "screens", name) if name else None
+        if path is None:
             continue
         data = base64.b64encode(path.read_bytes()).decode("ascii")
         figures.append(
