@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from mirrordimensions.network.events import tracer_parser
@@ -305,3 +306,59 @@ def test_a_refused_write_explains_nothing() -> None:
     done = {**refused, "status": 201}
     assert not coverage.reconcile_state([change], {"code": [refused]})["passed"]
     assert coverage.reconcile_state([change], {"code": [refused, done]})["passed"]
+
+
+def test_a_connection_to_a_model_hosts_public_address_is_one_to_the_gateway() -> None:
+    """Decision 0047: the engine delivers a model host's public address, port 443, to the
+    gateway, which captures the exchange there. Any other port, or any other public
+    address, is still unexplained."""
+    sockets = [
+        {"binary": "/usr/local/bin/node", "dst": "160.79.104.10", "dport": 443, "proto": "TCP"},
+    ]
+    fronted = coverage.reconcile_connections(
+        sockets,
+        gateway="10.40.0.10",
+        resolver="10.40.0.53",
+        refused=set(),
+        exchanges=1,
+        lookups=0,
+        fronts={"160.79.104.10"},
+    )
+    assert fronted["passed"] and "1 to the gateway" in fronted["detail"]
+    for dst, port in (("160.79.104.10", 8443), ("160.79.104.11", 443)):
+        stray = coverage.reconcile_connections(
+            [sockets[0] | {"dst": dst, "dport": port}],
+            gateway="10.40.0.10",
+            resolver="10.40.0.53",
+            refused=set(),
+            exchanges=1,
+            lookups=0,
+            fronts={"160.79.104.10"},
+        )
+        assert not stray["passed"]
+    # Without exchanges, a connection that reached the gateway was not captured.
+    unseen = coverage.reconcile_connections(
+        sockets,
+        gateway="10.40.0.10",
+        resolver="10.40.0.53",
+        refused=set(),
+        exchanges=0,
+        lookups=0,
+        fronts={"160.79.104.10"},
+    )
+    assert not unseen["passed"]
+
+
+def test_a_run_reads_the_model_hosts_addresses_mirror_up_delivered(tmp_path: Path) -> None:
+    from mirrordimensions.project import Project
+    from mirrordimensions.service import sandbox as service
+
+    project = Project(root=tmp_path)
+    assert service.model_fronts(project) == {}  # before any `mirror up`
+    project.state_dir.mkdir()
+    (project.state_dir / service.FRONTS_FILE).write_text(
+        '{"api.anthropic.com": "160.79.104.10"}\n', encoding="utf-8"
+    )
+    assert service.model_fronts(project) == {"api.anthropic.com": "160.79.104.10"}
+    (project.state_dir / service.FRONTS_FILE).write_text("[1, 2]\n", encoding="utf-8")
+    assert service.model_fronts(project) == {}
