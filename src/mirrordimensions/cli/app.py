@@ -953,6 +953,32 @@ def world_seed(
         st.out.next_step("Next: mirror world create")
 
 
+@world_app.command("retire")
+def world_retire(
+    ctx: typer.Context,
+    why: Annotated[
+        str, typer.Option("--why", help="What its runs are published for, kept with the record.")
+    ] = "",
+) -> None:
+    """Retire this world's seed, so its runs may be published: a world on a retired seed is
+    not run again (decision 0050). Choose a new company.seed to keep testing."""
+    from datetime import date
+
+    from mirrordimensions.service import retired
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    entry = retired.retire_current(project, why, date.today())
+    seed = entry.seed
+    if st.out.json_mode:
+        st.out.document(entry)
+        return
+    st.out.ok(f"Seed {seed} is retired ({entry.retired}): its runs may be published")
+    st.out.next_step(
+        "To keep testing, choose another company.seed in mirror.yaml, then: mirror world create"
+    )
+
+
 @world_app.command("industries")
 def world_industries(ctx: typer.Context) -> None:
     """The industry profiles a world can start from, by group (decision 0028)."""
