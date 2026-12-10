@@ -839,7 +839,13 @@ def test_the_network_stage_of_a_build_opens_routes_without_asking_for_keys(
         return ["anthropic"]
 
     monkeypatch.setattr(sandbox_svc, "apply_model_routes", routes)
-    monkeypatch.setattr(sandbox_svc, "apply_model_fronts", lambda *a, **k: [])  # pyright: ignore[reportUnknownLambdaType]
+    sealed: list[Any] = []
+
+    def seal(project: Any, docker: Any, plan: Any) -> list[str]:
+        sealed.append(plan)
+        return []
+
+    monkeypatch.setattr(sandbox_svc, "seal_and_front", seal)
     monkeypatch.setattr(world_svc, "ensure_leaves", lambda *a, **k: {})  # pyright: ignore[reportUnknownLambdaType]
     monkeypatch.setattr(world_svc.sandbox, "up", lambda *a, **k: [])  # pyright: ignore[reportUnknownLambdaType]
     build = SimpleNamespace(
@@ -853,5 +859,7 @@ def test_the_network_stage_of_a_build_opens_routes_without_asking_for_keys(
     )
     world_svc._Run.network(build)  # pyright: ignore[reportPrivateUsage, reportArgumentType]
     assert asked == [False]
+    # The engine's rules are set as `mirror up` sets them: the build's own checks test them.
+    assert sealed == [build.plan]
     # And the person is told which route still wants its key before a run.
     assert any("without a key for the model route anthropic" in line for line in said)

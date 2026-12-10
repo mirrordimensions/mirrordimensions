@@ -370,6 +370,20 @@ def model_fronts(project: Project) -> dict[str, str]:
     return {str(k): str(v) for k, v in cast(dict[str, Any], found).items()}
 
 
+def seal_and_front(project: Project, docker: Docker, plan: sandbox.Plan) -> list[str]:
+    """The engine's rules for a sandbox just started, by `mirror up` or a build: workstations
+    kept apart (decision 0049) and model hosts delivered to the gateway (decision 0047), with
+    the addresses recorded for each run's coverage. Returns the model hosts given one."""
+    apply_lan_seal(project, docker, plan)
+    fronted = apply_model_fronts(docker, plan)
+    # A run's own plan does not look the model hosts up again.
+    write_text(
+        project.state_dir / FRONTS_FILE,
+        json.dumps(dict(sorted(plan.model_fronts.items())), indent=1) + "\n",
+    )
+    return fronted
+
+
 def apply_model_fronts(docker: Docker, plan: sandbox.Plan) -> list[str]:
     """Deliver the agents' traffic for each model host's public address to the gateway
     (decision 0047); return the hosts given one. Called once the gateway is running."""
@@ -419,14 +433,7 @@ def up(project: Project, on_step: StepFn = None) -> list[str]:
             app_secrets=app_secrets(project, manifest),
             on_step=on_step,
         )
-        apply_lan_seal(project, docker, plan)
-        fronted = apply_model_fronts(docker, plan)
-        # What the engine now delivers to the gateway, for each run's coverage: a run's own
-        # plan does not look the model hosts up again.
-        write_text(
-            project.state_dir / FRONTS_FILE,
-            json.dumps(dict(sorted(plan.model_fronts.items())), indent=1) + "\n",
-        )
+        fronted = seal_and_front(project, docker, plan)
         if on_step and fronted:
             on_step(
                 f"Model hosts at their public address, through the gateway: {', '.join(fronted)}"
