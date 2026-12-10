@@ -19,7 +19,10 @@ exit code 4, and the result says it cannot be used as evidence.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
+from urllib.parse import unquote
 
 from mirrordimensions.runner.evaluate import Change
 
@@ -92,6 +95,46 @@ def explains(change: Change, write: dict[str, Any]) -> bool:
     if "user" in scope:
         return "/user" in path or "/token" in path
     return True
+
+
+_NUMBERED = re.compile(r"/(?:issues|pulls)/(?P<n>\d+)(?:/|$)")
+_CREATES = re.compile(r"/(?:issues|pulls)$")
+
+
+def names(change: Change, write: dict[str, Any]) -> bool:
+    """Whether a captured write names the changed object itself, not only its system or
+    repository: the issue or pull request by its number in the path or in the answer that
+    created it, the branch in a push or in the request, the file by its path. Used to tell
+    which member of a team made a change when several wrote to the same place (decision
+    0049). `req_text` and `resp_text` are the write's request and answer, where kept."""
+    if not explains(change, write):
+        return False
+    path = unquote(str(write.get("path", "")).split("?")[0])
+    request = str(write.get("req_text") or "")
+    scope = change.scope
+    for kind in ("pull", "issue"):
+        if kind in scope:
+            numbered = _NUMBERED.search(path)
+            if numbered:
+                return numbered["n"] == scope[kind]
+            if _CREATES.search(path):
+                return _created_number(str(write.get("resp_text") or "")) == scope[kind]
+            return False
+    if "branch" in scope:
+        branch = scope["branch"]
+        return f"refs/heads/{branch}" in request or f'"{branch}"' in request
+    if "path" in scope:
+        return scope["path"] in path or f'"{scope["path"]}"' in request
+    return False
+
+
+def _created_number(answer: str) -> str | None:
+    try:
+        found: Any = json.loads(answer)
+    except ValueError:
+        return None
+    number = found.get("number") if isinstance(found, dict) else None  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    return str(number) if isinstance(number, int) else None  # pyright: ignore[reportUnknownArgumentType]
 
 
 def reconcile_state(
