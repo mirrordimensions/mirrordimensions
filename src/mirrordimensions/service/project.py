@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
+from ruamel.yaml import YAML
 
 from mirrordimensions import plugins
 from mirrordimensions.config.agent import Agent
@@ -14,7 +15,7 @@ from mirrordimensions.config.common import duplicates_ignoring_case
 from mirrordimensions.config.loader import Problem, line_in, load_model
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.config.result import PluginRef
-from mirrordimensions.config.scenario import Scenario
+from mirrordimensions.config.scenario import Scenario, TeamScenario
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.hostos.files import make_dir, write_text
 from mirrordimensions.hostos.info import HostInfo, host_info
@@ -204,7 +205,25 @@ def validate(project: Project) -> list[Problem]:
         )
 
     scenario_ids: list[tuple[str, str]] = []
+    known_agents = {n for n, _ in agent_names}
     for path in files(project.scenarios_dir):
+        if _is_team_file(path):  # a team in place of one agent (decision 0049)
+            team, found = load_model(path, TeamScenario)
+            problems += [p.model_copy(update={"file": _rel(project, path)}) for p in found]
+            if team is None:
+                continue
+            scenario_ids.append((team.id, _rel(project, path)))
+            for i, member in enumerate(team.team):
+                if member.agent not in known_agents:
+                    problems.append(
+                        Problem(
+                            file=_rel(project, path),
+                            line=line_in(path, ("team", i, "agent")),
+                            message=f"member {member.name}: there is no agent {member.agent!r} "
+                            f"(agents: {', '.join(sorted(known_agents)) or 'none'})",
+                        )
+                    )
+            continue
         scenario, found = load_model(path, Scenario)
         problems += [p.model_copy(update={"file": _rel(project, path)}) for p in found]
         if scenario is not None:
@@ -215,6 +234,14 @@ def validate(project: Project) -> list[Problem]:
             Problem(file=where[-1], message=f"scenario id {dupe!r} is also used in {where[0]}")
         )
     return problems
+
+
+def _is_team_file(path: Path) -> bool:
+    try:
+        data = YAML(typ="safe").load(path.read_text(encoding="utf-8"))  # pyright: ignore[reportUnknownMemberType]
+    except (OSError, ValueError):
+        return False  # reported when read as a scenario
+    return isinstance(data, dict) and "team" in data
 
 
 ProjectState = Literal["none", "new", "built", "up", "running", "stale"]

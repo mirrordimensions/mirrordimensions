@@ -249,5 +249,5 @@ def test_a_run_waits_for_a_model_route_added_after_up(root: Path) -> None:
     assert ("restart", "Model routes changed") in _whats(root)
     run = SimpleNamespace(project=load_project(root))
     with pytest.raises(MirrorError, match="not in effect") as caught:
-        _Run._check_nothing_waits(run)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        _Run.check_nothing_waits(run)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     assert "key set" in str(caught.value)

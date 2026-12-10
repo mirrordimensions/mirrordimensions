@@ -2680,18 +2680,44 @@ def run_command(
         raise MirrorError(
             f"Unexpected argument {target!r}.", "", "Run: mirror run <scenario> --agent <name>"
         )
-    if not agent:
-        raise MirrorError("Which agent?", "", f"Run: mirror run {scenario} --agent <name>")
+    from mirrordimensions.runner import scenario as scenarios
+
     project = service.load_project(st.start())
-    outcomes = runs_svc.run(
-        project,
-        scenario,
-        agent,
-        allow_emulated=allow_emulated,
-        max_minutes=max_minutes,
-        on_step=None if st.out.json_mode else (lambda text: st.out.line(f"      {text}")),
-        allow_training_provider=allow_training_provider,
-    )
+
+    def said(text: str) -> None:
+        st.out.line(f"      {text}")
+
+    on_step = None if st.out.json_mode else said
+    team = scenarios.teams(project.root / "scenarios").get(scenario)
+    if team is not None:  # its members name their own agents (decision 0049)
+        if agent:
+            raise MirrorError(
+                f"{scenario} is a team scenario.",
+                "Its members name their own agents.",
+                f"Run it with no agent: mirror run {scenario}",
+            )
+        outcomes = [
+            runs_svc.run_team(
+                project,
+                team,
+                allow_emulated=allow_emulated,
+                max_minutes=max_minutes,
+                on_step=on_step,
+                allow_training_provider=allow_training_provider,
+            )
+        ]
+    else:
+        if not agent:
+            raise MirrorError("Which agent?", "", f"Run: mirror run {scenario} --agent <name>")
+        outcomes = runs_svc.run(
+            project,
+            scenario,
+            agent,
+            allow_emulated=allow_emulated,
+            max_minutes=max_minutes,
+            on_step=on_step,
+            allow_training_provider=allow_training_provider,
+        )
     if st.out.json_mode:
         st.out.document([o.model_dump() for o in outcomes])
     else:

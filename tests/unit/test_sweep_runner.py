@@ -224,7 +224,7 @@ def test_a_run_that_fails_unexpectedly_still_leaves_a_result(
     def boom(*_a: Any, **_k: Any) -> None:
         raise RuntimeError("something unexpected")
 
-    run._platform = boom  # type: ignore[method-assign]
+    run.note_platform = boom  # type: ignore[method-assign]
     monkeypatch.setattr(runs_mod.report, "write", _no_report)
     # The sandbox containers must look up, so the run starts.
     Docker.is_running = lambda self, n: n != runs_mod.sandbox.TRACER_NAME  # type: ignore[method-assign]

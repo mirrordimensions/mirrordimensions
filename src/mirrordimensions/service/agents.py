@@ -238,8 +238,9 @@ def _world(project: Project) -> World:
     return World.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def resolve_person(world: World, agent: Agent) -> Person:
-    """The person the agent acts as: named, or the first current employee with the role."""
+def resolve_person(world: World, agent: Agent, taken: frozenset[str] = frozenset()) -> Person:
+    """The person the agent acts as: named, or the first current employee with the role who
+    is not `taken` (by another member of a team, decision 0049)."""
     acts = agent.acts_as
     if acts is None:
         raise MirrorError(
@@ -256,15 +257,23 @@ def resolve_person(world: World, agent: Agent) -> Person:
                 "acts_as.person names nobody in the world.",
                 "Run: mirror world show, then fix acts_as.",
             )
+        if match[0].id in taken:
+            raise MirrorError(
+                f"{match[0].name} is already another member of the team.",
+                "Each member acts as a person of its own.",
+                "Name another person in this member's acts_as, or give it a role.",
+            )
         return match[0]
     with_role = sorted((p for p in current if acts.role in p.roles), key=lambda p: p.id)
-    if not with_role:
+    free = [p for p in with_role if p.id not in taken]
+    if not free:
         raise MirrorError(
-            f"Nobody in the company has the role {acts.role!r}.",
-            "acts_as.role matches no one.",
+            f"Nobody in the company has the role {acts.role!r}"
+            + (" who is not already another member of the team." if with_role else "."),
+            "acts_as.role matches no one free to take it.",
             "Choose another role or name a person.",
         )
-    return with_role[0]
+    return free[0]
 
 
 def _grants(agent: Agent, app: sandbox.App, world: World) -> dict[str, Any]:
@@ -275,11 +284,13 @@ def _grants(agent: Agent, app: sandbox.App, world: World) -> dict[str, Any]:
 
 
 def issue(
-    project: Project, agent: Agent, docker: Docker | None = None
+    project: Project, agent: Agent, docker: Docker | None = None, *, person: Person | None = None
 ) -> tuple[Person, dict[str, Identity]]:
-    """Create or update the person's account in each granted system; credentials in production form."""
+    """Create or update the person's account in each granted system; credentials in production
+    form. `person` is the one a team member acts as (decision 0049); by default, the agent
+    file's."""
     world = _world(project)
-    person = resolve_person(world, agent)
+    person = person or resolve_person(world, agent)
     manifest = _manifest(project)
     plan = project_plan(project, manifest)
     docker = docker or _docker()[0]
