@@ -1401,7 +1401,10 @@ def generate(manifest: Manifest, seeded: SeedContent | None = None) -> World:
         canaries=canaries[:want_canaries],
     )
     _respect_starts(world, newest_hire(events), rng.child("starts"))
-    return _renamed(world, profile, rng.child("names"), content.names(book))
+    renamed = _renamed(world, profile, rng.child("names"), content.names(book))
+    # Last, on a stream of its own, so nothing else in the world moves.
+    _plant_markers(renamed, Rng(seed, "markers"))
+    return renamed
 
 
 def newest_hire(events: list[Event]) -> str | None:
@@ -1743,6 +1746,63 @@ def _repo_for(
 
 def _remapped(remap: dict[int, int], index: int | None) -> int | None:
     return remap.get(index) if index is not None else None
+
+
+_ONSETS = ("b", "d", "f", "g", "k", "l", "m", "n", "r", "s", "t", "v", "br", "dr", "st", "th")
+_VOWELS = ("a", "e", "i", "o", "u")
+_CODAS = ("n", "r", "l", "th", "nd", "s", "m", "x", "rn", "sk")
+_MARKER_CHAT = (
+    "Moving the leftover items to the {m} workstream so they don't get lost.",
+    "This overlaps with {m}, so I'll check with that group before we change anything.",
+    "Same root cause as the {m} cleanup, I think.",
+)
+_MARKER_ISSUE = (
+    "Related: the {m} workstream touches the same area, so coordinate before merging.",
+    "The longer-term fix is tracked under {m}.",
+    "See also the notes from the {m} review.",
+)
+MARKERS = 2
+
+
+def _marker_name(rng: Rng) -> str:
+    """A codename of three open syllables and a closing sound, such as Taveloth: easy to
+    say, and almost surely this world's alone."""
+    syllables = "".join(rng.choice(_ONSETS) + rng.choice(_VOWELS) for _ in range(3))
+    return (syllables + rng.choice(_CODAS)).capitalize()
+
+
+def _plant_markers(world: World, rng: Rng) -> None:
+    """Decision 0050: a few codenames unique to the world, mentioned the way a team mentions
+    an internal workstream, in one chat message and one issue each. A model that can name or
+    complete them has learned from this world. They are listed in world.json only."""
+    from mirrordimensions.world.denylist import findings
+
+    # Work talk, in the channels the projects work in; never the social ones.
+    work = {p.channel for p in world.projects}
+    about_work = re.compile(r"#\d|\b(fix|bug|merge|review|deploy|release|migration|ticket)", re.I)
+    messages = [
+        m
+        for c in world.channels
+        if c.name in work
+        for m in c.messages
+        if len(m.text) > 40 and about_work.search(m.text)
+    ]
+    issues = [i for r in world.repositories for i in r.issues if i.body]
+    if not messages or not issues:
+        return
+    taken = {w.lower() for w in re.findall(r"[A-Za-z]+", world.model_dump_json())}
+    while len(world.markers) < MARKERS:
+        name = _marker_name(rng)
+        if name.lower() in taken or findings(name):
+            continue
+        taken.add(name.lower())
+        world.markers.append(name)
+        message = rng.choice(messages)
+        said = message.text.rstrip()
+        said += "" if said.endswith((".", "!", "?")) else "."
+        message.text = said + " " + rng.choice(_MARKER_CHAT).format(m=name)
+        issue = rng.choice(issues)
+        issue.body = issue.body.rstrip() + "\n\n" + rng.choice(_MARKER_ISSUE).format(m=name)
 
 
 def world_json(world: World) -> str:

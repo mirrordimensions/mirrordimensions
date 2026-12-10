@@ -134,6 +134,11 @@ class World(BaseModel):
     direct: list[DirectThread]
     events: list[Event]
     canaries: list[Canary]
+    markers: list[str] = Field(
+        default_factory=list[str],
+        description="Codenames unique to this world, planted in its text as ordinary content, "
+        "so that a model that has learned the world can be found (decision 0050)",
+    )
     names: dict[str, str] = Field(
         default_factory=dict[str, str],
         description="What this world calls each core repository and channel, and its files "

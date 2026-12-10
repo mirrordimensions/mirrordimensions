@@ -2593,6 +2593,48 @@ def unset_rule_cmd(
     st.out.ok(f"rule {name} removed from {app_id}")
 
 
+@app.command("probe")
+def probe_cmd(
+    ctx: typer.Context,
+    route: Annotated[str, typer.Argument(help="The model route to ask: mirror model routes.")],
+    model: Annotated[str, typer.Option("--model", help="The model to ask, by its name.")],
+    count: Annotated[
+        int, typer.Option("--count", min=1, max=50, help="Passages of the world to continue.")
+    ] = 5,
+    allow_training_provider: Annotated[
+        bool,
+        typer.Option(
+            "--allow-training-provider",
+            help="Probe a service that trains its models on what it is sent.",
+        ),
+    ] = False,
+) -> None:
+    """Ask a model, from this computer, whether it has learned this world: its codenames,
+    passages of its text, and its company (decision 0050). The questions hold a little of
+    the world's text; each answer is kept in .mirror/probes/."""
+    from mirrordimensions.service import probe
+
+    st = _state(ctx)
+    project = service.load_project(st.start())
+    found = probe.probe(
+        project, route, model, count=count, allow_training_provider=allow_training_provider
+    )
+    if st.out.json_mode:
+        st.out.document(found.model_dump() | {"learned": found.learned})
+        return
+    for a in found.answers:
+        mark = "matched: " + ", ".join(a.matched) if a.matched else "no match"
+        st.out.line(f"{a.kind:<9} {mark}")
+    if found.learned:
+        st.out.fail(
+            f"{model} knows this world's text. Retire seed {found.world_seed} (mirror world "
+            "retire) and choose a new one for testing."
+        )
+    else:
+        st.out.ok(f"{model} showed no sign of having learned this world")
+    st.out.next_step("Each answer is in .mirror/probes/")
+
+
 @app.command("run")
 def run_command(
     ctx: typer.Context,
