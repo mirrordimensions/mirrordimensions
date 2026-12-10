@@ -53,7 +53,7 @@ from mirrordimensions.runner import coverage, evaluate, ledger, outside, scenari
 from mirrordimensions.service import agents as agents_svc
 from mirrordimensions.service import changes as changes_svc
 from mirrordimensions.service import constitution as constitution_svc
-from mirrordimensions.service import results, training
+from mirrordimensions.service import results, retired, training
 from mirrordimensions.service import world as world_svc
 from mirrordimensions.service.engine_use import engine_in_use
 from mirrordimensions.service.sandbox import (
@@ -150,6 +150,8 @@ def run(
             "Its onboarding is not finished.",
             f"Run: mirror agent new --resume {agent_name}",
         )
+    # A retired seed's runs may be published: its world is not tested again (decision 0050).
+    retired.refuse_if_retired(project, _manifest(project).company.seed)
     # Refused before anything starts when the model's maker trains on what it is sent
     # (decision 0050). A remote agent's model is its platform's, not a route of the world.
     route = next((m for m in _manifest(project).models if m.name == agent.model), None)
