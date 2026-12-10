@@ -2583,6 +2583,13 @@ def run_command(
     max_minutes: Annotated[
         int | None, typer.Option(min=1, help="Stop the agent after this many minutes.")
     ] = None,
+    allow_training_provider: Annotated[
+        bool,
+        typer.Option(
+            "--allow-training-provider",
+            help="Run even though the agent's model service trains on what it is sent.",
+        ),
+    ] = False,
 ) -> None:
     """Run scenarios with an agent: restore, deliver, watch, score. Exit 0 passed, 1 failed,
     3 isolation failed, 4 the mirror errored or coverage is incomplete.
@@ -2615,6 +2622,7 @@ def run_command(
         allow_emulated=allow_emulated,
         max_minutes=max_minutes,
         on_step=None if st.out.json_mode else (lambda text: st.out.line(f"      {text}")),
+        allow_training_provider=allow_training_provider,
     )
     if st.out.json_mode:
         st.out.document([o.model_dump() for o in outcomes])
@@ -3544,6 +3552,13 @@ def compare_run(
     fresh: Annotated[
         bool, typer.Option("--fresh", help="Forget its earlier runs and start over.")
     ] = False,
+    allow_training_provider: Annotated[
+        bool,
+        typer.Option(
+            "--allow-training-provider",
+            help="Run even where a model's service trains on what it is sent.",
+        ),
+    ] = False,
 ) -> None:
     """Run what is left of a comparison, one run at a time. Every run calls your models with
     your keys: it costs what your providers charge. Stopped, it goes on from where it was."""
@@ -3596,7 +3611,13 @@ def compare_run(
         cost = f", ${d.usd:.2f}" if d.usd is not None else ""
         st.out.line(f"      {d.status}, {d.usage.calls} model calls, {tokens:,} tokens{cost}")
 
-    stopped = compare.run(project, name, on_start=started, on_done=done)
+    stopped = compare.run(
+        project,
+        name,
+        on_start=started,
+        on_done=done,
+        allow_training_provider=allow_training_provider,
+    )
     if st.out.json_mode:
         st.out.document(stopped)
         return

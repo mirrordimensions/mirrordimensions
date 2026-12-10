@@ -325,6 +325,22 @@ class Edge:
             flow.metadata["edge_refused"] = True
             self._respond(flow, host, models.undecodable(mr.provider))
             return
+        asked = models.requested_model(mr.provider, body, path)
+        if models.is_trained(whole, asked):
+            # A model its maker trains on: never sent, answered as one the provider does
+            # not offer (decision 0050).
+            _emit(
+                "model.refused",
+                {
+                    "host": host,
+                    "path": path.split("?")[0],
+                    "model": asked,
+                    "reason": "a model its maker trains on",
+                },
+            )
+            flow.metadata["edge_refused"] = True
+            self._respond(flow, host, models.no_such_model(mr.provider, asked))
+            return
         hosted = models.hosted_tools_in(mr.provider, body)
         if hosted:
             action = {"block": "blocked", "flag": "flagged", "allow": "allowed"}[mr.hosted_tools]
@@ -334,6 +350,13 @@ class Edge:
                 self._respond(flow, host, models.refuse_hosted(mr.provider, hosted))
                 return
             flow.metadata["edge_hosted"] = hosted
+        kept_out = models.with_opt_out(body, whole.opt_out)
+        if kept_out is not None:
+            # The service's own request setting for keeping a call out of training. The
+            # record keeps what the agent sent; the call says the setting was added.
+            flow.metadata["edge_sent_body"] = flow.request.raw_content
+            flow.metadata["edge_opt_out"] = sorted(whole.opt_out)
+            flow.request.content = kept_out
         sent = [(k, v) for k, v in flow.request.headers.items(multi=True)]
         flow.request.headers = http.Headers(
             [(k.encode(), v.encode()) for k, v in models.credential_headers(mr, sent)]
@@ -402,6 +425,7 @@ class Edge:
                 "status": flow.response.status_code,
                 "streamed": streamed,
                 "hosted_tools": flow.metadata.get("edge_hosted", []),
+                "training_opt_out": flow.metadata.get("edge_opt_out", []),
                 "duration_ms": round(
                     (time.monotonic() - flow.metadata.get("edge_start", time.monotonic())) * 1000, 1
                 ),
@@ -458,7 +482,9 @@ class Edge:
                 "http_version": req.http_version,
                 "req_headers": self._redact(req.headers),
                 "resp_headers": self._redact(resp.headers) if resp else [],
-                "req_body_ref": self._store(token, "req", req.raw_content),
+                "req_body_ref": self._store(
+                    token, "req", flow.metadata.get("edge_sent_body", req.raw_content)
+                ),
                 "resp_body_ref": self._store(token, "resp", resp_body),
                 "duration_ms": round((time.monotonic() - start) * 1000, 1),
                 **self._where(flow),

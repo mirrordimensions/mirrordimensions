@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from docker.errors import DockerException
 
 from mirrordimensions import __version__
+from mirrordimensions.catalog import models as model_services
 from mirrordimensions.config.manifest import Manifest
 from mirrordimensions.engine.docker_api import ContainerSpec, Docker
 from mirrordimensions.errors import MirrorError
@@ -164,6 +165,10 @@ class ModelPlan:
     # each one's entry as the provider's own model API gave it (decision 0048).
     listed: list[str] = field(default_factory=list[str])
     entries: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    # What the catalog says of the service's training (decision 0050): models it trains
+    # on, which the gateway refuses, and its request setting for keeping calls out.
+    trained: list[str] = field(default_factory=list[str])
+    opt_out: dict[str, object] = field(default_factory=dict[str, object])
 
     @property
     def scheme(self) -> str:
@@ -317,6 +322,8 @@ def plan_from(manifest: Manifest, root: Path | None = None) -> Plan:
                 credential_env=m.credential.from_env if m.credential else None,
                 key_scheme=m.credential.scheme if m.credential else None,
                 upstream=m.upstream,
+                trained=list(model_services.training_for(m.provider, m.host).trained_models),
+                opt_out=dict(model_services.training_for(m.provider, m.host).request),
             )
             for m in manifest.models
         ],
@@ -377,6 +384,8 @@ def routes_json(plan: Plan, secrets: list[str]) -> bytes:
                 ),
                 "sni": model.host,
                 **({"listed": model.entries} if model.entries else {}),
+                **({"trained": model.trained} if model.trained else {}),
+                **({"opt_out": model.opt_out} if model.opt_out else {}),
             },
         }
     redact = [*secrets, *(m.credential for m in plan.models if m.credential)]

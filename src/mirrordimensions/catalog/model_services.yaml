@@ -16,6 +16,13 @@ services:
     checked: "2026-11-30"
     sources: ["https://platform.claude.com/docs/en/api/overview"]
     notes: "Needs the anthropic-version header, which Anthropic's clients send."
+    training:
+      status: opt-in
+      account: "API calls are not used for training unless you choose to share them. Feedback you send on a call (thumbs up or down, bug reports) may be. Zero data retention is available to organisations by agreement."
+      checked: "2026-12-09"
+      sources:
+        - "https://www.anthropic.com/legal/commercial-terms"
+        - "https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training"
   - id: openai
     name: "OpenAI"
     api: openai
@@ -26,6 +33,13 @@ services:
     key_prefix: sk-proj-
     checked: "2026-11-30"
     sources: ["https://developers.openai.com/api/reference/overview"]
+    training:
+      status: opt-in
+      account: "API data is not used for training unless the organisation opts in to share it (Settings, Organization, Data controls). The request field store keeps data longer but is not training. Zero data retention is available by approval."
+      checked: "2026-12-09"
+      sources:
+        - "https://developers.openai.com/api/docs/guides/your-data"
+        - "https://openai.com/enterprise-privacy/"
   - id: mistral
     name: "Mistral AI"
     api: openai
@@ -75,6 +89,14 @@ services:
     key_prefix: sk-or-v1-
     checked: "2026-11-30"
     sources: ["https://openrouter.ai/docs/api-reference/overview", "https://openrouter.ai/docs/api-reference/authentication"]
+    training:
+      status: account
+      request: {provider: {data_collection: deny}}
+      account: "Each request asks to be routed only to providers that do not collect data. In Settings, Privacy, also turn off providers that may train on your data, for paid and free models. OpenRouter's own use of prompts is in its privacy policy, not read here."
+      checked: "2026-12-09"
+      sources:
+        - "https://openrouter.ai/docs/features/privacy-and-logging"
+        - "https://openrouter.ai/docs/features/provider-routing"
   - id: groq
     name: "Groq"
     api: openai
@@ -196,6 +218,12 @@ services:
     checked: "2026-11-30"
     sources: ["https://aistudio.google.com/api-reference/generate-content", "https://aistudio.google.com/docs/api-key", "https://aistudio.google.com/docs/openai"]
     notes: "Gemini's own API (generateContent, streamGenerateContent, countTokens and the embedding methods) and its OpenAI-compatible endpoint, which Google calls beta. Google's newer interactions endpoint is not forwarded yet."
+    training:
+      status: account
+      account: "Unpaid use is used to improve Google's products and may be read by human reviewers. Use a key from a Cloud project with billing turned on: paid use is not."
+      checked: "2026-12-09"
+      sources:
+        - "https://aistudio.google.com/docs/terms"
   - id: azure-openai
     name: "Azure OpenAI (v1 API)"
     api: openai
@@ -461,3 +489,20 @@ services:
     checked: "2026-11-30"
     sources: ["https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference"]
     notes: "The older API, one route for each deployment: a request carries api-version in its address, which is passed on as sent. Prefer azure-openai (the v1 API) where your resource offers it. Give your resource's host with --host and the deployment's path with --base-path."
+  - id: meta
+    name: "Meta (Muse)"
+    api: openai
+    host: "api.meta.ai"
+    base_path: "/v1"
+    scheme: bearer
+    key_env: META_API_KEY
+    checked: "2026-12-09"
+    sources: ["https://dev.meta.ai/docs/muse-code/auth"]
+    notes: "Muse Code calls the Responses API here (POST /v1/responses)."
+    training:
+      status: opt-in
+      trained_models: ["*-contributor"]
+      account: "Meta may train on what is sent to its Contributor Services: the models named -contributor, and Muse Code's contributor mode (turn it off with --contributor-mode off). The standard models are not trained on."
+      checked: "2026-12-09"
+      sources:
+        - "https://dev.meta.ai/legal/terms-of-service"

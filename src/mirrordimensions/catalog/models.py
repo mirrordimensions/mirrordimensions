@@ -18,9 +18,10 @@ OpenAI-compatible endpoint with an access token); their signed and older APIs ar
 
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 from functools import cache
 from importlib.resources import files
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from ruamel.yaml import YAML
@@ -45,6 +46,35 @@ class Also(BaseModel, extra="forbid"):
     scheme: Literal["bearer", "x-api-key", "x-goog-api-key"] | None = None
 
 
+TrainingStatus = Literal["no", "opt-in", "account", "yes", "unknown"]
+
+
+class Training(BaseModel, extra="forbid"):
+    """Whether a service trains its models on what it is sent (decision 0050).
+
+    `no`: never, by its terms. `opt-in`: only if the account opts in. `account`: depends
+    on the account's plan or settings. `yes`: by default. `unknown`: its terms have not
+    been read here yet.
+    """
+
+    status: TrainingStatus = "unknown"
+    # Models of the service that are trained on when its others are not, by name pattern
+    # (fnmatch, case ignored). The gateway refuses them.
+    trained_models: list[str] = Field(default_factory=list[str])
+    # Added to every inference request's JSON body: the service's own setting for keeping
+    # a request out of training. Merged over what the agent sent.
+    request: dict[str, Any] = Field(default_factory=dict[str, Any])
+    # What a developer turns off or checks in their account.
+    account: str = ""
+    checked: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    sources: list[str] = Field(default_factory=list[str])
+
+    def trains(self, model: str) -> bool:
+        """Whether this model is one the service trains on when others are not."""
+        name = model.strip().lower()
+        return any(fnmatchcase(name, p.lower()) for p in self.trained_models)
+
+
 class Service(BaseModel, extra="forbid"):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     name: str
@@ -66,6 +96,7 @@ class Service(BaseModel, extra="forbid"):
     checked: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     sources: list[str] = Field(min_length=1)
     notes: str = ""
+    training: Training = Field(default_factory=Training)
 
     def route(
         self,
@@ -147,3 +178,15 @@ def by_host(host: str) -> Service | None:
         if service.host and service.host == host.lower():
             return service
     return None
+
+
+SELF_HOSTED = Training(status="no", account="The model runs on a server of your own.")
+
+
+def training_for(provider: str, host: str) -> Training:
+    """The training terms for a route: the catalog's for its host, `no` for a model on a
+    server of the developer's own, and `unknown` for a host the catalog does not list."""
+    if provider == "self-hosted":
+        return SELF_HOSTED
+    service = by_host(host)
+    return service.training if service is not None else Training()

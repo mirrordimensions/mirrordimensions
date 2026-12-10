@@ -246,7 +246,13 @@ class _Outcome:
 
 def _runner(world: Project, calls: list[tuple[str, str, Agent]], isolation: str = "full") -> Any:
     def run_one(
-        _project: Project, scenario: str, agent_name: str, *, agent: Agent, on_start: Any
+        _project: Project,
+        scenario: str,
+        agent_name: str,
+        *,
+        agent: Agent,
+        on_start: Any,
+        allow_training_provider: bool = False,
     ) -> list[Any]:
         run_id = f"r_{len(calls) + 1:010d}"
         calls.append((scenario, agent_name, agent))
@@ -432,3 +438,38 @@ def test_cache_writes_are_counted_and_priced(tmp_path: Path) -> None:
         update={"price": Price(input=2, output=10, cached_input=0.1, cache_write=4)}
     )
     assert compare.cost(used, priced) == 2 + 0.1 + 4 + 10
+
+
+def test_check_warns_of_a_model_service_that_may_train_on_the_world(world: Project) -> None:
+    """Decision 0050: Anthropic trains only if the account opts in, so says nothing; the
+    catalog has not read Fireworks' terms, so it warns. Warnings do not stop a run."""
+    report = compare.check(world, "pair")
+    assert report.ok
+    said = [f for f in report.findings if "trains" in f.what or "has not been checked" in f.what]
+    assert [f.where.rsplit(".", 1)[-1] for f in said] == ["kimi"]
+    assert said[0].severity == "warning"
+
+
+def test_the_gateway_is_told_each_service_s_training_terms(world: Project) -> None:
+    """Decision 0050: a model Meta trains on is refused at the gateway and not offered in
+    the world's list; OpenRouter's calls carry its request setting for keeping data out."""
+    import json as _json
+
+    from mirrordimensions.network.sandbox import routes_json
+
+    onboard.add_model_route(world, "cloud", service="meta")
+    onboard.add_model_route(world, "cloud", service="openrouter")
+    text = FILE.replace("route: fireworks", "route: meta").replace(
+        "accounts/fireworks/models/kimi-k3p1", "muse-spark-1.3-contributor"
+    )
+    (world.root / "comparisons" / "pair.yaml").write_text(text, encoding="utf-8")
+    plan = world_plan(world)
+    meta = next(m for m in plan.models if m.name == "meta")
+    assert meta.trained == ["*-contributor"]
+    assert "muse-spark-1.3-contributor" not in meta.listed
+    for model in plan.models:
+        model.ip, model.port = "203.0.113.9", 443  # resolved, as just before the gateway starts
+    config = _json.loads(routes_json(plan, []))["routes"]
+    assert config["api.meta.ai"]["model"]["trained"] == ["*-contributor"]
+    assert config["openrouter.ai"]["model"]["opt_out"] == {"provider": {"data_collection": "deny"}}
+    assert "opt_out" not in config["api.anthropic.com"]["model"]
