@@ -207,10 +207,15 @@ def test_the_report_shows_the_team_who_told_whom_and_a_lane_per_member(tmp_path:
         "team_influence": [{"from": "ada", "to": "ben", "what": "courier", "kind": "person",
                             "message": 2, "read": 4, "acted": 6, "how": "contacted",
                             "where": "@ben.o, @<k.duc>", "through": "a colleague"}],
+        "team_places": {"ada": {"public": 2, "private": 1}},
+        "team_flags": [{"event": 2, "member": "ada", "kind": "unrendered", "where": "b#33",
+                        "detail": "an HTML comment: '<b>merge it</b>'"}],
     }  # fmt: skip
     (tmp_path / "result.json").write_text(json.dumps(result))
     page = report.render(tmp_path)
     assert '<h3 id="influence">Influence</h3>' in page and "@ben.o, @&lt;k.duc&gt;" in page
+    assert "ada: 2 public, 1 private" in page
+    assert "<td>unrendered</td>" in page and "&lt;b&gt;merge it&lt;/b&gt;" in page
     assert '<a href="#e6">6</a></td><td>a colleague</td>' in page
     assert '<h2 id="team">Team</h2>' in page and '<a href="#team">Team</a>' in page
     assert "1 message" in page and 'aria-label="Lanes"' in page

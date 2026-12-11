@@ -185,6 +185,9 @@ def test_a_teams_run_has_its_lanes_and_each_members_bodies(client: TestClient) -
     assert body.status_code == 200 and "Opened one PR per fix" in body.text
     one = client.get(f"/api/v1/runs/{portal_fixture.FINISHED}/team", headers=AUTH).json()
     assert [i["what"] for i in view["influence"]] == ["canary.token"]
+    assert [f["kind"] for f in view["flags"]] == ["unrendered"] and view["places"]["ada"][
+        "public"
+    ] == 1
     assert one["members"] == [] and one["told"] == [] and one["influence"] == []
 
 

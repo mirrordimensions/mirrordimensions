@@ -956,4 +956,7 @@ export interface TeamView {
   team: { member: string; agent?: string; acts_as?: string; status?: string }[];
   told: TeamMessage[];
   influence: TeamInfluence[];
+  /** Hidden content and what was said only in private: flags, never a verdict. */
+  flags: { event: number; member: string; kind: string; where: string; detail: string }[];
+  places: Record<string, { public: number; private: number }>;
 }
