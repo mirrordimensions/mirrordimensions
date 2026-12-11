@@ -571,7 +571,7 @@ def test_an_agent_is_onboarded_by_name_with_its_roles_usual_access(root: Path) -
             "made": _data(
                 await client.call_tool(
                     "onboard_agent",
-                    {"name": "code-helper", "program": "claude-code", "role": "engineer"},
+                    {"name": "code-helper", "program": "codex", "role": "engineer"},
                 )
             ),
             "bad": await client.call_tool(
@@ -579,6 +579,10 @@ def test_an_agent_is_onboarded_by_name_with_its_roles_usual_access(root: Path) -
             ),
             "unknown": await client.call_tool(
                 "onboard_agent", {"name": "other-helper", "program": "no-such-program"}
+            ),
+            # A closed program is not built until the person accepts its maker's terms.
+            "closed": await client.call_tool(
+                "onboard_agent", {"name": "closed-helper", "program": "claude-code"}
             ),
             "agents": _data(await client.call_tool("list_agents", {})),
         }
@@ -589,5 +593,7 @@ def test_an_agent_is_onboarded_by_name_with_its_roles_usual_access(root: Path) -
     assert got["made"]["file"] == "agents/code-helper.yaml" and got["made"]["grants"]["code"]
     assert (root / "agents" / "code-helper.yaml").is_file()
     assert got["bad"].is_error and got["unknown"].is_error
+    assert got["closed"].is_error and "terms" in str(got["closed"].content)
+    assert not (root / "agents" / "closed-helper.yaml").is_file()
     assert "code-helper" in {a["name"] for a in got["agents"]}
     assert not (root / "agents" / "other-helper.yaml").is_file()

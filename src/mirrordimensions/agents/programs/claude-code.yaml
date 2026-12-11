@@ -4,11 +4,40 @@ title: Claude Code
 maker: Anthropic
 order: 1
 detect: [claude, --version]
+# Terms read 2026-12-11 (decision 0049, the owner's conditions of 2026-12-09).
+closed:
+  licence: 'Its licence reads "All rights reserved"; it is used under Anthropic''s Commercial Terms of Service.'
+  terms:
+    - title: Commercial Terms of Service
+      url: https://www.anthropic.com/legal/commercial-terms
+      updated: "2025-06-17"
+      read: "2026-12-11"
+    - title: Usage Policy
+      url: https://www.anthropic.com/legal/aup
+      updated: "2026-12-08"
+      read: "2026-12-11"
+    - title: Claude Code, legal and compliance
+      url: https://code.claude.com/docs/en/legal-and-compliance
+      read: "2026-12-11"
+  training: Anthropic's Commercial Terms (B) say it may not train models on customer content from its services. A world calls the model with your API key, under those terms.
+  publishing: The terms read do not mention publishing benchmarks or evaluations. The project asks Anthropic before it publishes results that include Claude Code.
+  note: Its legal page says it must be installed and run as published, unmodified; the recipe installs the program Anthropic publishes for the processor, unchanged.
 sealed:
   status: verified
   runs: once
   base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
-  install: npm install -g --prefix /opt/tools "@anthropic-ai/claude-code@2.1.333"
+  # Its native program for the engine's processor, as published, checked against the
+  # checksum pinned here, put where its npm package's own installer would copy it.
+  download:
+    amd64:
+      - file: claude-native.tgz
+        url: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.333.tgz
+        sha256: d00457a3653e5ddb2b0f72a08e0ef5ee552ba52f1cdb67c65495f277b669e318
+    arm64:
+      - file: claude-native.tgz
+        url: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.333.tgz
+        sha256: e4f1ff3582114f9a97e7cfc53372b48d9c73684d1a42ba58eb61f9c7fcda7c3d
+  install: tar -xzf /tmp/download/claude-native.tgz -C /tmp/download && mkdir -p /opt/tools/bin && install -m 0755 /tmp/download/package/claude /opt/tools/bin/claude
   providers: [anthropic]
   model: {anthropic: sonnet}
   env:

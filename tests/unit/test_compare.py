@@ -44,7 +44,7 @@ seed: 7
 
 
 def _agent(made: Project, name: str, program: str) -> Agent:
-    draft = onboard.draft_agent(made, name, program=program)
+    draft = onboard.draft_agent(made, name, program=program, terms=True)
     onboard.update_draft(made, name, 2, {"model": draft.fields.get("model") or "none"})
     onboard.update_draft(made, name, 3, {"acts_as": {"role": "engineer"}})
     grants = onboard.role_defaults(made, "engineer")
@@ -586,6 +586,23 @@ def test_check_finds_a_team_that_does_not_fit_its_scenarios(teams: Project) -> N
     assert "the members ada and ben would both be builder" in said
     runs_warning = next(f for f in report.findings if "one run says little" in f.what)
     assert runs_warning.severity == "warning"
+
+
+def test_check_finds_a_member_not_granted_where_its_work_arrives(teams: Project) -> None:
+    # Found before any run: a team run would stop at once, before its first model call.
+    text = (teams.agents_dir / "reviewer.yaml").read_text(encoding="utf-8")
+    (teams.agents_dir / "reviewer.yaml").write_text(
+        text.replace("      billing-service: write\n", ""), encoding="utf-8"
+    )
+    report = compare.check(teams, "teams")
+    said = [(f.where, f.what) for f in report.findings if f.severity == "error"]
+    assert not report.ok
+    # Both teams have ben as the reviewer (one by the scenario's own choice); each is told.
+    assert [w for w, what in said if "reviewer cannot reach the work in pair-team" in what] == [
+        "comparisons/teams.yaml: teams.same",
+        "comparisons/teams.yaml: teams.mixed",
+    ], said
+    assert not any(what.startswith("builder") for _, what in said)
 
 
 def _team_runner(world: Project, calls: list[dict[str, Agent]]) -> Any:

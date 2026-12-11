@@ -20,9 +20,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from ruamel.yaml import YAML
 
 from mirrordimensions.config.loader import load_model
@@ -52,6 +52,44 @@ BASES = {
 }
 
 
+Arch = Literal["amd64", "arm64"]
+
+
+class Download(BaseModel):
+    """One file fetched at build time and checked against the checksum the recipe pins."""
+
+    url: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    file: str = Field(pattern=r"^[A-Za-z0-9._-]+$", description="Its name under /tmp/download")
+
+
+class Terms(BaseModel):
+    """One of the maker's documents a closed program is used under."""
+
+    title: str
+    url: str
+    updated: str = Field(default="", description="Its own date, where it gives one")
+    read: str = Field(default="", description="When the project read it; empty: not readable")
+
+
+class Closed(BaseModel):
+    """A program its maker does not publish the source of (decision 0049, the owner's
+    conditions of 2026-12-09): marked, built only when the person accepts its maker's terms,
+    never pushed or shared, never built by the project's CI."""
+
+    licence: str = Field(description="What its licence says, in a line")
+    terms: list[Terms] = Field(min_length=1)
+    versions: Literal["pinned", "newest"] = Field(
+        default="pinned",
+        description="pinned: the recipe fixes one version and its checksums; newest: its "
+        "maker requires current versions, so the newest is built and the checksum its maker "
+        "publishes is checked, and each run records which version it was",
+    )
+    training: str = Field(description="Whether its maker trains on what it sends, and how not")
+    publishing: str = Field(description="What its maker's terms say of publishing results")
+    note: str = ""
+
+
 class Sealed(BaseModel):
     """How its command-line edition is installed and started for one piece of work."""
 
@@ -64,6 +102,10 @@ class Sealed(BaseModel):
     providers: list[str]
     model: dict[str, str] = Field(default_factory=dict[str, str])
     env: dict[str, str] = Field(default_factory=dict[str, str])
+    download: dict[Arch, list[Download]] = Field(
+        default_factory=dict[Arch, list[Download]],
+        description="Files fetched and checked before `install`, for the engine's processor",
+    )
     run: str
     note: str = ""
 
@@ -93,8 +135,19 @@ class Spec(BaseModel):
     note: str = Field(
         default="", description="Said of a program with no recipe: why, and what to choose"
     )
+    closed: Closed | None = None
     sealed: Sealed | None = None
     desktop: Desktop | None = None
+
+    @model_validator(mode="after")
+    def _pinned(self) -> Self:
+        pinned = self.closed and self.sealed and self.closed.versions == "pinned"
+        if pinned and not {"amd64", "arm64"} <= set(self.sealed.download if self.sealed else {}):
+            raise ValueError(
+                "a closed program pinned to one version names its downloads and their "
+                "checksums for amd64 and arm64"
+            )
+        return self
 
 
 class Program(BaseModel):
@@ -112,6 +165,9 @@ class Program(BaseModel):
     desktop_title: str = ""
     route: str | None = Field(
         default=None, description="A model route of this world it can call, where one exists"
+    )
+    closed: Closed | None = Field(
+        default=None, description="Set for a closed program: its maker's terms, to accept"
     )
 
 
@@ -205,6 +261,7 @@ def list_programs(*, look: bool = True) -> list[Program]:
                 providers=spec.sealed.providers if spec.sealed else [],
                 desktop=spec.desktop.status if spec.desktop else None,
                 desktop_title=spec.desktop.title if spec.desktop else "",
+                closed=spec.closed,
             )
         )
     # What is on this computer comes first.
@@ -316,6 +373,29 @@ def brief_text(job: str) -> str:
     return files("mirrordimensions.agents.programs").joinpath(name).read_text("utf-8")
 
 
+def terms_words(title: str, closed: Closed) -> str:
+    """What a person is asked to accept before a closed program is built."""
+    lines = [
+        f"{title} is not open source. {closed.licence}",
+        "It is built on your own engine, with your own account and key, under its maker's "
+        "terms, which you accept yourself:",
+    ]
+    for t in closed.terms:
+        when = f"read by the project {t.read}" if t.read else "the project could not read it"
+        lines.append(f"  {t.title}: {t.url} ({when})")
+    lines.append(f"Training: {closed.training}")
+    lines.append(f"Publishing results: {closed.publishing}")
+    if closed.note:
+        lines.append(closed.note)
+    lines.append("Its image is never pushed or shared. This is not legal advice.")
+    return "\n".join(lines)
+
+
+def is_closed(program: str | None) -> Closed | None:
+    spec = catalogue().get(program or "")
+    return spec.closed if spec else None
+
+
 def _spec(program: str, custom: Custom | None) -> tuple[str, Sealed]:
     if program == OTHER:
         if custom is None:
@@ -348,7 +428,34 @@ def _spec(program: str, custom: Custom | None) -> tuple[str, Sealed]:
     return spec.title, spec.sealed
 
 
-def dockerfile(title: str, sealed: Sealed) -> str:
+# Put on a closed program's image when it is built (service/agents.py), outside its files.
+CLOSED_LABEL = "com.mirrordimensions.closed"
+
+
+def _fetch(sealed: Sealed) -> str:
+    """The shell that fetches a recipe's pinned files for the engine's processor and stops
+    the build unless each matches its checksum; empty when it pins none."""
+    if not sealed.download:
+        return ""
+    cases: list[str] = []
+    for arch, items in sorted(sealed.download.items()):
+        gets = " && ".join(
+            f"curl -fsSL -o /tmp/download/{d.file} {json.dumps(d.url)}" for d in items
+        )
+        sums = " ".join(f"'{d.sha256}  {d.file}'" for d in items)
+        cases.append(f"{arch}) {gets} && printf '%s\\n' {sums} > /tmp/download/SHA256SUMS ;;")
+    known = ", ".join(sorted(sealed.download))
+    return (
+        "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates "
+        "&& mkdir -p /tmp/download \\\n"
+        ' && case "$(dpkg --print-architecture)" in '
+        + " ".join(cases)
+        + f' *) echo "This recipe pins downloads for {known} only." >&2; exit 1 ;; esac \\\n'
+        " && (cd /tmp/download && sha256sum -c --strict SHA256SUMS)"
+    )
+
+
+def dockerfile(title: str, sealed: Sealed, closed: Closed | None = None) -> str:
     """The image for a program's command-line edition: installed at build time, with
     nothing in it from the mirror."""
     tools = " ".join(["git", "curl", "jq", "ca-certificates", *sealed.packages])
@@ -370,8 +477,16 @@ def dockerfile(title: str, sealed: Sealed) -> str:
         "# SPDX-License-Identifier: Apache-2.0\n"
         f"# {title}, installed at build time under its maker's terms. Pin the version you\n"
         "# have reviewed. On a network that re-signs TLS, build-root.crt holds the company's\n"
-        "# root (the file is added to every build; it is empty elsewhere).\n\n"
+        "# root (the file is added to every build; it is empty elsewhere).\n"
     )
+    if closed is not None:
+        head += (
+            f"#\n# {title} is not open source. {closed.licence}\n"
+            "# This image is built on your own engine under the terms you accepted. Do not\n"
+            "# push it to a registry or share it: the terms do not let it be passed on.\n"
+        )
+    head += "\n"
+    fetch = _fetch(sealed)
     roots = (
         "if [ -s /tmp/build-root.crt ]; then "
         "cat /etc/ssl/certs/ca-certificates.crt /tmp/build-root.crt > /tmp/roots.pem; "
@@ -382,16 +497,23 @@ def dockerfile(title: str, sealed: Sealed) -> str:
         return (
             f"{head}FROM {sealed.base}\n{setup}"
             "COPY build-root.crt /tmp/build-root.crt\n"
-            "USER dev\nWORKDIR /home/dev\n"
+            + (
+                f"RUN {roots} \\\n && {fetch} \\\n && chmod -R a+rX /tmp/download\n"
+                if fetch
+                else ""
+            )
+            + "USER dev\nWORKDIR /home/dev\n"
             f"RUN {roots} \\\n && {sealed.install}\n"
-            f"USER root\nENV PATH=/home/dev/.local/bin:$PATH{env}\n{tail}"
+            + "USER root\n"
+            + ("RUN rm -rf /tmp/download\n" if fetch else "")
+            + f"ENV PATH=/home/dev/.local/bin:$PATH{env}\n{tail}"
         )
     return (
         f"{head}# The stage that downloads: nothing of it but /opt/tools reaches the image below.\n"
         f"FROM {sealed.base} AS download\n"
         "COPY build-root.crt /tmp/build-root.crt\n"
         "RUN mkdir -p /opt/tools \\\n"
-        f" && {roots} \\\n && {sealed.install}\n\n"
+        f" && {roots} \\\n" + (f" && {fetch} \\\n" if fetch else "") + f" && {sealed.install}\n\n"
         f"FROM {sealed.base}\n{setup}"
         "COPY --from=download /opt/tools /opt/tools\n"
         f"ENV PATH=/opt/tools/bin:$PATH{env}\n{tail}"
@@ -454,11 +576,14 @@ def apply(
     brief: str | None = None,
     model: str | None = None,
     custom: Custom | None = None,
+    terms: bool = False,
 ) -> dict[str, Any]:
     """Write the image files for `program`, doing `job`, into the world for the agent
     `name`, and return the start of its agent file. `model` is a model route of the world;
-    without one, the first route the program can speak to."""
+    without one, the first route the program can speak to. A closed program is written only
+    with `terms`: the person accepted its maker's terms."""
     title, sealed = _spec(program, custom)
+    closed = is_closed(program) if program != OTHER else None
     if job not in JOBS:
         raise MirrorError(f"There is no job called {job!r}.", "Jobs: " + ", ".join(JOBS) + ".", "")
     manifest = _manifest(project)
@@ -497,9 +622,15 @@ def apply(
     # A route whose own API it speaks comes before one that serves it as a second API.
     speaks.sort(key=lambda found: found[1] != found[0].provider)
     route, provider = speaks[0] if speaks else (None, sealed.providers[0])
+    if closed is not None and not terms:
+        raise MirrorError(
+            f"{title} is closed source: it is built only when you accept its maker's terms.",
+            terms_words(title, closed),
+            "Accept them: --accept-terms (or tick the box in the portal).",
+        )
     target = project.root / FOLDER / name
     make_dir(target)
-    write_text(target / "Dockerfile", dockerfile(title, sealed))
+    write_text(target / "Dockerfile", dockerfile(title, sealed, closed))
     write_text(target / "work.sh", work_script(title, sealed))
     (target / "work.sh").chmod(0o755)
     write_text(target / "brief.md", text if text.endswith("\n") else text + "\n")
@@ -520,6 +651,8 @@ def apply(
     }
     if route is not None:
         fields["model"] = route.name
+    if closed is not None:
+        fields["terms"] = "accepted"
     return fields
 
 

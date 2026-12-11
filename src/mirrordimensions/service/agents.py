@@ -458,10 +458,61 @@ def _root_left_in(docker: Docker, image: str, pem: str) -> str:
     return " ".join(done.output.split()) if done.exit_code == 0 else ""
 
 
+def _check_terms(agent: Agent) -> None:
+    """A closed program is built only where the person accepted its maker's terms
+    (decision 0049): an agent file written by hand is held to it too."""
+    from mirrordimensions.service import programs
+
+    closed = programs.is_closed(agent.program)
+    if closed is None or agent.terms == "accepted":
+        return
+    title = programs.catalogue()[agent.program or ""].title
+    raise MirrorError(
+        f"{agent.name} is {title}, which is closed source, and its maker's terms are not "
+        "accepted in its agent file.",
+        programs.terms_words(title, closed),
+        f"Accept them: add terms: accepted to agents/{agent.name}.yaml, or start it again "
+        "with mirror agent new --accept-terms.",
+    )
+
+
+def _labels(agent: Agent) -> dict[str, str] | None:
+    """A closed program's image is labelled as one, where the engine keeps it."""
+    from mirrordimensions.service import programs
+
+    return (
+        {programs.CLOSED_LABEL: agent.program or ""} if programs.is_closed(agent.program) else None
+    )
+
+
+def program_version(docker: Docker, agent: Agent) -> dict[str, str] | None:
+    """Which agent program the agent is and the version its image holds, asked of the
+    image in a container of its own with no network, before the run: a program built at
+    its newest version is compared by it (decision 0049). None for an agent not made from
+    a program."""
+    from mirrordimensions.service import programs
+
+    if not agent.program or agent.image is None or agent.mode == "remote":
+        return None
+    found = {"id": agent.program}
+    spec = programs.catalogue().get(agent.program)
+    if spec is None or not spec.detect:
+        return found
+    try:
+        done = docker.run(agent.image, spec.detect, network="none")
+    except Exception:  # noqa: BLE001 (the run goes on; the version is only not known)
+        return found
+    lines = done.output.strip().splitlines()
+    if done.exit_code == 0 and lines:
+        found["version"] = lines[0].strip()[:80]
+    return found
+
+
 def ensure_image(docker: Docker, agent: Agent) -> str | None:
     """Build the agent's image when it has a build folder; return the architecture it has."""
     assert agent.image is not None  # noqa: S101 (validated: hosted agents have an image)
     if agent.build is not None:
+        _check_terms(agent)
         folder = Path(agent.build)
         context = {
             p.relative_to(folder).as_posix(): p.read_bytes()
@@ -471,7 +522,7 @@ def ensure_image(docker: Docker, agent: Agent) -> str | None:
         company = outbound.load()
         context[BUILD_ROOT] = company.pem.encode()
         _ensure_base_images(docker, context.get("Dockerfile", b"").decode("utf-8", "replace"))
-        docker.build(context, agent.image)
+        docker.build(context, agent.image, labels=_labels(agent))
         held = ""
         for root in company.roots:
             held = held or _root_left_in(docker, agent.image, root.pem)

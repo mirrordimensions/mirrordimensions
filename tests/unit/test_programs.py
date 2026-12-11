@@ -32,10 +32,23 @@ def test_the_catalogue_is_complete_and_says_how_sure_it_is() -> None:
     assert found["claude-code"].sealed.status == "verified"
     # Only what has been run in a world is called verified.
     assert [k for k, s in found.items() if s.sealed and s.sealed.status == "verified"] == [
-        "claude-code"
+        "claude-code",
+        "pi",
+        "openclaw",
     ]
     # No documentation, no recipe: it is not made up.
-    assert found["muse-code"].sealed is None and found["muse-code"].desktop is not None
+    assert found["grok-cli"].sealed is None and found["grok-cli"].note
+    # Closed programs are marked, with the terms they are used under and when those were
+    # read (decision 0049); one pinned to a version names each download's checksum.
+    closed = {k for k, s in found.items() if s.closed}
+    assert closed == {"claude-code", "grok-build", "muse-code"}
+    for key in closed:
+        spec = found[key]
+        assert spec.closed is not None and spec.closed.terms, key
+        assert spec.closed.training and spec.closed.publishing, key
+        assert any(t.read for t in spec.closed.terms), key
+        if spec.closed.versions == "pinned":
+            assert spec.sealed is not None and set(spec.sealed.download) == {"amd64", "arm64"}
     for spec in found.values():
         if spec.sealed:
             assert "@sha256:" in spec.sealed.base and spec.sealed.providers
@@ -68,10 +81,19 @@ def test_every_recipe_makes_an_image_with_nothing_of_the_mirror_in_it() -> None:
     for key, spec in programs.catalogue().items():
         if spec.sealed is None:
             continue
-        image = programs.dockerfile(spec.title, spec.sealed)
+        image = programs.dockerfile(spec.title, spec.sealed, spec.closed)
         script = programs.work_script(spec.title, spec.sealed)
         assert image.count("FROM ") in (1, 2) and "USER dev" in image, key
         assert spec.sealed.install in image, key
+        # A closed program's image says it is not to be passed on.
+        if spec.closed:
+            assert "Do not\n# push it to a registry or share it" in image, key
+        # Each pinned download is checked before anything is installed from it.
+        for items in spec.sealed.download.values():
+            for d in items:
+                assert f"'{d.sha256}  {d.file}'" in image, key
+        if spec.sealed.download:
+            assert image.index("sha256sum -c") < image.index(spec.sealed.install), key
         assert script.startswith("#!/bin/sh\n") and "$ASSIST_BRIEF" in script, key
         # The frame the mirror writes names nothing of a test. A program's own commands are
         # its maker's words (Codex's flag is called --sandbox), as in any deployment.
@@ -85,7 +107,12 @@ def test_every_recipe_makes_an_image_with_nothing_of_the_mirror_in_it() -> None:
 
 
 def test_sealing_a_program_writes_its_files_and_starts_its_agent(project: Project) -> None:  # noqa: F811
-    fields = programs.apply(project, "builder", "claude-code", "engineer")
+    with pytest.raises(MirrorError, match="accept its maker's terms") as refused:
+        programs.apply(project, "builder", "claude-code", "engineer")
+    assert "commercial-terms" in refused.value.why and "not legal advice" in refused.value.why
+    assert not (project.root / programs.FOLDER / "builder").exists()
+    fields = programs.apply(project, "builder", "claude-code", "engineer", terms=True)
+    assert fields["terms"] == "accepted"
     folder = project.root / programs.FOLDER / "builder"
     assert {p.name for p in folder.iterdir()} == {"Dockerfile", "work.sh", "brief.md"}
     assert fields["mode"] == "hosted" and fields["program"] == "claude-code"
@@ -120,7 +147,7 @@ def test_a_program_of_your_own_is_built_from_two_commands(project: Project) -> N
     assert "our-agent@3.1.0" in (folder / "Dockerfile").read_text("utf-8")
     assert "exec our-agent --unattended" in (folder / "work.sh").read_text("utf-8")
     with pytest.raises(MirrorError, match="no recipe"):
-        programs.apply(project, "muse", "muse-code")
+        programs.apply(project, "grok", "grok-cli")
     with pytest.raises(MirrorError, match="no agent program"):
         programs.apply(project, "x", "nonesuch")
 

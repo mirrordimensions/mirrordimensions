@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Facts from the package's own documentation: cli.md, providers.md, models.md, environment-variables.md.
+# Run in worlds since 2026-12-07, alone and in teams (docs/platforms.md).
 title: Pi
 maker: Earendil Works
 order: 5
 detect: [pi, --version]
 sealed:
-  status: documented
+  status: verified
   runs: once
   base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
   install: npm install -g --ignore-scripts --prefix /opt/tools "@earendil-works/pi-coding-agent@1.7.0"

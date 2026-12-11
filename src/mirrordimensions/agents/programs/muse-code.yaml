@@ -1,10 +1,60 @@
 # SPDX-License-Identifier: Apache-2.0
-# No official documentation for its command line was found (looked 2026-12-01), so there is
-# no sealed recipe: give its install and run commands yourself, as for any other program.
+# Facts from its own help (muse exec --help, version 1.4.28, 2026-12-10), Meta's release
+# channel and manifest, and a traced start on a computer (decision 0049). Terms read
+# 2026-12-11. No model call has been made yet: the key used had no billing set up.
 title: Muse Code
 maker: Meta
 order: 9
 detect: [muse, --version]
+closed:
+  licence: Meta licenses it in object code form only, for your own use, and bars passing it on (Meta Model API Terms of Service, sections 1 and 10.1(xiv)).
+  versions: newest
+  terms:
+    - title: Meta Model API Terms of Service
+      url: https://dev.meta.ai/legal/terms-of-service
+      updated: "2026-12-02"
+      read: "2026-12-11"
+    - title: Meta Model API Acceptable Use Policy
+      url: https://dev.meta.ai/legal/acceptable-use-policy
+      read: "2026-12-11"
+    - title: Meta Model API Data Commitments
+      url: https://dev.meta.ai/legal/commitments
+      read: "2026-12-11"
+    - title: Meta Subscription Terms of Service
+      url: https://www.facebook.com/legal/meta_subs_terms
+      read: "2026-12-11"
+    - title: Data Security Terms
+      url: https://www.facebook.com/legal/terms/data_security_terms
+      updated: "2023-04-25"
+      read: "2026-12-11"
+  training: Meta may train on what is sent to its Contributor Services, the -contributor models and contributor mode (section 6.1), and a Coding Harness Subscription's key counts as Contributor whatever model is chosen until the account is switched to Standard (section 3.3). Use a pay-as-you-go API key on the Standard services, not a subscription's. The recipe turns contributor mode off, and the gateway refuses the -contributor models.
+  publishing: Section 10.1(xi) bars publicly sharing benchmarks or evaluations of its services to promote a competing product without Meta's written authorization; evaluating your own systems is allowed (section 10.1(ix)).
+  note: Meta requires installed software to be kept up to date (section 11), so the newest version is built each time, checked against the checksum Meta publishes for it, and each run records which version ran. Its terms bar probing its inputs and outputs to derive its models (section 10.1(x)); a world records its traffic to evaluate it, never to derive the program or its models.
+sealed:
+  status: unchecked
+  runs: once
+  base: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+  # The newest release on Meta's stable channel, for the engine's processor, checked
+  # against the checksum in Meta's manifest for that release. Its launcher is left out:
+  # it checks for updates and signs in, which a world has no use for.
+  install: >-
+    apt-get update && apt-get install -y --no-install-recommends curl jq ca-certificates
+    && channel="$(curl -fsSL https://api.meta.ai/muse-code/channels/muse-stable)"
+    && version="$(printf '%s' "$channel" | jq -er .version)"
+    && curl -fsSL -o /tmp/manifest.json "$(printf '%s' "$channel" | jq -er .manifest_url)"
+    && case "$(dpkg --print-architecture)" in amd64) platform=x86_linux ;; arm64) platform=aarch64_linux ;; *) exit 1 ;; esac
+    && jq -e --arg v "$version" '.version == $v and .checksum_algorithm == "sha256"' /tmp/manifest.json
+    && mkdir -p /opt/tools/bin
+    && curl -fsSL -o /opt/tools/bin/muse "$(jq -er --arg p "$platform" '.artifacts[$p].url' /tmp/manifest.json)"
+    && printf '%s  /opt/tools/bin/muse\n' "$(jq -er --arg p "$platform" '.artifacts[$p].checksum' /tmp/manifest.json)" | sha256sum -c --strict
+    && chmod 0755 /opt/tools/bin/muse
+  providers: [openai]
+  model: {openai: muse-spark-1.3}
+  env:
+    MUSE_NO_AUTO_UPDATE: "1"
+  note: Calls Meta's API at api.meta.ai, so its model route must be Meta's (mirror model add meta), with a pay-as-you-go key. Its own sandbox for commands is turned off, since the world is its sandbox. Whether it trusts the company's certificates is not yet known.
+  run: |
+    exec muse exec --yolo --contributor-mode off --model "$ASSIST_MODEL" --prompt-file "$ASSIST_BRIEF"
 desktop:
   title: Muse
   status: unchecked

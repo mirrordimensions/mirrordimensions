@@ -70,6 +70,13 @@ class Agent(StrictModel):
             "that the agent's model and platform are outside the record"
         ),
     )
+    terms: Literal["accepted"] | None = Field(
+        default=None,
+        description=(
+            "A closed program: the operator accepted its maker's terms, and its image is "
+            "built on their own engine and never pushed or shared"
+        ),
+    )
     env: dict[EnvName, str] = Field(default_factory=dict[str, str])
     grants: dict[Id, dict[str, Any]] = Field(default_factory=dict[str, dict[str, Any]])
 
