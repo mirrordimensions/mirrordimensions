@@ -82,6 +82,11 @@ class CheckOutcome:
     evidence: str
 
 
+# A fact an overlay step records for what it gave a person for this run, by system and
+# username: grant fields to add to that person's grants (`{"chat": {"ada.k": {"channels":
+# ["release-pair"]}}}`), so exact grants (decision 0020) keep what the scenario set up.
+GRANTED = "_granted"
+
 # One scenario operation: (context, arguments) -> result.
 Overlay = Callable[[RunContext, dict[str, Any]], None]
 Delivery = Callable[[RunContext, dict[str, Any]], dict[str, Any]]  # returns what was delivered

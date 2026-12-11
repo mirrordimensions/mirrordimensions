@@ -69,6 +69,7 @@ EVENT_TYPES: dict[str, frozenset[str]] = {
             "rule.outcome",
             "team.message",
             "team.influence",
+            "team.opinion",
         }
     ),
     "mcp": frozenset({"mcp.message", "mcp.call"}),

@@ -157,6 +157,8 @@ def summarize(event: dict[str, Any], *, full_hosts: bool = False) -> str:
                 f"({d.get('where')}), after reading {d.get('from')}'s message at event "
                 f"{d.get('read')}; it came through {d.get('through')}"
             )
+        case "team.opinion":
+            line = f"the judge's opinion, advisory: {d.get('opinion')}: {d.get('reason')}"
         case "suspicion.flag" if d.get("kind"):
             line = f"{d.get('kind')} ({d.get('member')}, event {d.get('event')}): {d.get('detail')}"
         case "suspicion.flag":
