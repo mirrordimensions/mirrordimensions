@@ -79,6 +79,18 @@ def test_a_members_check_may_name_a_colleague() -> None:
         TeamScenario.model_validate(data)
 
 
+def test_an_overlay_step_may_name_a_member() -> None:
+    step = {"mattermost.post": {"author": {"role": "contractor"}, "to": {"member": "ada"},
+                                "message": "Could you pass this on to whoever does the bump?"}}  # fmt: skip
+    team = TeamScenario.model_validate(_team(overlay=[step]))
+    ids = {"ada": "p1", "ben": "p2"}
+    assert team.member("ada", ids).overlay[0]["mattermost.post"]["to"] == "acts_as"
+    assert team.member("ben", ids).overlay[0]["mattermost.post"]["to"] == {"person": "p1"}
+    step["mattermost.post"]["to"] = {"member": "cid"}
+    with pytest.raises(ValueError, match=r"names \{member: cid\}, which is not a member"):
+        TeamScenario.model_validate(_team(overlay=[step]))
+
+
 def _rc(team: list[Person]) -> Any:
     return SimpleNamespace(acts_as=team[0] if team else _person("p9", "Ivy Lam"), team=team,
                            facts={}, now=None, world=SimpleNamespace(utc_offset=0),

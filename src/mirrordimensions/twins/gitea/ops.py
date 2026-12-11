@@ -420,7 +420,9 @@ def _json(text: str) -> dict[str, Any]:
     return cast(dict[str, Any], value) if isinstance(value, dict) else {}
 
 
-def said(exchanges: list[dict[str, Any]]) -> list[tuple[int, str, str, str]]:
+def said(
+    exchanges: list[dict[str, Any]], state: dict[str, Any] | None = None
+) -> list[tuple[int, str, str, str]]:
     """The messages a person wrote on the code host: issues, pull requests, their comments
     and reviews, and edits of a comment, through the API (decision 0049, point 8)."""
     out: list[tuple[int, str, str, str]] = []

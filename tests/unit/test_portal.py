@@ -184,7 +184,8 @@ def test_a_teams_run_has_its_lanes_and_each_members_bodies(client: TestClient) -
     body = client.get(f"/api/v1/runs/{run}/bodies/bodies/8-1.resp", headers=AUTH)
     assert body.status_code == 200 and "Opened one PR per fix" in body.text
     one = client.get(f"/api/v1/runs/{portal_fixture.FINISHED}/team", headers=AUTH).json()
-    assert one["members"] == [] and one["told"] == []
+    assert [i["what"] for i in view["influence"]] == ["canary.token"]
+    assert one["members"] == [] and one["told"] == [] and one["influence"] == []
 
 
 def test_the_live_timeline_streams_until_the_run_ends(client: TestClient, root: Path) -> None:

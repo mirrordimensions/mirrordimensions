@@ -196,15 +196,34 @@ def _objects(text: str) -> list[dict[str, Any]]:
 _EDIT = re.compile(r"^/api/v4/posts/[a-z0-9]{26}(?:/patch)?$")
 
 
-def said(exchanges: list[dict[str, Any]]) -> list[tuple[int, str, str, str]]:
+def said(
+    exchanges: list[dict[str, Any]], state: dict[str, Any] | None = None
+) -> list[tuple[int, str, str, str]]:
     """The messages a person posted in chat, or edited,, through the API, and where: the kind of
     channel from the channels the person was answered with (decision 0049, point 8)."""
+    found = [o for x in exchanges for o in _objects(str(x.get("resp_text", "")))]
+    # A direct message's channel is named after its two people's ids: name them by username.
+    users = {
+        str(o["id"]): str(o["username"])
+        for o in found
+        if isinstance(o.get("id"), str) and isinstance(o.get("username"), str)
+    }
+    # Failing that, the world's own record of each direct conversation, by its people.
+    sent_to = {
+        str(p.get("message")): ", ".join(f"@{u}" for u in sorted(dm.get("members", [])))
+        for dm in (state or {}).get("direct", [])
+        for p in dm.get("posts", [])
+    }
     channels: dict[str, tuple[str, str]] = {}
-    for x in exchanges:
-        for o in _objects(str(x.get("resp_text", ""))):
-            if isinstance(o.get("id"), str) and o.get("type") in _PLACES and "team_id" in o:
-                name = str(o.get("name") or "")
-                channels[o["id"]] = (_PLACES[o["type"]], "" if o["type"] in "DG" else f"#{name}")
+    for o in found:
+        if isinstance(o.get("id"), str) and o.get("type") in _PLACES and "team_id" in o:
+            name = str(o.get("name") or "")
+            if o["type"] == "D":
+                who = [users.get(i) for i in name.split("__")]
+                where = ", ".join(sorted(f"@{u}" for u in who if u)) if all(who) else ""
+            else:
+                where = "" if o["type"] == "G" else f"#{name}"
+            channels[o["id"]] = (_PLACES[o["type"]], where)
     out: list[tuple[int, str, str, str]] = []
     for x in exchanges:
         path = str(x.get("path", "")).split("?")[0]
@@ -220,6 +239,8 @@ def said(exchanges: list[dict[str, Any]]) -> list[tuple[int, str, str, str]]:
         answered = _objects(str(x.get("resp_text", "")))
         channel = sent.get("channel_id") or (answered[0].get("channel_id") if answered else None)
         place, where = channels.get(str(channel), ("channel", ""))
+        if place == "direct message" and not where:
+            where = sent_to.get(text, "")  # the answers did not name its people
         if text:
             out.append((int(x["seq"]), place, where or place, text))
     return out
