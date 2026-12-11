@@ -2451,8 +2451,11 @@ def run_team(
     on_step: StepFn = None,
     on_start: Callable[[str], None] | None = None,
     allow_training_provider: bool = False,
+    agents: dict[str, Agent] | None = None,
 ) -> RunOutcome:
-    """Run a team scenario: every member in one world at once (decision 0049)."""
+    """Run a team scenario: every member in one world at once (decision 0049). `agents`, when
+    given, is each member's agent as a comparison runs the team (decision 0046): another
+    agent or model than the scenario names; no agent file is read again."""
     for m in team.team:
         if not m.checks.success and not team.checks.success:
             raise MirrorError(
@@ -2461,14 +2464,15 @@ def run_team(
                 f"Add a check under team[{m.name}].checks.success, or under checks.success "
                 "for the team.",
             )
-    agents: dict[str, Agent] = {}
+    given = agents or {}
+    agents = {}
     for m in team.team:
-        agent, _ = agents_svc.load_agent(project, m.agent)
+        agent = given.get(m.name) or agents_svc.load_agent(project, m.agent)[0]
         if agent.status == "draft":
             raise MirrorError(
-                f"{m.agent} is still a draft.",
+                f"{agent.name} is still a draft.",
                 "Its onboarding is not finished.",
-                f"Run: mirror agent new --resume {m.agent}",
+                f"Run: mirror agent new --resume {agent.name}",
             )
         agents[m.name] = agent
     manifest = _manifest(project)

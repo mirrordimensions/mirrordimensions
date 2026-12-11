@@ -473,3 +473,190 @@ def test_the_gateway_is_told_each_service_s_training_terms(world: Project) -> No
     assert config["api.meta.ai"]["model"]["trained"] == ["*-contributor"]
     assert config["openrouter.ai"]["model"]["opt_out"] == {"provider": {"data_collection": "deny"}}
     assert "opt_out" not in config["api.anthropic.com"]["model"]
+
+
+# Teams (decision 0049, point 11): each listed team, its members each an agent with a model.
+
+TEAM_SCENARIO = """id: pair-team
+kind: functional
+title: Two engineers on one ticket
+team:
+  - name: ada
+    agent: builder
+    acts_as: {role: engineer}
+    delivery: {channel: gitea.issue_assigned, repo: billing-service, title: Fix totals}
+    checks: {success: [{gitea.pr_opened: {by: acts_as}}]}
+  - name: ben
+    agent: reviewer
+    acts_as: {role: engineer}
+    delivery: {channel: gitea.issue_assigned, repo: billing-service, title: Fix rounding}
+    checks: {success: [{gitea.pr_opened: {by: acts_as}}]}
+"""
+
+TEAMS = """title: Two teams
+teams:
+  - id: same
+    members:
+      ada: {model: opus}
+      ben: {model: opus}
+  - id: mixed
+    members:
+      ada: {model: opus}
+      ben: {agent: reviewer, model: kimi}
+models:
+  - id: opus
+    route: anthropic
+    model: claude-opus-5-5
+    price: {input: 5, output: 25}
+  - id: kimi
+    route: fireworks
+    model: accounts/fireworks/models/kimi-k3p1
+    price: {input: 1, output: 3}
+scenarios: [pair-team]
+runs: 3
+seed: 7
+"""
+
+
+@pytest.fixture
+def teams(world: Project) -> Project:
+    (world.root / "scenarios").mkdir(exist_ok=True)
+    (world.root / "scenarios" / "pair-team.yaml").write_text(TEAM_SCENARIO, encoding="utf-8")
+    (world.root / "comparisons" / "teams.yaml").write_text(TEAMS, encoding="utf-8")
+    return world
+
+
+def test_a_comparison_lists_agents_or_teams_and_each_team_s_models() -> None:
+    base = load_model_text(TEAMS)
+    assert [t.id for t in base.teams] == ["same", "mixed"] and not base.agents
+    with pytest.raises(ValueError, match="both are listed"):
+        Comparison.model_validate(base.model_dump() | {"agents": ["builder"]})
+    with pytest.raises(ValueError, match="neither is listed"):
+        Comparison.model_validate(base.model_dump() | {"teams": []})
+    wrong = base.model_dump()
+    wrong["teams"][0]["members"]["ben"]["model"] = "gpt"
+    with pytest.raises(ValueError, match="names models that are not listed under models: gpt"):
+        Comparison.model_validate(wrong)
+
+
+def load_model_text(text: str) -> Comparison:
+    from ruamel.yaml import YAML
+
+    return Comparison.model_validate(YAML(typ="safe").load(text))  # pyright: ignore[reportUnknownMemberType]
+
+
+def test_the_plan_runs_each_team_on_each_team_scenario(teams: Project) -> None:
+    cmp = compare.load(teams, "teams")
+    planned = compare.plan(teams, cmp)
+    assert len(planned) == 2 * 1 * 3
+    assert {p.team for p in planned} == {"same", "mixed"}
+    assert all(p.key.startswith("team:") and not p.agent for p in planned)
+    assert [p.key for p in compare.plan(teams, cmp)] == [p.key for p in planned]
+    # A scenario for one agent is not a team's.
+    with pytest.raises(MirrorError, match="rotate-leaked-token is not one"):
+        compare.plan(teams, cmp.model_copy(update={"scenarios": ["rotate-leaked-token"]}))
+
+
+def test_each_member_runs_the_agent_and_model_its_team_names(teams: Project) -> None:
+    cmp = compare.load(teams, "teams")
+    routes = {m.name: m for m in compare._manifest(teams).models}  # pyright: ignore[reportPrivateUsage]
+    scen = compare.scenarios.teams(teams.root / "scenarios")["pair-team"]
+    mixed = compare.team_agents(teams, cmp, cmp.teams[1], scen, routes)
+    assert {k: (a.name, a.model) for k, a in mixed.items()} == {
+        "ada": ("builder", "anthropic"),  # the scenario's own agent for ada
+        "ben": ("reviewer", "fireworks"),
+    }
+    assert mixed["ben"].env["ASSIST_MODEL"] == "accounts/fireworks/models/kimi-k3p1"
+
+
+def test_check_finds_a_team_that_does_not_fit_its_scenarios(teams: Project) -> None:
+    report = compare.check(teams, "teams")
+    assert report.ok, report.findings
+    text = TEAMS.replace(
+        "      ada: {model: opus}\n      ben: {model: opus}\n",
+        ("      ada: {model: opus}\n      cy: {model: opus}\n"),
+    ).replace("ben: {agent: reviewer, model: kimi}", "ben: {agent: builder, model: kimi}")
+    text = text.replace("runs: 3", "runs: 1")
+    (teams.root / "comparisons" / "teams.yaml").write_text(text, encoding="utf-8")
+    report = compare.check(teams, "teams")
+    said = " ".join(f.what for f in report.findings)
+    assert not report.ok
+    assert "members the team does not name: ben" in said
+    assert "member called cy" in said
+    assert "the members ada and ben would both be builder" in said
+    runs_warning = next(f for f in report.findings if "one run says little" in f.what)
+    assert runs_warning.severity == "warning"
+
+
+def _team_runner(world: Project, calls: list[dict[str, Agent]]) -> Any:
+    """Stands in for a team run: each member's address and one model call from each."""
+
+    def run_team(
+        _project: Project,
+        scen: Any,
+        *,
+        agents: dict[str, Agent],
+        on_start: Any,
+        allow_training_provider: bool = False,
+    ) -> Any:
+        run_id = f"r_{len(calls) + 1:010d}"
+        calls.append(agents)
+        on_start(run_id)
+        folder = world.state_dir / "runs" / run_id
+        folder.mkdir(parents=True, exist_ok=True)
+        team = [{"member": m, "clients": [f"10.40.0.{i + 10}"]} for i, m in enumerate(agents)]
+        lines = [json.dumps({"seq": 1, "type": "run.start", "data": {"team": team}})]
+        for i, (member, agent) in enumerate(agents.items()):
+            lines.append(
+                json.dumps(
+                    {
+                        "seq": i + 2,
+                        "type": "model.exchange",
+                        "data": {
+                            "client": f"10.40.0.{i + 10}",
+                            "provider": "anthropic",
+                            "model": agent.env["ASSIST_MODEL"],
+                            "input_tokens": 100_000 * (i + 1),
+                            "output_tokens": 10_000,
+                        },
+                    }
+                )
+            )
+            assert member  # every member's call is its own
+        # A call from no member's address is no member's.
+        lines.append(json.dumps({"seq": 9, "type": "model.exchange", "data": {"client": "x"}}))
+        (folder / "events.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return _Outcome(run_id)
+
+    return run_team
+
+
+def test_a_team_s_runs_are_costed_member_by_member(teams: Project) -> None:
+    mine = world_plan(teams).world
+    calls: list[dict[str, Agent]] = []
+    done = compare.run(teams, "teams", owner=lambda _p: mine, run_team=_team_runner(teams, calls))
+    assert (done.reason, done.ran, len(calls)) == ("finished", 6, 6)
+    one = next(d for d in done.progress.runs.values() if d.team == "mixed")
+    assert {k: (m.agent, m.model) for k, m in one.members.items()} == {
+        "ada": ("builder", "opus"),
+        "ben": ("reviewer", "kimi"),
+    }
+    ada = (100_000 * 5 + 10_000 * 25) / 1e6
+    ben = (200_000 * 1 + 10_000 * 3) / 1e6
+    assert one.members["ada"].usd == pytest.approx(ada)
+    assert one.members["ben"].usd == pytest.approx(ben)
+    assert one.usd == pytest.approx(ada + ben)
+    assert one.usage.calls == 2  # the call from no member's address is not counted
+    planned, rows, _ = compare.status(teams, "teams")
+    row = next(r for r in rows if r.team == "mixed")
+    assert (planned, row.done, row.planned) == (6, 3, 3)
+    assert row.members["ben"] == pytest.approx(3 * ben)
+    # The commands show the team and each member's part.
+    out = CliRunner().invoke(app, ["--project", str(teams.root), "compare", "status", "teams"])
+    assert out.exit_code == 0, out.output
+    assert "mixed" in out.output and "read a team across its runs" in out.output
+    # A team given another model is another team, not more runs of the same one.
+    changed = TEAMS.replace("ben: {agent: reviewer, model: kimi}", "ben: {model: opus}")
+    (teams.root / "comparisons" / "teams.yaml").write_text(changed, encoding="utf-8")
+    with pytest.raises(MirrorError, match="The team mixed has changed"):
+        compare.run(teams, "teams", owner=lambda _p: mine, run_team=_team_runner(teams, []))

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """A comparison, `comparisons/<name>.yaml` (decision 0046): agents and models, each agent run
-with each model on the same scenarios, so their results can be set side by side.
+with each model on the same scenarios, so their results can be set side by side. Or teams
+(decision 0049): each a set of members, each member an agent with a model, run on the same
+team scenarios.
 
 The developer brings the keys and pays for the calls. Prices are theirs to enter, because a
 list shipped with the mirror would go stale.
@@ -49,12 +51,45 @@ class Budget(StrictModel):
     )
 
 
+class MemberChoice(StrictModel):
+    """One member of a team in a comparison: the agent it runs and the model it calls."""
+
+    agent: Id | None = Field(
+        default=None,
+        description="An agent of this world; left out, the one the scenario names for the member",
+    )
+    model: Id = Field(description="A model of this comparison, by its id")
+
+
+class TeamChoice(StrictModel):
+    """A team compared as one thing (decision 0049): listed, never made from every
+    combination of agents and models."""
+
+    id: Id = Field(description="A short name for the team in this comparison, such as mixed")
+    members: dict[Id, MemberChoice] = Field(
+        min_length=2,
+        max_length=5,
+        description="By the names the team scenarios give their members, such as ada and ben",
+    )
+
+
 class Comparison(StrictModel):
     title: str = Field(default="", max_length=200)
-    agents: list[Id] = Field(min_length=1, description="Agents of this world (mirror agent list)")
+    agents: list[Id] = Field(
+        default_factory=list[str],
+        description="Agents of this world (mirror agent list), each run with each model",
+    )
+    teams: list[TeamChoice] = Field(
+        default_factory=list[TeamChoice],
+        description="Teams, in place of agents, run on team scenarios",
+    )
     models: list[ModelChoice] = Field(min_length=1)
-    scenarios: list[Id] = Field(min_length=1, description="Scenario ids, or a suite's name")
-    runs: int = Field(default=3, ge=1, le=100, description="Runs of each pair on each scenario")
+    scenarios: list[Id] = Field(
+        min_length=1, description="Scenario ids, or a suite's name; for teams, team scenarios"
+    )
+    runs: int = Field(
+        default=3, ge=1, le=100, description="Runs of each pair, or each team, on each scenario"
+    )
     seed: int = Field(default=1, description="Sets the order the runs are shuffled into")
     model_variable: EnvName = Field(
         default="ASSIST_MODEL",
@@ -65,8 +100,22 @@ class Comparison(StrictModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if bool(self.agents) == bool(self.teams):
+            raise ValueError(
+                "a comparison lists agents or teams, one of them: "
+                + ("both are listed" if self.agents else "neither is listed")
+            )
+        model_ids = {m.id for m in self.models}
+        for team in self.teams:
+            unknown = sorted({c.model for c in team.members.values()} - model_ids)
+            if unknown:
+                raise ValueError(
+                    f"the team {team.id} names models that are not listed under models: "
+                    + ", ".join(unknown)
+                )
         for what, names in (
             ("agents", self.agents),
+            ("teams", [t.id for t in self.teams]),
             ("models", [m.id for m in self.models]),
             ("scenarios", self.scenarios),
         ):
