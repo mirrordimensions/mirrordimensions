@@ -335,7 +335,13 @@ class Docker:
             extracted = tar.extractfile(member)
             return extracted.read() if extracted else None
 
-    def build(self, context: dict[str, bytes], tag: str, platform: str | None = None) -> str:
+    def build(
+        self,
+        context: dict[str, bytes],
+        tag: str,
+        platform: str | None = None,
+        labels: dict[str, str] | None = None,
+    ) -> str:
         """Build an image from files sent over the API (no shared folder); return its id."""
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tar:
@@ -353,6 +359,7 @@ class Docker:
                 tag=tag,
                 rm=True,
                 platform=platform,
+                labels=labels,
                 pull=False,
                 # Package installs happen at build time in the engine's own network namespace
                 # (CLAUDE.md, Safety); container networks are sealed by the edge firewall.

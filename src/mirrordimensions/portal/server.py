@@ -455,6 +455,7 @@ class NewAgent(BaseModel):
     run: str | None = None
     provider: str | None = None
     accepted: bool = Field(default=False, description="Desktop: the reduced protections")
+    terms: bool = Field(default=False, description="Sealed, closed program: its maker's terms")
 
 
 class ScenarioDraft(BaseModel):
@@ -1026,6 +1027,7 @@ def create_app(project: Project, token: str, port: int, static: Path = STATIC) -
             model=body.model,
             custom=custom,
             accepted=body.accepted,
+            terms=body.terms,
         )
 
     @app.get(f"{api}/agents/programs")

@@ -6,6 +6,20 @@ title: Grok Build
 maker: xAI
 order: 3
 detect: [grok, version]
+# Its terms page could not be read (2026-12-11): the recipe is kept, marked, at the owner's
+# choice (decision 0049).
+closed:
+  licence: No licence for the download was found; its documentation and installer give none.
+  versions: newest
+  terms:
+    - title: xAI Enterprise Terms of Service
+      url: https://x.ai/legal/terms-of-service-enterprise
+    - title: Grok Build documentation
+      url: https://docs.grok.com/build
+      read: "2026-12-11"
+  training: Not known. Its terms could not be read, and its documentation mentions only zero data retention for teams that turn it on.
+  publishing: Not known, since its terms could not be read. The project asks xAI before it publishes results that include Grok Build.
+  note: Its installer takes the newest release and checks it against the checksum xAI publishes. No setting to switch off usage reporting is documented, so expect it to try to report from inside the world, where that is refused and recorded.
 sealed:
   status: unchecked
   runs: once

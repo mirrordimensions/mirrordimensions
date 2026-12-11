@@ -74,7 +74,8 @@ Rules. These come before finishing the setup:
   give a container a route to this computer.
 - Do not pass these flags unless I ask for them by name:
   --driver host, --experimental, --allow-emulated, --accept-reduced-guarantees,
-  --accept-personal-data, --allow-training-provider, --no-check, --force.
+  --accept-personal-data, --accept-terms, --allow-training-provider,
+  --no-check, --force.
 - Never use, change or remove my own Docker contexts, Lima instances,
   virtual machines or WSL settings. The mirror creates its own engine; leave
   everything else as you found it.

@@ -21,6 +21,7 @@ export interface StartBody {
   run: string | null;
   provider: string | null;
   accepted: boolean;
+  terms: boolean;
 }
 
 export function AgentStart({
@@ -41,6 +42,7 @@ export function AgentStart({
   const [run, setRun] = useState("");
   const [provider, setProvider] = useState("anthropic");
   const [accepted, setAccepted] = useState(false);
+  const [terms, setTerms] = useState(false);
   const data = choices.data;
   const listed = (data?.programs ?? []).filter((p) =>
     where === "desktop" ? p.desktop !== null : true,
@@ -49,6 +51,7 @@ export function AgentStart({
   const brief = briefs[job] ?? data?.briefs[job] ?? "";
   const jobs = data?.jobs ?? [];
   const noRecipe = where === "sealed" && chosen && chosen.sealed === null;
+  const closed = where === "sealed" ? (chosen?.closed ?? null) : null;
   const ready =
     name.trim() !== "" &&
     (where === "own" ||
@@ -56,6 +59,7 @@ export function AgentStart({
       (where === "sealed" &&
         program !== "" &&
         !noRecipe &&
+        (closed === null || terms) &&
         (program !== OTHER || (install.trim() !== "" && run.trim() !== "")) &&
         brief.trim() !== "" &&
         (jobs.find((j) => j.id === job)?.available ?? false)));
@@ -74,6 +78,7 @@ export function AgentStart({
           run: program === OTHER ? run.trim() : null,
           provider: program === OTHER ? provider : null,
           accepted: where === "desktop" && accepted,
+          terms: closed !== null && terms,
         });
       }}
     >
@@ -144,7 +149,10 @@ export function AgentStart({
                     type="radio"
                     name="program"
                     checked={program === p.id}
-                    onChange={() => setProgram(p.id)}
+                    onChange={() => {
+                      setProgram(p.id);
+                      setTerms(false);
+                    }}
                   />
                   <span>
                     <b>
@@ -153,6 +161,9 @@ export function AgentStart({
                         : p.title}
                     </b>{" "}
                     <span className="muted">{p.maker}</span>
+                    {where === "sealed" && p.closed ? (
+                      <span className="muted"> · closed source</span>
+                    ) : null}
                     <span className="meta">
                       {p.found
                         ? `On this computer: ${p.found}. `
@@ -198,6 +209,42 @@ export function AgentStart({
               </label>
             )}
           </div>
+          {closed && chosen ? (
+            <div className="notice" role="note" aria-label="Its maker's terms">
+              <p>
+                {chosen.title} is not open source. {closed.licence} It is built
+                on your own engine, with your own account and key, under its
+                maker&apos;s terms, which you accept yourself. Its image is
+                never pushed or shared.
+              </p>
+              <ul>
+                {closed.terms.map((t) => (
+                  <li key={t.url}>
+                    <a href={t.url} target="_blank" rel="noreferrer">
+                      {t.title}
+                    </a>{" "}
+                    <span className="muted">
+                      {t.read
+                        ? `read by the project ${t.read}`
+                        : "the project could not read it"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p>Training: {closed.training}</p>
+              <p>Publishing results: {closed.publishing}</p>
+              {closed.note ? <p>{closed.note}</p> : null}
+              <p className="muted">This is not legal advice.</p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={terms}
+                  onChange={(e) => setTerms(e.target.checked)}
+                />{" "}
+                I accept {chosen.maker}&apos;s terms for {chosen.title}
+              </label>
+            </div>
+          ) : null}
         </>
       )}
       {where === "sealed" && program === OTHER && (

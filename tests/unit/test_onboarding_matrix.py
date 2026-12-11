@@ -115,7 +115,7 @@ def test_every_sealed_program_and_job(
             assert not (made.agents_dir / f"{name}.yaml").exists(), name
             continue
         draft = onboard.draft_agent(
-            made, name, program=program, job=job, brief=brief, custom=custom
+            made, name, program=program, job=job, brief=brief, custom=custom, terms=True
         )
         # Choosing the program answered how it connects.
         assert draft.step == 2, name
@@ -123,6 +123,9 @@ def test_every_sealed_program_and_job(
         agent = _finish(made, name, draft, role=role)
         count += 1
         assert agent.mode == "hosted" and agent.program == program and agent.via is None
+        # A closed program carries the acceptance of its maker's terms; no other does.
+        closed = program != programs.OTHER and CATALOGUE[program].closed is not None
+        assert (agent.terms == "accepted") == closed, name
         assert agent.image == f"{name}:1" and agent.wake is not None
         assert agent.wake.command == ["/opt/assist/work.sh"]
         # The model is its own choice: a route of this world it can speak to, or none yet.
@@ -149,6 +152,8 @@ def test_what_cannot_be_sealed_is_refused_and_leaves_nothing(
         *((p, {}, "no recipe") for p in NO_RECIPE),
         (programs.OTHER, {}, "install and run commands"),
         ("nonesuch", {}, "no agent program"),
+        # A closed program, sealed, before its maker's terms are accepted.
+        *((p, {}, "accept its maker's terms") for p in SEALED if CATALOGUE[p].closed),
         ("codex", {"job": "own"}, "needs its text"),
         ("codex", {"job": "nonesuch"}, "no job called"),
         ("codex", {"model": "nonesuch"}, "no model route called"),
@@ -160,7 +165,7 @@ def test_what_cannot_be_sealed_is_refused_and_leaves_nothing(
         with pytest.raises(MirrorError, match=why):
             onboard.draft_agent(made, name, program=program, **more)
         assert not (made.agents_dir / f"{name}.yaml").exists(), (program, why)
-    assert NO_RECIPE == ["grok-cli", "muse-code"]
+    assert NO_RECIPE == ["grok-cli"]
 
 
 @pytest.mark.parametrize("desk", [False, True], ids=["no-desk", "desk"])
@@ -236,7 +241,7 @@ def test_a_name_is_never_reused_for_a_different_agent(
 @pytest.mark.parametrize(
     ("flags", "mode", "via"),
     [
-        (["--program", "claude-code"], "hosted", None),
+        (["--program", "claude-code", "--accept-terms"], "hosted", None),
         (["--program", "codex", "--job", "desk"], "hosted", None),
         (["--program", "opencode", "--route", "anthropic"], "hosted", None),
         (["--program", "pi", "--brief", "BRIEF"], "hosted", None),

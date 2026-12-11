@@ -725,13 +725,15 @@ def build_server(project: Project, worlds: Path | None = None) -> MCPServer:
         where: str = "sealed",
         route: str = "",
         accept_reduced_protections: bool = False,
+        accept_terms: bool = False,
         confirm: bool = False,
     ) -> dict[str, Any]:
         """Onboard an agent program into the chosen world under `name`: it acts as a
         `role` (or a named `person`) and gets the access that role usually has. `where`
         is sealed (runs inside the world) or desktop (an app on this computer, with weaker
         protections the person must accept, with confirm=true). `route` is a model route of
-        the world."""
+        the world. A closed program (mirror agent programs marks it) is built only when the
+        person accepts its maker's terms: accept_terms=true, with confirm=true."""
         here = chosen()
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", name):
             raise ToolError(f"{name!r} is not an agent's name: lowercase letters, digits, dashes.")
@@ -748,6 +750,15 @@ def build_server(project: Project, worlds: Path | None = None) -> MCPServer:
                 "Reduced protections: what it does is detected, not blocked",
             )
             words.append("--accept-reduced-guarantees")
+        if accept_terms:
+            _confirmed(confirm, "Accepting a closed program's terms")
+            await allowed(
+                ctx,
+                "onboard_agent",
+                f"Build {program} for {name} under its maker's terms",
+                "It is not open source: built on your engine with your account, never shared",
+            )
+            words.append("--accept-terms")
         # The command line holds the six steps of onboarding; it is run as a person would.
         command = [sys.executable, "-m", "mirrordimensions", "--project", str(here.root)]
         command += ["--no-color", *words, "--no-check"]

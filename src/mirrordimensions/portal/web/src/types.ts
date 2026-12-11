@@ -649,6 +649,17 @@ export interface AgentProgram {
   desktop: ProgramStatus | null;
   desktop_title: string;
   route: string | null;
+  closed?: ClosedProgram | null;
+}
+
+/** A program its maker does not publish the source of: built only when its terms are accepted. */
+export interface ClosedProgram {
+  licence: string;
+  terms: { title: string; url: string; updated: string; read: string }[];
+  versions: "pinned" | "newest";
+  training: string;
+  publishing: string;
+  note: string;
 }
 
 export interface AgentJob {

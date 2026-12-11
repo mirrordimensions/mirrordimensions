@@ -747,6 +747,34 @@ test("Onboarding: an agent program is chosen by name, sealed in, with its job", 
   await expect(picker).toBeHidden();
 });
 
+test("Onboarding: a closed program is marked, and built only once its maker's terms are accepted", async ({
+  page,
+}, testInfo) => {
+  const name = testInfo.retry ? `closed-helper-${testInfo.retry}` : "closed-helper";
+  await page.goto("/agents/new");
+  const which = page.getByRole("radiogroup", { name: "Which agent program" });
+  await expect(which.getByRole("radio", { name: /^Claude Code .*closed source/ })).toBeVisible();
+  await expect(which.getByRole("radio", { name: /^Codex .*closed source/ })).toHaveCount(0);
+  await which.getByRole("radio", { name: /^Claude Code / }).check();
+  await page.getByLabel(/Name/).fill(name);
+  // Its maker's terms, linked, with when the project read them; not legal advice.
+  const terms = page.getByRole("note", { name: "Its maker's terms" });
+  await expect(terms).toContainText("is not open source");
+  await expect(terms.getByRole("link", { name: "Commercial Terms of Service" })).toHaveAttribute(
+    "href",
+    "https://www.anthropic.com/legal/commercial-terms",
+  );
+  await expect(terms).toContainText("never pushed or shared");
+  await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
+  await terms.getByLabel(/I accept Anthropic's terms for Claude Code/).check();
+  await accessible(page);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Where does its model run?" })).toBeVisible();
+  const yaml = page.getByRole("complementary", { name: /\.yaml/ }).locator("pre");
+  await expect(yaml).toContainText("program: claude-code");
+  await expect(yaml).toContainText("terms: accepted");
+});
+
 test("Onboarding: a desktop app on this computer, with its weaker protections said first", async ({
   page,
 }, testInfo) => {

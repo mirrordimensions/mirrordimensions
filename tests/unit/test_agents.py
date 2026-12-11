@@ -195,8 +195,10 @@ class _BuildDocker:
     def pull(self, image: str, platform: str | None = None) -> None:
         self.pulled.append(image)
 
-    def build(self, context: dict[str, bytes], tag: str) -> str:
-        self.context = context
+    def build(
+        self, context: dict[str, bytes], tag: str, labels: dict[str, str] | None = None
+    ) -> str:
+        self.context, self.labels = context, labels
         return "sha256:built"
 
     def run(self, image: str, command: list[str], **_kwargs: object) -> object:
@@ -240,6 +242,20 @@ def test_every_build_is_handed_the_build_root_file_empty_without_a_company_netwo
     # The base image the engine lacks is fetched before the build; the one it has is not.
     assert docker.pulled == ["node:22-slim@sha256:be97"]
     assert docker.looked == [] and docker.removed == []
+    assert docker.labels is None  # an image of no closed program carries no such label
+
+
+def test_a_closed_programs_image_is_labelled_as_one_when_built(tmp_path: Path) -> None:
+    from mirrordimensions.service import agents, programs
+
+    docker = _BuildDocker(has=("alpine:3.22",))
+    agent = _build_folder(tmp_path).model_copy(
+        update={"program": "claude-code", "terms": "accepted"}
+    )
+    agents.ensure_image(docker, agent)  # type: ignore[arg-type]
+    assert docker.labels == {programs.CLOSED_LABEL: "claude-code"}
+    # In the engine's record of the image, not in the files the world's folder holds.
+    assert programs.CLOSED_LABEL.encode() not in docker.context["Dockerfile"]
 
 
 def test_a_build_gets_the_company_root_and_an_image_that_keeps_it_is_refused(

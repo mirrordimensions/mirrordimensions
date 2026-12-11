@@ -1691,6 +1691,24 @@ def _parse_grants(values: list[str]) -> dict[str, Any]:
     return grants
 
 
+def _accept_terms(st: Any, program: str | None, place: str, given: bool, ask: bool) -> bool:
+    """A closed program's maker's terms, shown and accepted before its files are written."""
+    from mirrordimensions.service import programs
+
+    closed = programs.is_closed(program)
+    if given or closed is None or place != "sealed":
+        return given
+    if not ask:
+        return False  # apply() refuses, saying what to accept and how
+    st.out.line("")
+    for line in programs.terms_words(
+        programs.catalogue()[program or ""].title, closed
+    ).splitlines():
+        st.out.line(f"      {line}")
+    st.out.line("")
+    return bool(typer.confirm("? Accept its maker's terms", default=False))
+
+
 @agent_app.command("new")
 def agent_new(
     ctx: typer.Context,
@@ -1761,6 +1779,13 @@ def agent_new(
     route: Annotated[
         str | None, typer.Option("--route", help="With --program: the model route it calls.")
     ] = None,
+    accept_terms: Annotated[
+        bool,
+        typer.Option(
+            "--accept-terms",
+            help="With a closed program, sealed: accept its maker's terms, under which it is built on your engine and never shared.",
+        ),
+    ] = False,
 ) -> None:
     """Onboard an agent in six steps, by prompts or by flags; a draft resumes where it stopped.
 
@@ -1808,6 +1833,7 @@ def agent_new(
         model=route,
         custom=custom,
         accepted=accept_reduced_guarantees,
+        terms=_accept_terms(st, program, place, accept_terms, interactive),
     )
     if program:
         # What the program already says is the answer to these questions, unless given.

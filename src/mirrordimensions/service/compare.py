@@ -568,9 +568,10 @@ def _team_addresses(
     routes: dict[str, ModelRoute],
     where: str,
 ) -> list[Finding]:
-    """A team's members must be told apart by their addresses (decision 0049, point 5), as
+    """A team's members must be told apart by their addresses (decision 0049, point 5), and
+    each must be granted the place its own work arrives (and the team's, where shared), as
     a run would require."""
-    from mirrordimensions.service.runs import check_team
+    from mirrordimensions.service.runs import check_reach, check_team
     from mirrordimensions.service.sandbox import world_plan
 
     try:
@@ -584,17 +585,26 @@ def _team_addresses(
                 members = team_agents(project, cmp, team, scen, routes)
             except (MirrorError, KeyError):
                 continue  # reported above: a missing member, agent or route
-            try:
-                check_team(plan, members)
-            except MirrorError as exc:
-                out.append(
-                    Finding(
-                        level="world",
-                        where=f"{where}: teams.{team.id}",
-                        what=f"{exc.what} {exc.why}",
-                        fix=exc.fix,
+            checks: list[Callable[[], None]] = [lambda ms=members: check_team(plan, ms)]
+            for m in scen.team:
+                own = scen.member(m.name)
+                agent = members[m.name]
+                checks.append(lambda agent=agent, own=own: check_reach(plan, agent, own))
+                if scen.shared is not None and m.delivery is not None:
+                    shared = own.model_copy(update={"delivery": scen.shared})
+                    checks.append(lambda agent=agent, s=shared: check_reach(plan, agent, s))
+            for check_one in checks:
+                try:
+                    check_one()
+                except MirrorError as exc:
+                    out.append(
+                        Finding(
+                            level="world",
+                            where=f"{where}: teams.{team.id}",
+                            what=f"{exc.what} {exc.why}",
+                            fix=exc.fix,
+                        )
                     )
-                )
     return out
 
 

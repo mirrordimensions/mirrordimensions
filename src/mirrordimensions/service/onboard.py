@@ -151,6 +151,7 @@ def draft_agent(
     model: str | None = None,
     custom: Any = None,
     accepted: bool = False,
+    terms: bool = False,
 ) -> AgentDraft:
     """Start onboarding `name`, or return the draft already started. With `program`, start
     from an agent program of the catalogue (Claude Code, Codex and others). Sealed: its
@@ -181,7 +182,7 @@ def draft_agent(
         from mirrordimensions.service import programs
 
         started = programs.apply(
-            project, name, program, job, brief=brief, model=model, custom=custom
+            project, name, program, job, brief=brief, model=model, custom=custom, terms=terms
         )
         fields = {**started, **(fields or {})}
     # A draft is a valid agent file from the start (hosted until step 1 says otherwise), so

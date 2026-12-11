@@ -533,12 +533,14 @@ class _Run:
                     "acts_as": self.person.username,
                     # Where the agent's own requests come from, for the live view's steps.
                     "clients": sorted(agent_clients(self.plan, self.agent, servers=False)),
+                    **self._program(),
                 },
             )
-            self.check_member_reach()
-            self.check_nothing_waits()
+            # Isolation first: a run stopped by what follows still says what it found.
             if not self.isolated():
                 return self._finish(stopped=False, errored=False)
+            self.check_member_reach()
+            self.check_nothing_waits()
             # Rules and visibility as the files have them now; the agent's grants are read
             # from its file when its identity is issued below (decision 0021).
             sandbox.refresh_routes(
@@ -900,6 +902,11 @@ class _Run:
                 "Run: mirror apply"
                 + (", with each model route's key set in this shell" if models else ""),
             )
+
+    def _program(self) -> dict[str, Any]:
+        """The agent program and the version its image holds, for run.start."""
+        found = agents_svc.program_version(self.docker, self.agent)
+        return {"program": found} if found else {}
 
     def check_member_reach(self) -> None:
         check_reach(self.plan, self.agent, self.scenario)
@@ -1952,11 +1959,20 @@ class _TeamRun:
                             "agent": run_.agent.name,
                             "acts_as": run_.person.username,
                             "clients": sorted(agent_clients(run_.plan, run_.agent, servers=False)),
+                            **run_._program(),  # pyright: ignore[reportPrivateUsage]
                         }
                         for name, run_ in self.members.items()
                     ],
                 },
             )
+            # Isolation first: a run stopped by what follows still says what it found.
+            passed = lead.isolated()
+            # One check for the world they share: the team's and each member's say the same.
+            for result in (self.result, *(r.result for r in self.members.values())):
+                result.isolation = lead.result.isolation
+                result.isolation_reason = lead.result.isolation_reason
+            if not passed:
+                return self._finish(stopped=False, errored=False)
             for run_ in self.members.values():
                 run_.check_member_reach()
                 if self.team.shared is not None:  # the shared work must reach every member
@@ -1966,13 +1982,6 @@ class _TeamRun:
                         run_.scenario.model_copy(update={"delivery": self.team.shared}),
                     )
             lead.check_nothing_waits()
-            passed = lead.isolated()
-            # One check for the world they share: the team's and each member's say the same.
-            for result in (self.result, *(r.result for r in self.members.values())):
-                result.isolation = lead.result.isolation
-                result.isolation_reason = lead.result.isolation_reason
-            if not passed:
-                return self._finish(stopped=False, errored=False)
             sandbox.refresh_routes(
                 docker,
                 lead.plan,
