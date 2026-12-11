@@ -412,7 +412,7 @@ fieldset.plain legend { font: 500 11.5px/1.3 var(--mono); letter-spacing: 0.12em
 .term-panel { background: #000000; color: var(--term-text); border-radius: 2px; padding: 4px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 12px; max-height: calc(100vh - 100px); overflow-y: auto; flex: 1 1 340px; max-width: 440px; }
 .term-panel > section { background: #111111; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
 .term-panel h2 { margin: 0; font: 500 11.5px/1.3 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--term-dim); }
-.term-panel .note, .term-panel .note.mono { color: var(--term-dim); }
+.term-panel .note, .term-panel .note.mono, .term-panel .muted { color: var(--term-dim); }
 .term-panel a { color: var(--term-text); font-size: 13px; }
 .term-panel :focus-visible { outline-color: var(--term-text); }
 .term-panel .check-field input { accent-color: var(--term-text); }
@@ -446,7 +446,7 @@ ol.rehearsed li.bad { color: var(--term-warn); }
 .editor-foot button { color: var(--term-text); border-color: var(--term-rule); background: rgba(244, 244, 246, 0.14); }
 .editor-foot button.primary { background: var(--term-text); border-color: var(--term-text); color: #111111; }
 .editor-foot select { background: #111111; color: var(--term-text); border-color: var(--term-rule); }
-.editor-foot .note { color: var(--term-dim); }
+.editor-foot .note, .editor-foot .muted { color: var(--term-dim); }
 .editor-foot .grow { flex: 1 1 200px; }
 .editor-foot :focus-visible { outline-color: var(--term-text); }
 
