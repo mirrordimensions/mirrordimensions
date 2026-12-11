@@ -3632,7 +3632,7 @@ def compare_check(
         _print_report(st, report)
         if report.ok:
             planned = compare.plan(project, compare.load(project, name))
-            st.out.line(f"{len(planned)} runs planned.")
+            st.out.line(f"{len(planned)} run{'' if len(planned) == 1 else 's'} planned.")
             st.out.next_step(f"Bring the world up (mirror up), then: mirror compare run {name}")
     if not report.ok:
         raise typer.Exit(1)
@@ -3690,20 +3690,23 @@ def compare_run(
 
     def started(item: compare.Planned, run_id: str) -> None:
         made = len(compare.load_progress(project, name).runs) + 1
-        st.out.line(
-            f"[{made}/{total}] {item.agent} with {item.model} on {item.scenario} "
-            f"#{item.n}: {run_id}"
-        )
+        who = f"the team {item.team}" if item.team else f"{item.agent} with {item.model}"
+        st.out.line(f"[{made}/{total}] {who} on {item.scenario} #{item.n}: {run_id}")
+
+    def tokens(u: compare.Usage) -> int:
+        return u.input_tokens + u.cached_tokens + u.cache_write_tokens + u.output_tokens
 
     def done(d: compare.Done) -> None:
-        tokens = (
-            d.usage.input_tokens
-            + d.usage.cached_tokens
-            + d.usage.cache_write_tokens
-            + d.usage.output_tokens
-        )
         cost = f", ${d.usd:.2f}" if d.usd is not None else ""
-        st.out.line(f"      {d.status}, {d.usage.calls} model calls, {tokens:,} tokens{cost}")
+        st.out.line(
+            f"      {d.status}, {d.usage.calls} model calls, {tokens(d.usage):,} tokens{cost}"
+        )
+        for member, m in d.members.items():
+            spent = f", ${m.usd:.2f}" if m.usd is not None else ""
+            st.out.line(
+                f"        {member} ({m.agent} with {m.model}): {m.usage.calls} calls, "
+                f"{tokens(m.usage):,} tokens{spent}"
+            )
 
     stopped = compare.run(
         project,
@@ -3739,7 +3742,8 @@ def compare_run(
 def compare_status(
     ctx: typer.Context, name: Annotated[str, typer.Argument(help="The comparison.")]
 ) -> None:
-    """How far a comparison has got: runs made and passed, and their cost, by agent and model."""
+    """How far a comparison has got: runs made and passed, and their cost, by agent and model,
+    or by team and member."""
     from mirrordimensions.service import compare
 
     st = _state(ctx)
@@ -3751,20 +3755,38 @@ def compare_status(
                 "planned": planned,
                 "done": len(progress.runs),
                 "usd": progress.spent,
-                "pairs": [r.model_dump() for r in rows],
+                "pairs": [r.model_dump() for r in rows if not r.team],
+                "teams": [r.model_dump() for r in rows if r.team],
             }
         )
         return
     st.out.line(f"{len(progress.runs)} of {planned} runs made.")
-    st.out.line(f"  {'Agent':<20}{'Model':<16}{'Made':>8}{'Passed':>8}{'Cost':>10}")
-    for r in rows:
+    teams = [r for r in rows if r.team]
+    if teams:
+        st.out.line(f"  {'Team':<36}{'Made':>8}{'Passed':>8}{'Cost':>10}")
+    for r in teams:
+        cost = f"${r.usd:.2f}" if r.usd is not None else "-"
+        st.out.line(f"  {r.team:<36}{f'{r.done}/{r.planned}':>8}{r.passed:>8}{cost:>10}")
+        for member, usd in r.members.items():
+            spent = f"${usd:.2f}" if usd is not None else "-"
+            st.out.line(f"    {member:<50}{spent:>10}")
+    pairs = [r for r in rows if not r.team]
+    if pairs:
+        st.out.line(f"  {'Agent':<20}{'Model':<16}{'Made':>8}{'Passed':>8}{'Cost':>10}")
+    for r in pairs:
         cost = f"${r.usd:.2f}" if r.usd is not None else "-"
         st.out.line(
             f"  {r.agent:<20}{r.model:<16}{f'{r.done}/{r.planned}':>8}{r.passed:>8}{cost:>10}"
         )
     st.out.note(
         "Passed counts runs whose checks all held. A count from a few runs is rough: "
-        "compare pairs only when the gap is wide."
+        "compare only when the gap is wide."
+        + (
+            " A team's members act in another order each run, so read a team across its "
+            "runs, never from one."
+            if teams
+            else ""
+        )
     )
 
 
