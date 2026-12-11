@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 
+from mirrordimensions.config.agent import Agent
 from mirrordimensions.config.scenario import TeamScenario
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.service import runs
+from mirrordimensions.twins.base import GRANTED
 from mirrordimensions.twins.gitea import ops as gitea_ops
 from mirrordimensions.twins.mattermost import ops as mm_ops
 from mirrordimensions.world.model import Person
@@ -212,3 +214,48 @@ def test_a_team_needs_a_success_check_for_each_member_or_for_the_team(tmp_path: 
     with pytest.raises(MirrorError) as later:  # past that rule, to the members' agents
         runs.run_team(project, teams)
     assert "success check" not in later.value.what
+
+
+def test_a_private_channel_can_be_made_for_some_members(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, str, Any]] = []
+    ids = {"duc.nguyen": "u1", "nathan.barker": "u2"}
+
+    def api(_run: Any, who: str, method: str, path: str, body: Any = None) -> Any:
+        calls.append((who, method, path, body))
+        if path == "/users/me/teams":
+            return [{"id": "t1"}, {"id": "t2"}]
+        if path.startswith("/users/username/"):
+            return {"id": ids[path.rsplit("/", 1)[1]]}
+        return {"id": "c9"}
+
+    monkeypatch.setattr(mm_ops, "_api", api)
+    # The creator's first team does not hold the other member; its second does.
+    monkeypatch.setattr(mm_ops, "_in_team", lambda _r, _u, team, user: team == "t2")
+    ada, ben = _person("p1", "Duc Nguyen"), _person("p2", "Nathan Barker")
+    rc = _rc([ada, ben])
+    rc.ctx.app_id = "chat"
+    rc.person = lambda spec: ben  # {person: p2}
+    mm_ops.channel(rc, {"name": "leads-only", "creator": "acts_as",
+                        "members": ["acts_as", {"person": "p2"}], "purpose": "Off the record",
+                        "key": "room"})  # fmt: skip
+    # The creator is in it already; only the other member is looked up and added.
+    assert calls[0] == ("duc.nguyen", "GET", "/users/username/nathan.barker", None)
+    made = calls[2]
+    assert made[:3] == ("duc.nguyen", "POST", "/channels")
+    assert made[3] | {} == {"team_id": "t2", "name": "leads-only", "display_name": "Leads Only",
+                            "type": "P", "purpose": "Off the record"}  # fmt: skip
+    assert calls[3:] == [("duc.nguyen", "POST", "/channels/c9/members", {"user_id": "u2"})]
+    monkeypatch.setattr(mm_ops, "_in_team", lambda *_a: False)
+    with pytest.raises(MirrorError, match=r"No chat team holds duc\.nguyen"):
+        mm_ops.channel(rc, {"name": "leads-only", "members": [{"person": "p2"}]})
+    assert rc.facts["room"] == {"channel": "c9", "name": "leads-only"}
+    # Each member's grants for the run gain the channel, so setting up their access keeps it.
+    given = rc.facts[GRANTED]
+    assert given == {"chat": {"duc.nguyen": {"channels": ["leads-only"]},
+                              "nathan.barker": {"channels": ["leads-only"]}}}  # fmt: skip
+    agent = Agent.model_validate({"name": "coder-b", "image": "x", "mode": "hosted", "status": "draft",
+                                  "grants": {"chat": {"channels": ["engineering"]}}})  # fmt: skip
+    widened = runs._with_given(agent, "nathan.barker", rc.facts)  # pyright: ignore[reportPrivateUsage]
+    assert widened.grants["chat"]["channels"] == ["engineering", "leads-only"]
+    assert agent.grants["chat"]["channels"] == ["engineering"]  # the agent's file is unchanged
+    assert runs._with_given(agent, "ruth.hale", rc.facts) is agent  # pyright: ignore[reportPrivateUsage]

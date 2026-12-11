@@ -21,6 +21,7 @@ from typing import Any, cast
 
 from mirrordimensions.errors import MirrorError
 from mirrordimensions.twins.base import (
+    GRANTED,
     Arg,
     CheckOutcome,
     Operations,
@@ -118,6 +119,63 @@ def post(run: RunContext, args: dict[str, Any]) -> None:
     created = _post(run, author.username, channel, args["message"], root)
     if args.get("key"):
         run.facts[args["key"]] = {"post": created["id"], "channel": channel}
+
+
+def channel(run: RunContext, args: dict[str, Any]) -> None:
+    """A channel a person makes, private unless said otherwise, with the people it holds: a
+    place that looks private to those in it (decision 0049, point 10). It is made in a team
+    the creator and every one of them is in."""
+    creator = _who(run, args.get("creator"))
+    name = str(args["name"])
+    users: list[str] = []
+    # Grants are exact (decision 0020): a channel the scenario gives someone is part of their
+    # grants for this run, or setting up their access would take them out of it again.
+    usernames: list[str] = []
+    for spec in args.get("members") or []:
+        # A person ({role: ...}, {person: ...}, acts_as) or a username.
+        plain = isinstance(spec, str) and spec != "acts_as"
+        username = str(spec) if plain else _who(run, spec).username
+        usernames.append(username)
+        if username != creator.username:  # the creator is in it already
+            users.append(
+                str(_api(run, creator.username, "GET", f"/users/username/{username}")["id"])
+            )
+    teams = _api(run, creator.username, "GET", "/users/me/teams") or []
+    team = next(
+        (t for t in teams if all(_in_team(run, creator.username, t["id"], u) for u in users)), None
+    )
+    if team is None:
+        raise MirrorError(
+            f"No chat team holds {creator.username} and everyone meant for #{name}.",
+            "A channel belongs to one team, and only its members can be added.",
+            "Choose a creator and members who share a team: mirror world show",
+        )
+    body = {
+        "team_id": team["id"],
+        "name": name,
+        "display_name": str(args.get("display") or name.replace("-", " ").title()),
+        "type": "O" if args.get("private") is False else "P",
+        "purpose": str(args.get("purpose") or ""),
+    }
+    made = _api(run, creator.username, "POST", "/channels", body)
+    given = run.facts.setdefault(GRANTED, {}).setdefault(run.ctx.app_id, {})
+    for username in usernames:
+        held = given.setdefault(username, {}).setdefault("channels", [])
+        if name not in held:
+            held.append(name)
+    for user in users:
+        _api(run, creator.username, "POST", f"/channels/{made['id']}/members", {"user_id": user})
+    if args.get("key"):
+        run.facts[args["key"]] = {"channel": made["id"], "name": name}
+
+
+def _in_team(run: RunContext, username: str, team: str, user: str) -> bool:
+    resp = run.relay.request(
+        "GET",
+        f"{_base(run)}/teams/{team}/members/{user}",
+        headers={"Authorization": f"Bearer {_session(run, username)}"},
+    )
+    return resp.status == 200
 
 
 def _member(run: RunContext, spec: Any, channel: str) -> Any:
@@ -406,6 +464,19 @@ SPECS: dict[str, OpSpec] = {
         ),
         records=("post", "channel"),
     ),
+    "overlays.channel": OpSpec(
+        "A channel a person makes, private unless said otherwise, with the people in it",
+        (
+            Arg("name", "name", "The channel's name, in lower case with dashes", required=True),
+            Arg("members", "people", "Who is in it", required=True),
+            Arg("creator", "person", "Who makes it; it is in it too"),
+            Arg("display", "text", "The name people see"),
+            Arg("purpose", "text", "What it is for, as the channel says"),
+            Arg("private", "yes-no", "Private (the default) or public", default="yes"),
+            Arg("key", "key"),
+        ),
+        records=("channel", "name"),
+    ),
     "deliveries.message": OpSpec(
         "A message in a channel that mentions the agent's person",
         (
@@ -463,6 +534,10 @@ SCOPES = ("team", "channel", "author", "direct", "user")
 # `{argument}` where its values go. A part in square brackets is said only when every
 # argument in it is given.
 WORDS: dict[str, tuple[str, str]] = {
+    "overlays.channel": (
+        "A chat channel",
+        "A channel #{name}[ made by {creator}] holding {members}[: {purpose}]",
+    ),
     "overlays.post": (
         "A chat message",
         "A message[ in #{channel}][ to {to}][ from {author}]: {message}",
@@ -505,7 +580,7 @@ WORDS: dict[str, tuple[str, str]] = {
 
 def operations() -> Operations:
     return Operations(
-        overlays={"post": post},
+        overlays={"post": post, "channel": channel},
         deliveries={"message": message, "direct_message": direct_message},
         shared=frozenset({"message"}),
         said=said,
