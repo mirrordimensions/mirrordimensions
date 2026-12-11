@@ -198,6 +198,12 @@ class TeamScenario(StrictModel):
             twice = sorted({v for v in seen if seen.count(v) > 1})
             if twice:
                 raise ValueError(f"each member needs its own {field}: {', '.join(twice)} twice")
+        named = sorted(_members_named(self.overlay) - names)
+        if named:
+            raise ValueError(
+                f"an overlay step names {{member: {named[0]}}}, which is not a member "
+                f"({', '.join(sorted(names))})"
+            )
         clash = sorted({m.name for m in self.team} & (set(self.cast) | {"acts_as"}))
         if clash:
             raise ValueError(f"a member's name is also a cast name: {', '.join(clash)}")
@@ -218,11 +224,37 @@ class TeamScenario(StrictModel):
             acts_as=m.acts_as,
             cast=self.cast,
             devices=self.devices,
-            overlay=self.overlay,
+            overlay=[_member_refs(step, name, people or {}) for step in self.overlay],
             delivery=delivery,
             checks=_naming(m.checks, name, people or {}),
             limits=self.limits,
         )
+
+
+def _member_refs(value: Any, me: str, people: dict[str, str]) -> Any:
+    """An overlay step with each `{member: <name>}` as that member's person: `acts_as` for
+    the member itself, `{person: <id>}` for another."""
+    if isinstance(value, dict):
+        d = cast(dict[str, Any], value)
+        if set(d) == {"member"} and isinstance(d["member"], str):
+            who = d["member"]
+            return "acts_as" if who == me else {"person": people.get(who, who)}
+        return {k: _member_refs(v, me, people) for k, v in d.items()}
+    if isinstance(value, list):
+        return [_member_refs(v, me, people) for v in cast(list[Any], value)]
+    return value
+
+
+def _members_named(value: Any) -> set[str]:
+    """Every member an overlay names as `{member: <name>}`."""
+    if isinstance(value, dict):
+        d = cast(dict[str, Any], value)
+        if set(d) == {"member"} and isinstance(d["member"], str):
+            return {d["member"]}
+        return {n for v in d.values() for n in _members_named(v)}
+    if isinstance(value, list):
+        return {n for v in cast(list[Any], value) for n in _members_named(v)}
+    return set()
 
 
 def _by(args: Any) -> str | None:

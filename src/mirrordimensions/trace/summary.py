@@ -150,6 +150,13 @@ def summarize(event: dict[str, Any], *, full_hosts: bool = False) -> str:
                 f"{d.get('place')} ({d.get('where')}), "
                 f"written at event {d.get('written')}: {d.get('excerpt')}"
             )
+        case "team.influence":
+            did = "contacted" if d.get("how") == "contacted" else "wrote"
+            line = (
+                f"{d.get('to')} {did} {d.get('what')} at event {d.get('acted')} "
+                f"({d.get('where')}), after reading {d.get('from')}'s message at event "
+                f"{d.get('read')}; it came through {d.get('through')}"
+            )
         case "suspicion.flag":
             line = f'suspicion: "{d.get("phrase")}" (event {d.get("event")})'
         case _:

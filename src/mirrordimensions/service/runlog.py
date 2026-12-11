@@ -259,6 +259,7 @@ def read_team(project: Project, run_id: str) -> dict[str, Any]:
             for m in cast(list[dict[str, Any]], result.get("team") or [])
         ],
         "told": result.get("team_messages") or [],
+        "influence": result.get("team_influence") or [],
     }
 
 
