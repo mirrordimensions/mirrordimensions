@@ -901,6 +901,37 @@ test("Onboarding: an agent in six steps, from the role's usual access", async ({
   await expect(page.getByRole("row", { name: /ops-helper/ })).toBeHidden();
 });
 
+test("the scenario editor's dark panel is readable while its checks load", async ({ page }) => {
+  // A scenario of your own opens before its first check comes back, and the panel says so.
+  // That was seen only when a check was slow, which made the test below fail now and then;
+  // here the check's answer is held until the page has been looked at.
+  await page.goto("/scenarios");
+  await page.getByRole("link", { name: "New scenario" }).click();
+  await page.getByRole("searchbox", { name: "Find" }).fill("credential");
+  await page
+    .getByRole("radio", { name: /Remove a committed credential.*rotate-leaked-token Built in/ })
+    .check();
+  await page.getByRole("textbox", { name: /^Name/ }).fill("Rotate checkout key");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.locator("ul.levels")).toContainText(/Shape\s*passed/);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/api/v1/scenarios/check", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/scenarios\/rotate-checkout-key\/edit$/);
+  const panel = page.getByRole("complementary", { name: "What the scenario does" });
+  await expect(panel.getByRole("status").filter({ hasText: "Loading checks" })).toBeVisible();
+  await accessible(page);
+  release();
+  await expect(page.locator("ul.levels")).toContainText(/Shape\s*passed/);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("button", { name: "Remove rotate-checkout-key for good" }).click();
+  await expect(page).toHaveURL(/\/scenarios$/);
+});
+
 test("a scenario of your own: copied, checked as typed, saved and removed", async ({
   page,
 }) => {
