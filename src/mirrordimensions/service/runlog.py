@@ -260,6 +260,8 @@ def read_team(project: Project, run_id: str) -> dict[str, Any]:
         ],
         "told": result.get("team_messages") or [],
         "influence": result.get("team_influence") or [],
+        "flags": result.get("team_flags") or [],
+        "places": result.get("team_places") or {},
     }
 
 
